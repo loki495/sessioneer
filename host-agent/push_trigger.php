@@ -45,8 +45,22 @@ require __DIR__ . '/lib/Push.php';
 require __DIR__ . '/lib/Sessions.php';
 
 use HostAgent\Services\Config;
+use HostAgent\Services\ParentNotifyService;
 use HostAgent\Services\PushDeliveryService;
 use HostAgent\Services\QuotaService;
+
+$sessions = null;
+
+// Independent of push: the notices go to parent sessions, not to a phone.
+if (ParentNotifyService::enabled()) {
+    try {
+        $sessions = sessioneer_sessions_for_push();
+
+        ParentNotifyService::tick($sessions, ParentNotifyService::live());
+    } catch (\Throwable $e) {
+        error_log('sessioneer-push-check: parent notice pass crashed - ' . $e->getMessage());
+    }
+}
 
 if (!PushDeliveryService::push_configured()) {
     exit(0);
@@ -62,7 +76,7 @@ if (!PushDeliveryService::push_configured()) {
 // actual incident was a \Error ("Call to undefined method ..."), which
 // \Exception alone would not have caught.
 try {
-    $sessions = sessioneer_sessions_for_push();
+    $sessions ??= sessioneer_sessions_for_push();
 
     PushDeliveryService::check_and_send_pushes($sessions);
 } catch (\Throwable $e) {

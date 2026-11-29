@@ -6,7 +6,7 @@ Conversations live in each agent's own transcript files. Sessioneer itself keeps
 
 | File | Default location | Lifetime | Tables |
 | --- | --- | --- | --- |
-| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_offers` |
+| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_offers`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends` |
 | `push.sqlite` | `host-agent/state/push.sqlite` (`PUSH_SQLITE_FILE` overrides) | persistent (a phone's push subscription must survive a reboot) | `push_subscriptions`, `push_session_state`, `push_quota_state`, `global_state` |
 
 These stores used to be JSON files written read-merge-write, which lost updates when two hooks fired close together (`PreToolUse` and `PermissionRequest` for the same tool call), and quota notifications could fire twice the same way. SQLite serialises writers, so each update is one atomic `UPDATE` or `INSERT ... ON CONFLICT DO UPDATE`: the race is closed structurally, not with a lock around the old read-modify-write.
@@ -36,6 +36,16 @@ Both are opened with WAL mode by one connection per request; the schemas live in
 **`pending_tools`** - the exact, untruncated tool call a tmux session is about to run, written by the `PreToolUse` hook so a permission prompt can show it in full.
 
 **`session_offers`** - at most one live offer per session: the decision it was posted with (`origin` says whether a hook or the agent posted it), the handoff or plan id, the prompt, and `created_at`, `expires_at` (24 hours), `dismissed_at` and `launched_at`. The dashboard's list and session detail read it to draw the flow band, and `--next --post` and `--offer` write it. A `reservation` token identifies a dispatch attempt: a failed send or a failed launch with no receiver identity releases only that reservation, preserving its payload and expiry for retry without changing a replacement offer. A failed fresh launch that names an existing receiver keeps the offer consumed to prevent a duplicate. Used, dismissed and expired rows remain as tombstones so repeated stale taps are refused; an explicit continuation preparation can remove a dismissed or expired row only if it was never launched or reserved. Continuation receiver launches atomically reserve only the selected handoff and plan; a changed or missing offer is refused without consuming its replacement; an explicit clear or a new post removes or replaces them. A live agent-posted offer is not replaced by a hook-posted one.
+
+
+The four `parent_notify_*` tables belong to automatic parent notices ([Peer messaging](cli.md#automatic-notices-to-the-parent)); `ParentNotifyStore::db()` creates them.
+
+| Table | Columns | Meaning |
+| --- | --- | --- |
+| `parent_notify_state` | `child` (primary key), `status`, `last_turn_error`, `rotated_to`, `last_turn_end_at`, `seen_at` | the child's dashboard state at the last tick, compared with the next tick to find a stop or a rotation |
+| `parent_notify_reports` | `child`, `kind`, `detail`, `reported_at`; primary key (`child`, `kind`) | the latest hook report per kind (`blocked`, `turn_end`), written by `--child-report` and consumed by the tick |
+| `parent_notify_held` | `id`, `child`, `kind`, `detail`, `created_at` | notices waiting for the parent: queued in the same tick, or held while an idle parent is out of quota; dropped after 24 hours |
+| `parent_notify_sends` | `sender`, `target`, `at`; primary key (`sender`, `target`) | the last successful `--send` from one session to another, so a turn end the child already reported by message is not repeated |
 
 ## `push.sqlite`
 

@@ -488,6 +488,10 @@ deliberately narrow.
 - A `sessioneer --send` peer message to a busy headless Claude session is marked
   as not coming from the user; idle and tmux receivers get it unmarked. The
   conditions and limits are in [Peer messaging](cli.md#peer-messaging).
+- A parent session gets an automatic notice when a child it launched blocks on
+  a prompt, ends its turn, stops or rotates, without the child sending a
+  message. Rules and limits are in
+  [Automatic notices to the parent](cli.md#automatic-notices-to-the-parent).
 - Each tool call is one collapsed entry labelled by what it did ("Ran
   <command>", "Edit <path>", ...). When the call carries its own short
   description (Claude Code's Bash `description`, for example), that line
