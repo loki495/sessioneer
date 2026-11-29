@@ -302,6 +302,10 @@ Docker-spawned, makes that impossible by construction — not by convention.
    `sessioneer_sessions_for_push()` - the dashboard's own merge - so any
    new headless agent's rows must be handled in
    `sessioneer_merge_headless_sessions()` or push will misread them.
+   The same tick runs `ParentNotifyService::tick()` first, before and
+   independently of the push gate, to send automatic parent notices
+   (docs/cli.md, "Automatic notices to the parent"); `PARENT_NOTIFY_ENABLED=0`
+   turns it off.
    A slash command sent to a headless session is an ordinary user message:
    local ones (`/context`, `/usage`) answer without a model call, TUI-only ones
    (`/add-dir`, `/theme`) reply "isn't available in this environment", and an

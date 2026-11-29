@@ -275,6 +275,16 @@ class SidecarStore
         self::db()->prepare('UPDATE sidecars SET rotated_from = COALESCE(?, rotated_from), rotated_to = COALESCE(?, rotated_to), rotation_closed_at = CASE WHEN ? IS NULL THEN rotation_closed_at END WHERE session_name = ?')->execute([$from, $to, $to, $sessionName]);
     }
 
+    /** The session that was rotated from $name (its `rotated_from`), or null. */
+    public static function rotation_successor(string $name): ?string
+    {
+        $stmt = self::db()->prepare('SELECT session_name FROM sidecars WHERE rotated_from = ? LIMIT 1');
+        $stmt->execute([$name]);
+        $found = $stmt->fetchColumn();
+
+        return is_string($found) ? $found : null;
+    }
+
     /** Marks a rotation finished (source archived or gone) so the reaper stops visiting it; a later rotate of the source reopens it. */
     public static function close_rotation(string $source, int $now): void
     {

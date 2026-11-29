@@ -32,6 +32,7 @@ use HostAgent\Services\CodexHookService;
 use HostAgent\Services\CodexTranscriptService;
 use HostAgent\Services\UploadService;
 use HostAgent\Services\QuotaService;
+use HostAgent\Services\ParentNotifyService;
 use HostAgent\Stores\SidecarStore;
 use HostAgent\Stores\SessionLinkStore;
 use HostAgent\Stores\SessionStatusStore;
@@ -697,7 +698,13 @@ function sessioneer_dispatch_action(array $request): array
             return LaunchService::list_sessions($request);
 
         case 'launch_send':
-            return LaunchService::send($request);
+            $r = LaunchService::send($request);
+            ParentNotifyService::note_send($request, $r);
+
+            return $r;
+
+        case 'child_report':
+            return ParentNotifyService::report($request);
 
         case 'launch_peers':
             return LaunchService::peers($request);

@@ -56,6 +56,7 @@ function usage(): string
       Run to the end:    sessioneer --wait [--timeout N] --workdir DIR "do the thing"
       Waiting on others: sessioneer --waiting-on SESSION[,SESSION] | none [--session TARGET] [--json]
       Replace a session: sessioneer --replaces SOURCE [--session RECEIVER] [--json]
+      Tell the parent:   sessioneer --child-report blocked|turn_end [--detail TEXT]
       Name a session:    sessioneer --session NAME_OR_CONVERSATION_ID --set-name "Name"
       New, named:        sessioneer --workdir DIR --set-name "Name" "do the thing"
 
@@ -108,6 +109,9 @@ function usage(): string
                         SOURCE; Sessioneer archives SOURCE once it is idle and holds no Dibs
                         claim. With a prompt it is a launch option: the new session replaces
                         SOURCE, even when SOURCE launched it.
+      --child-report KIND tell the session that launched this one (SESSIONEER_SELF) that it is
+                        blocked on a prompt or ended its turn; --detail adds a short text.
+                        Called by the parent-notify hook, not by hand.
       --kill TARGET     stop a session by name or conversation id (headless or a
                         tmux pane, any agent); its conversation stays resumable
                         (archived). Refuses a working or blocked session unless
@@ -331,7 +335,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -380,6 +384,14 @@ if (end($argv) === '--waiting-on') {
 
 if (end($argv) === '--replaces') {
     fail('--replaces needs the source session');
+}
+
+if (end($argv) === '--child-report') {
+    fail('--child-report needs blocked or turn_end');
+}
+
+if (end($argv) === '--detail') {
+    fail('--detail needs a text');
 }
 
 $opts = getopt('h', $longOptions, $restIndex);
@@ -459,6 +471,40 @@ if (isset($opts['tag'])) {
         if (isset($opts[$other])) fail('--tag cannot be combined with --' . $other);
     }
     if (!isset($opts['list']) && !isset($opts['peers']) && !isset($opts['spawned']) && count($tagValues) > \HostAgent\Services\TagService::MAX_TAGS) fail('A session may have at most ' . \HostAgent\Services\TagService::MAX_TAGS . ' tags');
+}
+
+if (isset($opts['detail']) && !isset($opts['child-report'])) {
+    fail('--detail only applies to --child-report');
+}
+
+if (isset($opts['child-report'])) {
+    foreach (array_keys($opts) as $other) {
+        if (!in_array($other, ['child-report', 'detail'], true)) {
+            fail("--child-report cannot be combined with --{$other}");
+        }
+    }
+
+    if ($positional !== []) {
+        fail('--child-report takes no prompt');
+    }
+
+    if (!in_array($opts['child-report'], ['blocked', 'turn_end'], true)) {
+        fail('--child-report needs blocked or turn_end');
+    }
+
+    $reporter = getenv('SESSIONEER_SELF');
+
+    if ($reporter === false || $reporter === '') {
+        fail('--child-report needs a calling Sessioneer session (SESSIONEER_SELF is not set)');
+    }
+
+    $reply = AgentClient::agent_call(['action' => 'child_report', 'from' => $reporter, 'kind' => $opts['child-report'], 'detail' => $opt('detail') ?? '']);
+
+    if (($reply['ok'] ?? false) !== true) {
+        fail((string)($reply['message'] ?? $reply['error'] ?? 'child report failed'));
+    }
+
+    exit(0);
 }
 
 if (isset($opts['whoami'])) {
