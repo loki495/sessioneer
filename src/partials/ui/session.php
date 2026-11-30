@@ -133,6 +133,17 @@ $bootstrap = json_encode([
   <section class="sess-sec"><h3 class="ui-subtitle">Details</h3><div id="sess-info-body" class="ui-col"></div></section>
   <section class="sess-sec"><h3 class="ui-subtitle">Actions</h3><div id="sess-info-actions" class="sess-row-actions"></div></section>
 </div></dialog>
+
+<dialog class="ui-sheet" id="sess-sessions"><div class="ui-sheet-body">
+  <div class="ui-sheet-head"><h2>Sessions</h2><button type="button" class="ui-icon-btn" data-close aria-label="Close">&times;</button></div>
+  <input type="search" id="sess-sessions-filter" placeholder="Filter sessions" autocomplete="off">
+  <div class="ui-row sess-sessions-selects">
+    <select id="sess-sessions-agent" aria-label="Filter by agent"><option value="">All agents</option></select>
+    <select id="sess-sessions-profile" aria-label="Filter by profile"><option value="">All profiles</option></select>
+  </div>
+  <div id="sess-sessions-list" class="ui-col"></div>
+  <a class="ui-btn" href="/">All sessions dashboard</a>
+</div></dialog>
 <?php else: ?>
 <dialog class="ui-sheet" id="sess-controls"><div class="ui-sheet-body">
   <div class="ui-sheet-head"><h2>Session controls</h2><button type="button" class="ui-icon-btn" data-close aria-label="Close">&times;</button></div>
@@ -223,6 +234,7 @@ $bootstrap = json_encode([
 <script>window.UiSession = <?= $bootstrap ?>;</script>
 <script src="<?= \App\Assets::versioned_url('/js/markdown.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-sheets.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-session-list.js') ?>"></script>
 <?php if ($archived): ?>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-archived.js') ?>"></script>

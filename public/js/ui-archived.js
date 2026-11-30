@@ -18,7 +18,9 @@
   var continuation = { action: 'takeover', why: 'Checking continuation options…' };
   var continuationBusy = false;
 
+  var sessionsList = window.UiSessionList.mount(api, '', function (id) { api.openSheet(id); });
   api.openSheet = function (name) {
+    if (name === 'sess-sessions') { sessionsList.open(); return; }
     var dlg = $(name);
     if (dlg && !dlg.open) { dlg.showModal(); if (name === 'sess-info' && detail.agent_session_id) { loadContinuation(); } }
     if (name === 'sess-search') { $('sess-search-input').focus(); }

@@ -610,6 +610,18 @@ try {
         assert_equal('40,12', cdp_evaluate($page, "Array.prototype.map.call(document.querySelectorAll('#sess-search-results a.sess-hit'), function (a) { return a.getAttribute('href').split('jump_line=')[1]; }).join(',')"), 'archived search: each link jumps to its own line, not the first hit');
         cdp_evaluate($page, "document.getElementById('sess-search').close()");
 
+        // --- archived gestures: left opens the sessions popup, right goes to the dashboard ---
+        cdp_evaluate($page, $swipe(300, 120));
+        assert_true(uib_wait($page, "document.getElementById('sess-sessions').open"), 'archived swipe: a left swipe opens the sessions popup');
+        assert_true(uib_wait($page, "document.querySelectorAll('#sess-sessions-list .sess-srow').length === 2"), 'archived swipe: the popup lists the tracked sessions');
+        assert_equal(false, cdp_evaluate($page, "!!document.querySelector('#sess-sessions-list .is-current')"), 'archived swipe: no row is marked current on an archived page');
+        cdp_evaluate($page, "document.getElementById('sess-sessions').close()");
+        cdp_evaluate($page, "delete history.back; Object.defineProperty(history, 'length', { value: 1, configurable: true });");
+        cdp_evaluate($page, $swipe(100, 260));
+        assert_true(uib_wait($page, "location.pathname === '/'"), 'archived swipe: a right swipe goes to the dashboard');
+        assert_true(cdp_navigate($page, "{$base}/archived-session?agent_session_id=" . UIB_ARCHIVED), 'archived swipe: reopen the archived page');
+        assert_true(uib_wait($page, "document.getElementById('sess-resume') !== null"), 'archived swipe: the resume control is back');
+
         cdp_evaluate($page, "window.__posted = []; var of = window.fetch; window.fetch = function (u, o) { if (o && o.body) { window.__posted.push({ url: String(u), body: decodeURIComponent(o.body) }); } return of(u, o); }; true");
         cdp_evaluate($page, "document.getElementById('sess-resume').click()");
         assert_true(uib_wait($page, "location.pathname === '/session'"), 'archived: Resume (headless) lands on the new live session');

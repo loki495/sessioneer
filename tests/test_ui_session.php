@@ -118,8 +118,9 @@ try {
         assert_contains("data-info=\"{$act}\"", $js, "sheets.js: {$act} button is built");
     }
     assert_contains("\$('sess-info-head-actions').innerHTML", $js, 'sheets.js: header buttons are rendered into the sheet header');
-    assert_contains('sess-current-pill', $js, 'sheets.js: the current session row carries a Current pill');
-    assert_contains("openSheet('sess-info');\n      return;", $js, 'sheets.js: tapping the current session row opens the details sheet');
+    $listJs = (string)file_get_contents(dirname(__DIR__) . '/public/js/ui-session-list.js');
+    assert_contains('sess-current-pill', $listJs, 'session list: the current session row carries a Current pill');
+    assert_contains("openSheet('sess-info');\n        return;", $listJs, 'session list: tapping the current session row opens the details sheet');
     assert_contains('font-size', (string)file_get_contents(dirname(__DIR__) . '/public/css/ui.css'), 'sanity: ui.css readable');
 
     $boot = uis_bootstrap($body);

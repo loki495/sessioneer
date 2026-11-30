@@ -380,7 +380,10 @@ booted read only (`archived: true` in the bootstrap, `jump_line` supported).
 The transcript comes from `/archived-history` (the
 `archived_session_history` call as JSON entries, rendered by the same
 `ui-session.js` code, so bubbles, tool calls, images and attachments match the
-live page); there is no polling and no composer. `ui-archived.js` adds the
+live page); there is no polling and no composer. The same left swipe as a live
+session opens the sessions popup (`public/js/ui-session-list.js`, shared by both
+pages, with the agent and profile filters), and a right swipe goes back in
+history or to the dashboard when there is none. `ui-archived.js` adds the
 details sheet, search and **Resume**: a footer button and a details-sheet action
 posting `resume` (headless, with the account) to `/action` and following the
 redirect into the new live session. That is also how an archived conversation is

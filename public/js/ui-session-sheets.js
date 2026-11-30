@@ -164,14 +164,8 @@
   // session details sheet
   // ======================================================================
 
-  // `waiting on NAME` badges for a row or the detail; an ended, archived or unknown target is greyed.
-  function waitBadges(list) {
-    return (list || []).map(function (w) {
-      var ended = w.state && w.state !== 'live';
-      var cue = ended ? ' title="waiting on ' + esc(w.name) + ' (ended)" aria-label="waiting on ' + esc(w.name) + ' (ended)"' : '';
-      return '<a class="ui-chip ui-chip-waiting' + (ended ? ' is-ended' : '') + '"' + cue + ' href="/session?session=' + encodeURIComponent(w.name) + '">waiting on ' + esc(w.name) + '</a>';
-    }).join('');
-  }
+  // `waiting on NAME` badges, shared with the sessions popup.
+  function waitBadges(list) { return sessionsList.waitBadges(list); }
   function sessionLink(name) {
     return '<a class="ui-inline-link" href="/session?session=' + encodeURIComponent(name) + '">' + esc(name) + '</a>';
   }
@@ -689,158 +683,7 @@
   // sessions popup (replaces the classic sidebar list) and usage popup
   // ======================================================================
 
-  var sessionRows = [];
-  function statusOfRow(x) { return x.blocked_reason ? 'blocked' : (x.working ? 'working' : 'idle'); }
-  // Mirrors UiView::agent_pill() - the session list's agent pill names the
-  // model and reasoning level too, when the agent reports them.
-  function rowModel(x) {
-    var model = x.current_model || x.current_antigravity_model || '';
-    if (!model) { return ''; }
-    if ((x.agent || 'claude') === 'claude') {
-      var labels = x.model_labels || {};
-      return labels[model] || model.charAt(0).toUpperCase() + model.slice(1);
-    }
-    return model;
-  }
-  function rowChips(x) {
-    var bits = [];
-    if (x.agent_label || x.agent) {
-      var pill = [x.agent_label || x.agent];
-      var model = rowModel(x);
-      if (model) { pill.push(model); }
-      if (x.current_effort) { pill.push(x.current_effort); }
-      bits.push('<span class="ui-chip ui-agent-' + esc(x.agent || 'claude') + '">' + esc(pill.join(' · ')) + '</span>');
-    }
-    bits.push(api.profileChip(x));
-    if (x.runtime !== 'headless') { bits.push('<span class="ui-chip ui-chip-warn">Terminal, read only</span>'); }
-    if (typeof x.context_used_percentage === 'number') { bits.push('<span class="ui-chip">ctx ' + Math.round(x.context_used_percentage) + '%</span>'); }
-    // Same tail the dashboard card shows (UiView card chip): the agent's own conversation id.
-    if (x.agent_session_id) {
-      var cid = String(x.agent_session_id);
-      bits.push('<span class="ui-chip ui-chip-id" title="Conversation ' + esc(cid) + '">&hellip;' + esc(cid.slice(-8)) + '</span>');
-    }
-    return bits.join('');
-  }
-  // What the session is waiting on, else the last message.
-  function rowPreview(x) {
-    if (x.blocked_reason) { return 'Needs input: ' + x.blocked_reason; }
-    var m = x.last_message;
-    var text = '';
-    if (m && Array.isArray(m.blocks)) { m.blocks.forEach(function (b) { if (!text && b.text) { text = String(b.text); } }); }
-    return text.replace(/\s+/g, ' ').slice(0, 140);
-  }
-  // The agent/profile choice lives in localStorage so it survives reopening the popup and page loads;
-  // the options come from the rows themselves, so a new agent or profile needs no list here.
-  var AGENT_KEY = 'sessioneer-sessions-agent-filter';
-  var PROFILE_KEY = 'sessioneer-sessions-profile-filter';
-  function readChoice(key) { try { return window.localStorage.getItem(key) || ''; } catch (e) { return ''; } }
-  function saveChoice(key, v) { try { window.localStorage.setItem(key, v); } catch (e) {} }
-  function rowAgent(x) { return x.agent || 'claude'; }
-  function rowProfile(x) { return rowAgent(x) === 'claude' ? String(x.profile || 'personal') : ''; }
-  function rowProfileLabel(x) { var p = rowProfile(x); return p.charAt(0).toUpperCase() + p.slice(1); }
-  function syncFilterSelect(select, key, label, valueOf, labelOf) {
-    var chosen = readChoice(key);
-    var values = {};
-    sessionRows.forEach(function (x) { var v = valueOf(x); if (v) { values[v] = labelOf(x); } });
-    // A saved choice stays selectable even when no row has it right now.
-    if (chosen && !values[chosen]) { values[chosen] = chosen; }
-    var keys = Object.keys(values).sort();
-    var sig = keys.join('|');
-    if (select.getAttribute('data-options') !== sig) {
-      select.innerHTML = '';
-      select.appendChild(new Option(label, ''));
-      keys.forEach(function (k) { select.appendChild(new Option(values[k], k)); });
-      select.setAttribute('data-options', sig);
-    }
-    select.value = chosen;
-    return chosen;
-  }
-  function renderSessionRows() {
-    var q = $('sess-sessions-filter').value.trim().toLowerCase();
-    var agentChoice = syncFilterSelect($('sess-sessions-agent'), AGENT_KEY, 'All agents', rowAgent, function (x) { return x.agent_label || rowAgent(x); });
-    var profileChoice = syncFilterSelect($('sess-sessions-profile'), PROFILE_KEY, 'All profiles', rowProfile, rowProfileLabel);
-    var order = { blocked: 0, working: 1, idle: 2 };
-    // The open session is always pinned on top, outside the filter; the filter applies to the rest.
-    var current = sessionRows.filter(function (x) { return x.name === session; });
-    var rows = sessionRows.filter(function (x) {
-      if (agentChoice && rowAgent(x) !== agentChoice) { return false; }
-      if (profileChoice && rowProfile(x) !== profileChoice) { return false; }
-      return x.name !== session && (!q || (String(x.title || '') + ' ' + x.name + ' ' + String(x.workdir || '')).toLowerCase().indexOf(q) !== -1);
-    }).sort(function (a, b) {
-      return ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) || (order[statusOfRow(a)] - order[statusOfRow(b)]) || ((b.activity || 0) - (a.activity || 0));
-    });
-    var rowHtml = function (x, depth, parent) {
-      var st = statusOfRow(x);
-      var dir = String(x.workdir || '').replace(/\/+$/, '').replace(/^\/home\/[^\/]+(?=\/|$)/, '~');
-      return '<div class="sess-srow' + (x.name === session ? ' is-current' : '') + (x.starred ? ' is-starred' : '') + (x.quota_exhausted === true ? ' ui-quota-out' : '') + (depth ? ' sess-srow-child sess-depth-' + depth : '') + '"' + (depth ? ' data-parent="' + esc(parent) + '"' : '') + (x.quota_exhausted === true ? ' data-quota="out"' : '') + '>'
-        + '<a class="sess-srow-main"' + (x.name === session ? ' data-current' : '') + ' href="/session?session=' + encodeURIComponent(x.name) + '"><i class="ui-dot ui-dot-' + st + '" role="img" aria-label="' + (st === 'blocked' ? 'needs input' : st) + '"></i>'
-        + '<span class="sess-srow-text"><b>' + esc(x.title || x.name) + '</b>'
-        + '<span class="sess-srow-chips">' + (x.name === session ? '<span class="sess-current-pill">Current</span>' : '') + rowChips(x) + '</span>'
-        + (dir ? '<small class="ui-path" title="' + esc(String(x.workdir)) + '">' + esc(dir) + '</small>' : '')
-        + '<small>' + esc(api.relTime(x.activity ? new Date(x.activity * 1000).toISOString() : '')) + '</small>'
-        + (rowPreview(x) ? '<small class="sess-srow-preview">' + esc(rowPreview(x)) + '</small>' : '')
-        + (st === 'working' ? '<span class="ui-thinking" aria-label="Thinking"><i></i><i></i><i></i></span>' : '') + '</span></a>'
-        + '<button type="button" class="ui-icon-btn" data-star="' + esc(x.name) + '" aria-pressed="' + (x.starred ? 'true' : 'false') + '" aria-label="' + (x.starred ? 'Unstar' : 'Star') + '">' + (x.starred ? '&#9733;' : '&#9734;') + '</button>'
-        + ((x.waiting_on || []).length ? '<div class="sess-srow-wait">' + waitBadges(x.waiting_on) + '</div>' : '') + '</div>';
-    };
-    // A row launched by another listed row sits under it (depth capped at 3, the real parent kept in data-parent);
-    // rows reachable only through a launch cycle still render once, at the top.
-    var nestedRows = function (list) {
-      var listed = {};
-      var kids = {};
-      var tops = [];
-      var seen = {};
-      var out = [];
-      list.forEach(function (x) { listed[x.name] = true; });
-      list.forEach(function (x) {
-        if (x.launched_by && x.launched_by !== x.name && listed[x.launched_by]) { (kids[x.launched_by] = kids[x.launched_by] || []).push(x); } else { tops.push(x); }
-      });
-      var walk = function (x, depth, parent) {
-        if (seen[x.name]) { return; }
-        seen[x.name] = true;
-        out.push(rowHtml(x, Math.min(depth, 3), parent));
-        (kids[x.name] || []).forEach(function (kid) { walk(kid, depth + 1, x.name); });
-      };
-      tops.forEach(function (x) { walk(x, 0, ''); });
-      list.forEach(function (x) { walk(x, 0, ''); });
-      return out.join('');
-    };
-    var html = current.map(function (x) { return rowHtml(x, 0, ''); }).join('');
-    if (current.length && rows.length) { html += '<p class="sess-srow-divider">Other sessions</p>'; }
-    html += rows.length ? nestedRows(rows) : '<p class="ui-muted ui-center">' + (current.length ? 'No other sessions' : 'No sessions') + '</p>';
-    $('sess-sessions-list').innerHTML = html;
-  }
-  function loadSessions() {
-    $('sess-sessions-list').innerHTML = '<p class="ui-muted ui-center">Loading…</p>';
-    api.getJson('/sessions_list.php').then(function (data) {
-      if (!data || !data.ok) { $('sess-sessions-list').innerHTML = '<p class="ui-muted ui-center">' + esc((data && data.message) || 'Could not load sessions') + '</p>'; return; }
-      sessionRows = data.sessions || [];
-      renderSessionRows();
-    }).catch(function () { $('sess-sessions-list').innerHTML = '<p class="ui-muted ui-center">Network error</p>'; });
-  }
-  $('sess-sessions-filter').addEventListener('input', renderSessionRows);
-  $('sess-sessions-agent').addEventListener('change', function () { saveChoice(AGENT_KEY, this.value); renderSessionRows(); });
-  $('sess-sessions-profile').addEventListener('change', function () { saveChoice(PROFILE_KEY, this.value); renderSessionRows(); });
-  $('sess-sessions-list').addEventListener('click', function (e) {
-    if (closest(e.target, '[data-current]')) {
-      e.preventDefault();
-      $('sess-sessions').close();
-      openSheet('sess-info');
-      return;
-    }
-    var b = closest(e.target, '[data-star]');
-    if (!b) { return; }
-    var name = b.getAttribute('data-star');
-    var row = sessionRows.filter(function (x) { return x.name === name; })[0];
-    if (!row) { return; }
-    var on = !row.starred;
-    api.post('/session_star.php', { session: name, starred: on ? '1' : '0' }).then(function (res) {
-      if (!res || !res.ok) { api.toast((res && res.message) || 'Could not star', true); return; }
-      row.starred = on;
-      if (name === session) { api.detail().starred = on; }
-      renderSessionRows();
-    }).catch(function () { api.toast('Network error', true); });
-  });
+  var sessionsList = window.UiSessionList.mount(api, session, openSheet);
 
   function loadQuota() {
     var box = $('sess-quota-body');
@@ -861,7 +704,7 @@
     var dlg = $(id);
     if (id === 'sess-controls') { buildControls(api.detail()); }
     if (id === 'sess-info') { buildInfo(api.detail()); syncOptions(); loadPlanFiles(); loadUploads(); loadWakes(); }
-    if (id === 'sess-sessions') { $('sess-sessions-filter').value = ''; loadSessions(); }
+    if (id === 'sess-sessions') { sessionsList.open(); }
     if (id === 'sess-quota') { loadQuota(); }
     if (id === 'sess-search') { setTimeout(function () { searchInput.focus(); }, 50); }
     if (!dlg.open) {
