@@ -463,16 +463,23 @@ class Config
      * fallback and the external `claude-quota`-binary scrape behind it were
      * both deleted as dead code).
      *
-     * $profile null (the default account) keeps the original bare key
-     * unchanged - an existing install's already-captured quota history
-     * stays readable under a profile-unaware key exactly as before. Any
-     * other profile (resolved via claude_profile_for_config_dir() from the
-     * writing statusLine script's own $CLAUDE_CONFIG_DIR) gets its own
-     * separate key/row, the same "own key per distinct account" pattern
+     * There is one row per distinct account, not per profile label: the
+     * default account is always the bare key. Both writers reach this
+     * method with different labels - the statusLine script resolves the
+     * default account to null through claude_profile_for_config_dir(),
+     * while the headless manager passes its sidecar name ('personal') - so
+     * $profile is canonicalised by that same resolved-config-dir rule
+     * first. Without it the two writers split one account across
+     * `quota_live_state` and `quota_live_state:personal`, and
+     * QuotaService::get_quota() (which reads the canonical key) only ever
+     * saw the statusLine's half. Any other profile gets its own separate
+     * key/row, the same "own key per distinct account" pattern
      * antigravity_quota_live_state_key() already uses for a different agent.
      */
     public static function quota_live_state_key(?string $profile = null): string
     {
+        $profile = self::claude_profile_for_config_dir(self::claude_config_dir($profile));
+
         return $profile !== null ? "quota_live_state:{$profile}" : 'quota_live_state';
     }
 

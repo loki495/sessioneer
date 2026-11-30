@@ -40,7 +40,7 @@ Both are opened with WAL mode by one connection per request; the schemas live in
 ## `push.sqlite`
 
 - `push_subscriptions`, `push_session_state` (each session's last `idle`/`working`/`blocked` state and since when, for the "finished" and "needs input" notifications) and `push_quota_state` (which quota notifications already fired for each bucket).
-- `global_state` - a key/JSON store for single-blob state: `quota_live_state` and `quota_live_state:<profile>` (Claude's rate-limit windows), `antigravity_quota_live_state`, `push_check_status`, `push_quota_check_status`, `headless_sessions_sync`, `codex_headless_sessions_sync`, `opencode_models`, `claude_models_seen` (the newest raw model id read per Claude family, which labels the model dropdown), and `tui_layout_mismatch`.
+- `global_state` - a key/JSON store for single-blob state: `quota_live_state` (the default Claude account) and `quota_live_state:<profile>` (each extra Claude account), `antigravity_quota_live_state`, `push_check_status`, `push_quota_check_status`, `headless_sessions_sync`, `codex_headless_sessions_sync`, `opencode_models`, `claude_models_seen` (the newest raw model id read per Claude family, which labels the model dropdown), and `tui_layout_mismatch`.
 
 ## Who writes the status
 
@@ -60,7 +60,7 @@ The row is the truth and the process is a cache: a session with no running proce
 
 A write that throws (SQLITE_BUSY under WAL contention is the known case - a real incident, not a hypothetical) is queued and retried every housekeeping tick rather than lost, and `session_detail` cross-checks the manager's own live state for the one session on screen and self-heals the row on a mismatch, so a lost write can never leave a session looking dead forever.
 
-Claude's account-wide rate-limit windows are kept in `global_state` (`quota_live_state`, plus `quota_live_state:<profile>` per extra account). Two writers feed it through one merge rule: the statusLine script of a tmux session, and the headless manager from its processes' rate-limit events (a headless process renders no status line).
+Claude's account-wide rate-limit windows are kept in `global_state`: one row per distinct account, `quota_live_state` for the default account and one `quota_live_state:<profile>` per extra account. `Config::quota_live_state_key()` resolves the profile by its config dir before building the key, so the default account's row is reached whatever label the caller uses (`null` from the statusLine script, `personal` from the headless manager). Two writers feed it through one merge rule: the statusLine script of a tmux session, and the headless manager from its processes' rate-limit events (a headless process renders no status line).
 
 ## Quick Prompt state
 

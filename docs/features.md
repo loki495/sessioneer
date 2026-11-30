@@ -112,8 +112,9 @@ form) list Claude's families and label each with the newest full name Sessioneer
 has read for it ("Opus 5.5"), parsed from the raw model ids in transcripts and
 headless status; a family not seen yet keeps its plain name. Quota comes from the status-line JSON marker of
 tmux sessions and from the rate-limit events of headless sessions (a headless
-process renders no status line); both write the same per-account state through
-one merge rule, and it is unavailable until either has run once.
+process renders no status line); both write the same state for that account
+(one row per account, keyed by its resolved config dir) through one merge
+rule, and it is unavailable until either has run once.
 
 Claude Code alone also supports multiple accounts ("profiles") - a session can
 be spawned under a different `CLAUDE_CONFIG_DIR` (e.g. a separate work

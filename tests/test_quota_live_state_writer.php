@@ -63,4 +63,15 @@ assert_equal(['pct' => 61, 'resets_at' => 300], $work['session'] ?? null, 'anoth
 assert_true(!isset($work['week_all']), 'with no week_all bucket when none was ever read');
 assert_equal(20, GlobalStateStore::read(Config::quota_live_state_key())['session']['pct'] ?? null, 'and the default account is untouched by it');
 
+// 'personal' labels the default account (config_dir null, the same resolved
+// dir as a bare null profile), and the headless manager passes it while the
+// statusLine script resolves it to null - both must share one row.
+assert_equal('quota_live_state', Config::quota_live_state_key('personal'), 'the personal label resolves to the default account key');
+QuotaLiveStateWriter::record('personal', ['used_percentage' => 77.0, 'resets_at' => 300], ['used_percentage' => 40.0, 'resets_at' => 900]);
+$state = GlobalStateStore::read(Config::quota_live_state_key());
+assert_equal(['pct' => 77, 'resets_at' => 300], $state['session'] ?? null, 'a personal reading updates the row the dashboard reads');
+assert_equal(['pct' => 40, 'resets_at' => 900], $state['week_all'] ?? null, 'for both windows');
+assert_equal(null, GlobalStateStore::read('quota_live_state:personal'), 'and never writes a separate personal row');
+assert_equal(['pct' => 61, 'resets_at' => 300], GlobalStateStore::read(Config::quota_live_state_key('work'))['session'] ?? null, 'the work account keeps its own row');
+
 test_exit();

@@ -78,6 +78,16 @@ If the row doesn't exist yet (no session has rendered its status line with
 the marker installed), the footer just shows "Quota unavailable" - a
 nice-to-have, never a hard dependency for the rest of the app.
 
+There is one row per distinct account, not per profile label:
+`Config::quota_live_state_key()` resolves the profile by its config dir
+first, so the default account is always the bare `quota_live_state` row
+whether the caller passes `null` (the statusLine script resolves it that
+way) or `personal` (the headless manager's sidecar label). The headless
+manager writes the same rows from each child's `rate_limit_event`. Keep
+that canonicalisation in the key function: if the two writers build
+different keys, one account splits across two rows and the footer shows
+whichever writer happened to run last.
+
 An earlier design also had a live tmux-pane-scraping fallback, and beyond
 that an external `claude-quota`-shaped binary (a slow, 10-40s scrape of
 Claude Code's own `/usage` panel via a detached `screen` session, cached
