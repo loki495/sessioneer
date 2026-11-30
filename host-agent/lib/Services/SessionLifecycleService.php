@@ -57,12 +57,11 @@ class SessionLifecycleService
      * silently ignored rather than passed through raw. null (the default)
      * omits the flag entirely.
      *
-     * $model is this app's own SelectableModel::PICKER_OPTIONS key
-     * (sonnet/fable/opus/haiku, or null/'default' for no --model flag at
-     * all) - passed straight through to the adapter the same way
-     * $startingMode is; an adapter that doesn't understand 'model' (e.g.
-     * AntigravityAdapter) just ignores the key, per AgentAdapter's own
-     * "each adapter reads only what it understands" contract.
+     * $model is passed to the adapter the same way $startingMode is. For
+     * Claude it is a SelectableModel::is_launch_value() value (or
+     * null/'default' for no --model flag at all) and anything else is refused;
+     * other agents read their own vocabulary, per AgentAdapter's "each adapter
+     * reads only what it understands" contract.
      *
      * $profile is Claude Code-specific (see ClaudeCodeAdapter::
      * build_spawn_argv()'s own docblock) - passed through the same
@@ -86,6 +85,12 @@ class SessionLifecycleService
         // uses second-level Ymd-His for the same reason - matched here too.
         $resolvedAgentId = $agentId !== null && in_array($agentId, AgentRegistry::known_agent_ids(), true) ? $agentId : AgentRegistry::default_agent_id();
         $agent = AgentRegistry::get($resolvedAgentId);
+        $modelError = $resolvedAgentId === 'claude' ? SelectableModel::launch_error($model) : null;
+
+        if ($modelError !== null) {
+            return ['ok' => false, 'message' => $modelError];
+        }
+
         $name = $agent->session_name_prefix() . '-' . date('Ymd-His');
         $spawn = $agent->build_spawn_argv(['enable_task_tools' => $enableTaskTools, 'starting_mode' => $startingMode, 'model' => $model, 'profile' => $profile]);
         $agentArgv = $spawn['argv'];
@@ -300,6 +305,14 @@ class SessionLifecycleService
             $resumeArgv = $isOpencodeResume
                 ? [Config::opencode_bin(), '--session', $agentSessionId]
                 : [Config::claude_bin($resumeProfile), '--resume', $agentSessionId];
+
+            // `claude --resume` does not restore the conversation's model.
+            $transcript = $isOpencodeResume ? null : TranscriptRouter::find_transcript_path($agentSessionId, $resumeProfile);
+            $resumeModel = $transcript !== null ? TranscriptService::find_resume_model($transcript) : null;
+
+            if ($resumeModel !== null) {
+                array_push($resumeArgv, '--model', $resumeModel);
+            }
 
             [$envFlags, $resumeArgv] = self::apply_spawn_env($isOpencodeResume ? [] : ClaudeCodeAdapter::account_env($resumeProfile), $resumeArgv);
 

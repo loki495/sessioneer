@@ -54,6 +54,7 @@ class SidecarStore
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'spawned_by', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'waiting_on', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'tags', 'TEXT');
+        SqliteDb::add_column_if_missing($pdo, 'sidecars', 'model', 'TEXT');
         $pdo->exec('CREATE TABLE IF NOT EXISTS launch_ancestry (agent TEXT NOT NULL, conversation_id TEXT NOT NULL, parent TEXT NOT NULL, PRIMARY KEY (agent, conversation_id))');
 
         return $pdo;
@@ -72,11 +73,11 @@ class SidecarStore
     }
 
     /**
-     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>}|null
+     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>}|null
      */
     public static function read_sidecar(string $sessionName): ?array
     {
-        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags FROM sidecars WHERE session_name = ?');
+        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -126,6 +127,7 @@ class SidecarStore
                 'spawned_by' => self::parent_of($row),
                 'waiting_on' => self::decode_waiting($row['waiting_on']),
                 'tags' => self::decode_tags($row['tags']),
+                'model' => $row['model'],
             ];
         }
 
@@ -259,6 +261,12 @@ class SidecarStore
     public static function set_effort(string $sessionName, ?string $effort): void
     {
         self::db()->prepare('UPDATE sidecars SET effort = ? WHERE session_name = ?')->execute([$effort, $sessionName]);
+    }
+
+    /** The model a Claude process is (re)started with; null means the account's default. */
+    public static function set_model(string $sessionName, ?string $model): void
+    {
+        self::db()->prepare('UPDATE sidecars SET model = ? WHERE session_name = ?')->execute([$model, $sessionName]);
     }
 
     /** Own columns for the same reason as no_tools: the headless sync that rewrites a sidecar keeps the rotation link. */

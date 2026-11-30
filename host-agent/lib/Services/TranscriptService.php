@@ -1126,6 +1126,23 @@ class TranscriptService
      */
     public static function find_latest_model(string $path): ?string
     {
+        return self::latest_assistant_model($path, static fn (array $event, string $model): bool => true);
+    }
+
+    /**
+     * The model a resumed conversation should be started with: the newest one the
+     * main conversation really ran on. Subagent turns and the "<synthetic>"
+     * messages Claude writes for its own errors (a quota stop among them) are
+     * skipped.
+     */
+    public static function find_resume_model(string $path): ?string
+    {
+        return self::latest_assistant_model($path, static fn (array $event, string $model): bool => empty($event['isSidechain']) && SelectableModel::is_launch_value($model));
+    }
+
+    /** @param callable(array<mixed>, string): bool $accept */
+    private static function latest_assistant_model(string $path, callable $accept): ?string
+    {
         $size = @filesize($path);
 
         if ($size === false || $size === 0) {
@@ -1162,7 +1179,7 @@ class TranscriptService
 
             $model = is_string($decoded['message']['model'] ?? null) ? $decoded['message']['model'] : null;
 
-            if ($model !== null && $model !== '') {
+            if ($model !== null && $model !== '' && $accept($decoded, $model)) {
                 $latest = $model;
             }
         }

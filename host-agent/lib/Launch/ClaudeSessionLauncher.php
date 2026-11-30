@@ -13,6 +13,7 @@ use HostAgent\Services\Config;
 use HostAgent\Services\PromptInteractionService;
 use HostAgent\Services\TranscriptRouter;
 use HostAgent\Services\TranscriptService;
+use HostAgent\Services\SelectableModel;
 use HostAgent\Stores\SessionStatusStore;
 use HostAgent\Stores\SidecarStore;
 
@@ -53,6 +54,13 @@ class ClaudeSessionLauncher implements SessionLauncher
 
         if ($effort !== '' && !in_array($effort, ClaudeCodeAdapter::EFFORT_LEVELS, true)) {
             return ['ok' => false, 'message' => "--effort '{$effort}' is not a Claude level (" . implode(', ', ClaudeCodeAdapter::EFFORT_LEVELS) . ')'];
+        }
+
+        $model = is_string($request['model'] ?? null) ? $request['model'] : '';
+        $modelError = SelectableModel::launch_error($model);
+
+        if ($modelError !== null) {
+            return ['ok' => false, 'message' => $modelError];
         }
 
         foreach (['allowed_tools' => '--allowed-tools', 'disallowed_tools' => '--disallowed-tools'] as $key => $flag) {
@@ -109,6 +117,12 @@ class ClaudeSessionLauncher implements SessionLauncher
                 return ['ok' => false, 'name' => $existing['name'], 'message' => "Session {$existing['name']} already exists; Claude's effort is fixed when its process starts, so --effort cannot change it"];
             }
 
+            $current = SidecarStore::read_sidecar($existing['name'])['model'] ?? 'default';
+
+            if ($model !== '' && $model !== $current) {
+                return ['ok' => false, 'name' => $existing['name'], 'message' => "Session {$existing['name']} already tracks that conversation with model {$current}; --model cannot change it here"];
+            }
+
             return $prompt === ''
                 ? ['ok' => true, 'name' => $existing['name'], 'action' => 'reused', 'prompt_sent' => false, 'message' => "Session {$existing['name']} already tracks that conversation"]
                 : $this->deliver($existing['name'], 'reused', $prompt, $runtime, $existing['runtime']);
@@ -137,7 +151,7 @@ class ClaudeSessionLauncher implements SessionLauncher
             return ['ok' => false, 'message' => 'No transcript found for that conversation; pass a workdir if it lives under another account'];
         }
 
-        $resumed = $runtime->resume($workdir, $conversationId, $profile, $effort !== '' ? $effort : null);
+        $resumed = $runtime->resume($workdir, $conversationId, $profile, $effort !== '' ? $effort : null, $model !== '' ? $model : null);
 
         if ($resumed['ok'] !== true) {
             return $resumed;
