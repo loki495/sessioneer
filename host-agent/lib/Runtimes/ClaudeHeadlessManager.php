@@ -9,6 +9,8 @@ use HostAgent\Services\Config;
 use HostAgent\Services\ContextUsage;
 use HostAgent\Services\PermissionMode;
 use HostAgent\Services\QuotaLiveStateWriter;
+use HostAgent\Services\TranscriptRouter;
+use HostAgent\Services\TranscriptService;
 use HostAgent\Stores\SessionStatusStore;
 use HostAgent\Stores\SidecarStore;
 
@@ -636,7 +638,7 @@ final class ClaudeHeadlessManager
             return ['ok' => false, 'message' => 'Rejected: invalid model'];
         }
 
-        return $this->control_request($session, ['subtype' => 'set_model', 'model' => $model], $stream);
+        return $this->control_request($session, ['subtype' => 'set_model', 'model' => $model], $stream, 'set_model', $model);
     }
 
     /**
@@ -690,7 +692,7 @@ final class ClaudeHeadlessManager
      * @param resource $stream
      * @return array<string, mixed>|null
      */
-    private function control_request(string $session, array $request, $stream, string $kind = 'control', ?string $effort = null): ?array
+    private function control_request(string $session, array $request, $stream, string $kind = 'control', ?string $value = null): ?array
     {
         $tracked = $this->tracked($session);
 
@@ -712,7 +714,7 @@ final class ClaudeHeadlessManager
             return ['ok' => false, 'message' => 'Could not write to the Claude process'];
         }
 
-        $child->controlWaiters[$requestId] = ['client' => $stream, 'deadline' => microtime(true) + self::CONTROL_TIMEOUT_SECONDS, 'reset_context' => ($request['subtype'] ?? null) === 'set_model', 'kind' => $kind, 'effort' => $effort];
+        $child->controlWaiters[$requestId] = ['client' => $stream, 'deadline' => microtime(true) + self::CONTROL_TIMEOUT_SECONDS, 'reset_context' => ($request['subtype'] ?? null) === 'set_model', 'kind' => $kind, 'value' => $value];
 
         return null;
     }
@@ -840,9 +842,18 @@ final class ClaudeHeadlessManager
         // last known one (Sessioneer vocabulary, kept in session_status).
         $mode = $options['starting_mode'] ?? (SessionStatusStore::read_status($session)['mode'] ?? null);
 
+        // A `-p` resume does not restore the model either: re-apply the one the
+        // session was given, else the one its conversation last ran on.
+        $model = $options['model'] ?? $sidecar['model'] ?? null;
+
+        if ($model === null && !$fresh && $existingId !== null) {
+            $transcript = TranscriptRouter::find_transcript_path($existingId, $profile);
+            $model = $transcript !== null ? TranscriptService::find_resume_model($transcript) : null;
+        }
+
         $adapterOptions = [
             'profile' => $profile,
-            'model' => $options['model'] ?? null,
+            'model' => $model,
             'effort' => $sidecar['effort'] ?? null,
             'starting_mode' => is_string($mode) ? $mode : null,
             'enable_task_tools' => !empty($options['enable_task_tools']),
@@ -1351,7 +1362,11 @@ final class ClaudeHeadlessManager
                 $this->reply($waiter['client'], ['ok' => false, 'message' => 'Claude did not acknowledge the effort change']);
                 return;
             }
-            SidecarStore::set_effort($child->name, $waiter['effort']);
+            SidecarStore::set_effort($child->name, $waiter['value']);
+        }
+
+        if ($waiter['kind'] === 'set_model' && ($response['subtype'] ?? null) === 'success') {
+            SidecarStore::set_model($child->name, $waiter['value']);
         }
 
         if ($waiter['reset_context']) {

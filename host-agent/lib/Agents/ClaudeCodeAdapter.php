@@ -45,13 +45,13 @@ class ClaudeCodeAdapter implements AgentAdapter
      * (?string, this app's own manual/accept edits/plan/auto vocabulary)
      * mirror create_agent_session()'s own former inline parameters exactly -
      * see that method's docblock (unchanged) for why each exists.
-     * $options['model'] (?string) is one of SelectableModel::PICKER_OPTIONS'
-     * keys minus 'default' (sonnet/fable/opus/haiku) - the real CLI's
-     * `--model` flag accepts these bare aliases directly (confirmed against
-     * https://code.claude.com/docs/en/cli-reference), so this is passed
-     * straight through rather than resolved to a full model id. 'default'/
-     * empty/missing means "no --model flag at all", same "omit rather than
-     * pass a sentinel" shape starting_mode already uses below.
+     * $options['model'] (?string) is a family selector (sonnet/fable/opus/
+     * haiku) or a full model id, as SelectableModel::is_launch_value() defines
+     * it - the real CLI's `--model` flag accepts both
+     * (https://code.claude.com/docs/en/cli-reference), so the value is passed
+     * straight through. 'default'/empty/missing means "no --model flag at
+     * all", same "omit rather than pass a sentinel" shape starting_mode
+     * already uses below.
      *
      * $options['profile'] (?string) names an entry under agents.php's
      * 'claude.profiles' (see Config::claude_profile_config()) - e.g. a
@@ -217,7 +217,9 @@ class ClaudeCodeAdapter implements AgentAdapter
 
         $model = $options['model'] ?? null;
 
-        if (is_string($model) && $model !== '' && $model !== 'default' && array_key_exists($model, SelectableModel::PICKER_OPTIONS)) {
+        // Callers refuse a bad value with SelectableModel::launch_error(); this is
+        // the last guard against passing one to the CLI.
+        if (is_string($model) && SelectableModel::is_launch_value($model)) {
             array_push($flags, '--model', $model);
         }
 

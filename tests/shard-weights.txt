@@ -7,6 +7,7 @@ test_antigravity_prompt_parser.php 1
 test_antigravity_quota_poll.php 1
 test_antigravity_transcript.php 1
 test_bare_headless_exclusion.php 1
+test_claude_launch_model.php 8
 test_claude_headless_dispatch.php 3
 test_claude_headless_health.php 1
 test_claude_headless_manager.php 21

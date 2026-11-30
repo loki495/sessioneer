@@ -106,6 +106,13 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
             return ['ok' => false, 'message' => 'create() requires an existing absolute workdir'];
         }
 
+        $modelError = SelectableModel::launch_error($options['model'] ?? null);
+
+        if ($modelError !== null) {
+            return ['ok' => false, 'message' => $modelError];
+        }
+
+        $model = self::stored_model($options['model'] ?? null);
         $profile = is_string($options['profile'] ?? null) && $options['profile'] !== '' ? $options['profile'] : null;
         $name = HeadlessSessionName::generate(self::AGENT_ID);
         // Separate concurrent Quick Prompt submissions before any sidecar
@@ -141,10 +148,14 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
             SidecarStore::set_effort($name, $options['effort']);
         }
 
+        if ($model !== null) {
+            SidecarStore::set_model($name, $model);
+        }
+
         $reply = $this->client->request('sessioneer/spawn', [
             'session' => $name,
             'fresh' => true,
-            'model' => is_string($options['model'] ?? null) ? $options['model'] : null,
+            'model' => $model,
             'starting_mode' => is_string($options['starting_mode'] ?? null) ? $options['starting_mode'] : null,
             'enable_task_tools' => !empty($options['enable_task_tools']),
             'no_tools' => !empty($options['no_tools']),
@@ -167,10 +178,19 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
      * transcript, whoever holds it (a pane, another headless session, or a
      * bare `claude` typed in a terminal).
      *
+     * Without $model the conversation keeps the model it last ran on; "default"
+     * asks for the account's default instead.
+     *
      * @return array{ok:bool, name?:string, id?:string, session?:array<string,mixed>, message?:string}
      */
-    public function resume(string $workdir, string $agentSessionId, ?string $profile = null, ?string $effort = null): array
+    public function resume(string $workdir, string $agentSessionId, ?string $profile = null, ?string $effort = null, ?string $model = null): array
     {
+        $modelError = SelectableModel::launch_error($model);
+
+        if ($modelError !== null) {
+            return ['ok' => false, 'message' => $modelError];
+        }
+
         if ($workdir === '' || $workdir[0] !== '/' || !is_dir($workdir)) {
             return ['ok' => false, 'message' => 'Working directory must be an existing absolute path'];
         }
@@ -196,9 +216,13 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
                 return $busy;
             }
 
-            if (TranscriptRouter::find_transcript_path($agentSessionId, $profile) === null) {
+            $transcript = TranscriptRouter::find_transcript_path($agentSessionId, $profile);
+
+            if ($transcript === null) {
                 return ['ok' => false, 'message' => 'No transcript was found for that conversation'];
             }
+
+            $startModel = $model === null || $model === '' ? TranscriptService::find_resume_model($transcript) : self::stored_model($model);
 
             $name = HeadlessSessionName::generate(self::AGENT_ID);
             SidecarStore::write_sidecar($name, [
@@ -216,7 +240,13 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
                 SidecarStore::set_effort($name, $effort);
             }
 
-            $reply = $this->client->request('sessioneer/spawn', ['session' => $name]);
+            if ($startModel !== null) {
+                SidecarStore::set_model($name, $startModel);
+            }
+
+            // "default" travels with the spawn so the manager does not fall
+            // back to the transcript's model.
+            $reply = $this->client->request('sessioneer/spawn', ['session' => $name] + ($model === 'default' ? ['model' => 'default'] : []));
 
             if (($reply['ok'] ?? false) !== true) {
                 SidecarStore::delete_sidecar($name);
@@ -230,6 +260,12 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    /** The launch value worth remembering: null stands for the account's default. */
+    private static function stored_model(mixed $model): ?string
+    {
+        return is_string($model) && $model !== '' && $model !== 'default' ? $model : null;
     }
 
     public function list(): array

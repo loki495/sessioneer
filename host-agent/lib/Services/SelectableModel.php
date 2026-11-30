@@ -34,6 +34,29 @@ class SelectableModel
     ];
 
     /**
+     * True for a value `claude --model` can be started with: a family selector
+     * (every PICKER_OPTIONS key but "default") or a full model id such as
+     * "claude-opus-5-5" or "claude-haiku-4-5-20251001", either one optionally
+     * with the "[1m]" context suffix.
+     */
+    public static function is_launch_value(string $model): bool
+    {
+        return preg_match('/^(?:sonnet|fable|opus|haiku|claude-(?:sonnet|fable|opus|haiku)(?:-\d+)+)(?:\[1m\])?$/D', $model) === 1;
+    }
+
+    /** Why a requested launch model is refused; null when it is usable or none was asked for. */
+    public static function launch_error(mixed $model): ?string
+    {
+        if ($model === null || $model === '' || $model === 'default' || (is_string($model) && self::is_launch_value($model))) {
+            return null;
+        }
+
+        $shown = is_string($model) ? $model : get_debug_type($model);
+
+        return "--model '{$shown}' is not a Claude model: use sonnet, fable, opus, haiku, default or a full id such as claude-opus-5-5";
+    }
+
+    /**
      * Maps a raw model ID off a transcript's own message.model field (e.g.
      * "claude-sonnet-5", or an older dated pin like
      * "claude-sonnet-4-5-20250929") to this app's own PICKER_OPTIONS key, by

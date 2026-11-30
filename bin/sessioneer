@@ -74,8 +74,10 @@ function usage(): string
                         resumed headless.
       --workdir DIR     working directory (default: current directory; for
                         --resume, the directory recorded in the transcript)
-      --model NAME      model for a new session. OpenCode takes provider/model
-                        (for example opencode-go/gpt-6.1).
+      --model NAME      model for a new session (Claude: also a resumed one).
+                        Claude takes sonnet, opus, haiku, fable, default or a
+                        full id such as claude-opus-5-5; OpenCode takes
+                        provider/model (for example opencode-go/gpt-6.1).
       --effort LEVEL    reasoning level for a new or resumed session (Claude: low,
                         medium, high, xhigh, max; Codex: the levels its model lists;
                         not offered for ollama or opencode)
