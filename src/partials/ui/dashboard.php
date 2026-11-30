@@ -42,6 +42,10 @@
     </div>
     <?php $tagOptions = []; foreach ($sessions as $row) { foreach (($row['tags'] ?? []) as $tag) { $tagOptions[$tag] = $tag; } } sort($tagOptions); ?>
     <select id="ui-tag-filter" aria-label="Filter by tag"><option value="">All tags</option><?php foreach ($tagOptions as $tag): ?><option value="<?= $this->e($tag) ?>"><?= $this->e($tag) ?></option><?php endforeach ?></select>
+    <div class="ui-filter-selects">
+      <select id="ui-agent-filter" aria-label="Filter by agent"><option value="">All agents</option></select>
+      <select id="ui-profile-filter" aria-label="Filter by profile"><option value="">All profiles</option></select>
+    </div>
     <div id="ui-sessions" class="ui-stack"><?= $sessionsHtml ?></div>
     <p id="ui-filter-empty" class="ui-muted ui-center" hidden>Nothing matches this filter.</p>
     <div id="ui-bare"><?= $bareHtml ?></div>
@@ -61,6 +65,10 @@
       <span class="ui-sr">Filter archived sessions</span>
       <input type="search" id="ui-archived-filter" placeholder="Filter archived by title or folder&hellip;" autocomplete="off">
     </label>
+    <div class="ui-filter-selects">
+      <select id="ui-archived-agent-filter" aria-label="Filter archived by agent"><option value="">All agents</option></select>
+      <select id="ui-archived-profile-filter" aria-label="Filter archived by profile"><option value="">All profiles</option></select>
+    </div>
     <div id="ui-archived" class="ui-stack"><p class="ui-muted ui-center">Loading&hellip;</p></div>
     <button type="button" class="ui-btn ui-btn-quiet ui-block" id="ui-archived-more" hidden>Show more</button>
   </section>

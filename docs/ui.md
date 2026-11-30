@@ -147,11 +147,12 @@ in [cli.md](cli.md#context-quotas-and-rotation).
 ## Dashboard coverage
 
 Covered: live session list with status/agent/account/runtime/worker/starred
-state and ordering, needs-input / working / idle filters, one-tap answers to
+state and ordering, needs-input / working / idle filters, an agent and an
+account select beside the tag filter, one-tap answers to
 single-question prompts, star, rename, kill, take over a terminal session as headless, new session (agent, account, model, starting mode, task
 tools, an optional first message, folder browser with new folder), "Hide idle unstarred", "Show worker
 sessions", poll interval, kill inactive > 12h, bare-process list with Take over (headless) and kill, scheduled wake-ups fold (hidden when empty) with full prompt and Cancel, a clock chip on cards with a pending wake-up,
-lazy archived list with filter, Resume (headless), content
+lazy archived list with filter, the same agent and account selects, Resume (headless), content
 search across live and archived sessions with Archive/Unarchive, usage meters
 per agent, health checks, hook install banner, push-check interval, agent
 unreachable banner, light/dark.
@@ -163,6 +164,13 @@ itself (the card opens the session page for those), Web Push
 subscribe/unsubscribe, pull to refresh, a "New content"
 divider and per-block highlight colours, and the full-screen draft editor.
 There is no sidebar: the sessions popup in the session page replaces it.
+
+The agent and account selects on the dashboard, the archived list and the
+session page's popup share one remembered choice (`sessioneer-sessions-agent-filter`
+and `sessioneer-sessions-profile-filter` in `localStorage`), so choosing Work in
+one place narrows the other two. Their options come from the rows each list
+already has, so a new agent or account needs no list to maintain; a saved choice
+stays selectable even when no row currently has it.
 
 ## Session page (`/session?session=<name>`)
 
