@@ -1,6 +1,7 @@
 <article class="ui-card ui-card-flat" data-bare-pid="<?= (int)$pid ?>">
   <div class="ui-card-main">
     <div class="ui-title"><?= $this->e($title) ?></div>
+    <div class="ui-chips"><span class="ui-chip ui-chip-profile<?= $profileLabel === 'Work' ? ' ui-chip-work' : '' ?>"><?= $this->e($profileLabel) ?></span></div>
     <?php if (!empty($cwd)): ?><div class="ui-path"><?= $this->e((string)$cwd) ?></div><?php endif ?>
     <div class="ui-meta">
       <span>pid <?= (int)$pid ?></span>

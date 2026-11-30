@@ -316,7 +316,20 @@ class SidecarStore
 
     public static function delete_sidecar(string $sessionName): void
     {
-        $stmt = self::db()->prepare('DELETE FROM sidecars WHERE session_name = ?');
+        $db = self::db();
+        $lookup = $db->prepare('SELECT agent_session_id FROM sidecars WHERE session_name = ?');
+        $lookup->execute([$sessionName]);
+        $conversationId = $lookup->fetchColumn();
+
+        if (is_string($conversationId) && $conversationId !== '' && $conversationId !== $sessionName) {
+            try {
+                SessionLinkStore::remember($sessionName, $conversationId);
+            } catch (\PDOException $exception) {
+                error_log('Sessioneer could not save a session link alias: ' . $exception->getMessage());
+            }
+        }
+
+        $stmt = $db->prepare('DELETE FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
     }
 

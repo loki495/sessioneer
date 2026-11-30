@@ -28,7 +28,7 @@
     <div class="ui-chips">
       <?php foreach ($tags as $tag): ?><span class="ui-chip ui-chip-tag"><?= $this->e($tag) ?></span><?php endforeach ?>
       <span class="ui-chip ui-agent-<?= $this->e($agentId) ?>"><?= $this->e($agentPill ?? $agentLabel) ?></span>
-      <?php if ($profile !== null): ?><span class="ui-chip<?= $profile !== 'Personal' ? ' ui-chip-accent' : '' ?>"><?= $this->e($profile) ?></span><?php endif ?>
+      <?php if ($profile !== null): ?><span class="ui-chip ui-chip-profile<?= $profile === 'Work' ? ' ui-chip-work' : '' ?>"><?= $this->e($profile) ?></span><?php endif ?>
       <?php if ($readOnly): ?><span class="ui-chip ui-chip-warn">Terminal, read only</span><?php endif ?>
       <?php if ($isWorker): ?><span class="ui-chip ui-chip-accent">Worker</span><?php endif ?>
       <?php if (!empty($conversationId)): ?><span class="ui-chip ui-chip-id" title="Conversation <?= $this->e((string)$conversationId) ?>">&hellip;<?= $this->e(substr((string)$conversationId, -8)) ?></span><?php endif ?>

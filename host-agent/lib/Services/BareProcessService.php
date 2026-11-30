@@ -674,11 +674,14 @@ class BareProcessService
                 return $b;
             }
 
-            $path = TranscriptRouter::find_transcript_path_any_profile($agentSessionId);
+            $resolved = TranscriptRouter::find_claude_profile_for_session_id($agentSessionId);
+            $path = $resolved['path'];
             $cwd = is_string($b['cwd'] ?? null) ? $b['cwd'] : null;
             $title = $path !== null ? SessionService::title_cascade(TranscriptService::find_display_title($path), null, $cwd, $agentSessionId) : null;
 
-            return $b + ['resolved_agent_session_id' => $agentSessionId, 'resolved_title' => $title];
+            $profile = $path !== null ? ['resolved_profile' => $resolved['profile']] : [];
+
+            return $b + ['resolved_agent_session_id' => $agentSessionId, 'resolved_title' => $title] + $profile;
         }, $bare);
     }
 

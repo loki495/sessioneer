@@ -557,6 +557,7 @@
     listEl.appendChild(el);
     var item = { el: el, text: text.trim(), at: Date.now(), pairs: pairs || null };
     pending.push(item);
+    renderArchiveReady();
     showEmpty();
     toBottom();
 
@@ -566,6 +567,7 @@
     if (!item) { return; }
     if (item.el.parentNode) { item.el.parentNode.removeChild(item.el); }
     pending = pending.filter(function (p) { return p !== item; });
+    renderArchiveReady();
   }
   function reconcilePending(fresh) {
     if (!pending.length) { return; }
@@ -936,6 +938,48 @@
 
   function statusOf(d) { return d.blocked_reason ? 'blocked' : (d.working ? 'working' : 'idle'); }
 
+  function profileChip(d) {
+    if ((d.agent || 'claude') !== 'claude') { return ''; }
+    var profile = String(d.profile || 'personal');
+    var label = profile.charAt(0).toUpperCase() + profile.slice(1);
+    return '<span class="ui-chip ui-chip-profile' + (profile.toLowerCase() === 'work' ? ' ui-chip-work' : '') + '">' + esc(label) + '</span>';
+  }
+
+  var archiveButton = $('sess-archive-ready');
+  var archiveOffer = $('sess-archive-offer');
+  function renderArchiveReady() {
+    if (!archiveOffer) { return; }
+    var message = detail.last_message;
+    var blocks = message && message.role === 'assistant' ? (message.blocks || []) : [];
+    var last = blocks[blocks.length - 1];
+    var text = last && last.kind === 'text' ? String(last.text || '').trim() : '';
+    var finalLine = text.split('\n').pop().trim();
+    var ready = /^(?:\*\*|__)?(?:safe to archive(?: this session)?|all planned work is done)[.!]?(?:\*\*|__)?[.!]?$/i.test(finalLine);
+    archiveOffer.hidden = !ready || !detail.agent_session_id || !!detail.last_turn_error
+      || statusOf(detail) !== 'idle' || (!!detail.status && detail.status !== 'idle') || pending.length > 0;
+  }
+
+  if (archiveButton instanceof HTMLButtonElement) {
+    archiveButton.addEventListener('click', function () {
+      if (archiveOffer.hidden || archiveButton.disabled) { return; }
+      if (!window.confirm('Archive “' + (detail.title || session) + '”? You can resume it from the archive.')) { return; }
+      var id = detail.agent_session_id;
+      archiveButton.disabled = true;
+      post('/action', { action: 'archive_idle', session: session }).then(function (result) {
+        if (result.ok) {
+          window.location.href = '/archived-session?agent_session_id=' + encodeURIComponent(id);
+          return;
+        }
+        archiveButton.disabled = false;
+        toast(result.message || 'Could not archive the session', true);
+        pollNow();
+      }).catch(function () {
+        archiveButton.disabled = false;
+        toast('Network error: could not archive the session', true);
+      });
+    });
+  }
+
   function renderHeader(d) {
     var title = d.title || d.name || session;
     $('sess-title').textContent = title;
@@ -944,7 +988,7 @@
     var bits = ['<i class="ui-dot ui-dot-' + status + '" role="img" aria-label="' + (status === 'blocked' ? 'needs input' : status) + '"></i>'];
     bits.push('<span>' + (status === 'blocked' ? 'needs input' : status) + '</span>');
     if (d.agent && d.agent !== 'claude') { bits.push('<span class="ui-chip ui-agent-' + esc(d.agent) + '">' + esc(d.agent_label || d.agent) + '</span>'); }
-    if (d.agent === 'claude' && d.profile) { bits.push('<span class="ui-chip ui-chip-accent">' + esc(d.profile) + '</span>'); }
+    bits.push(profileChip(d));
     if (d.runtime !== 'headless') { bits.push('<span class="ui-chip ui-chip-warn">Terminal, read only</span>'); }
     if (d.git_branch) { bits.push('<span>' + esc(d.git_branch) + '</span>'); }
     var pct = d.context_used_percentage;
@@ -960,7 +1004,7 @@
     document.title = title;
     var bits = ['<span class="ui-chip">Archived</span>'];
     if (d.agent && d.agent !== 'claude') { bits.push('<span class="ui-chip ui-agent-' + esc(d.agent) + '">' + esc(d.agent_label || d.agent) + '</span>'); }
-    if (d.agent === 'claude' && d.profile) { bits.push('<span class="ui-chip ui-chip-accent">' + esc(d.profile) + '</span>'); }
+    bits.push(profileChip(d));
     if (d.last_activity) { bits.push('<span>' + esc(relTime(new Date(d.last_activity * 1000).toISOString())) + '</span>'); }
     $('sess-sub').innerHTML = bits.join('');
   }
@@ -1023,6 +1067,7 @@
     renderHeader(d);
     renderThinking(d, false);
     renderError(d);
+    renderArchiveReady();
     var near = nearBottom();
     var changed = renderPrompt(d);
     renderFooter(d);
@@ -1394,7 +1439,7 @@
 
   window.UiSession.api = {
     session: session, csrf: function () { return csrf; }, esc: esc, toast: toast, post: post, getJson: getJson, qs: qs,
-    copy: copyText, fileSize: fileSize, relTime: relTime, save: save, load: load, prefs: prefs,
+    copy: copyText, fileSize: fileSize, relTime: relTime, save: save, load: load, prefs: prefs, profileChip: profileChip,
     detail: function () { return detail; }, parseAnswered: parseAnswered, answerRows: answerRows, rememberAnswers: rememberAnswers,
     pollNow: pollNow, schedule: schedule,
     jumpTo: function (line) { resetTranscript(); return loadFirstPage(line); },

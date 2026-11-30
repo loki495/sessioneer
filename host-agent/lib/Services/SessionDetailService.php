@@ -103,7 +103,10 @@ class SessionDetailService
             return ['ok' => false, 'message' => 'No transcript recorded for this session'];
         }
 
-        return self::transcript_page_for_claude_session($agentSessionId, $before, $limit, $after, $untilRealUserMessage, is_string($sidecar['profile'] ?? null) ? $sidecar['profile'] : null, $includeThinking);
+        $profile = is_string($sidecar['profile'] ?? null) ? $sidecar['profile'] : null;
+        $path = TranscriptRouter::find_transcript_path($agentSessionId, $profile);
+
+        return self::transcript_page($path, $before, $limit, $after, $untilRealUserMessage, $includeThinking);
     }
 
     /**
@@ -125,13 +128,15 @@ class SessionDetailService
      */
     public static function archived_session_history(string $agentSessionId, ?int $before, int $limit, ?int $after = null, ?string $profile = null): array
     {
-        $result = self::transcript_page_for_claude_session($agentSessionId, $before, $limit, $after, false, $profile);
+        $path = $profile === null
+            ? TranscriptRouter::find_transcript_path_any_profile($agentSessionId)
+            : TranscriptRouter::find_transcript_path($agentSessionId, $profile);
+        $result = self::transcript_page($path, $before, $limit, $after);
 
-        if (!($result['ok'] ?? false)) {
+        if (!$result['ok']) {
             return $result;
         }
 
-        $path = TranscriptRouter::find_transcript_path($agentSessionId, $profile);
         $cwd = null;
 
         if ($path !== null) {
@@ -149,16 +154,10 @@ class SessionDetailService
     }
 
     /**
-     * Shared by session_history() (resolves $agentSessionId via a live
-     * session's sidecar first) and archived_session_history() (already has
-     * it) - both just want a page of a transcript once they know which one.
-     *
-     * @return array{ok:bool, entries?:array<int, array>, next_before?:?int, has_more?:bool, message?:string}
+     * @return array{ok:bool, entries?:array<int, array<string, mixed>>, next_before?:?int, has_more?:bool, message?:string}
      */
-    private static function transcript_page_for_claude_session(string $agentSessionId, ?int $before, int $limit, ?int $after, bool $untilRealUserMessage = false, ?string $profile = null, bool $includeThinking = false): array
+    private static function transcript_page(?string $path, ?int $before, int $limit, ?int $after, bool $untilRealUserMessage = false, bool $includeThinking = false): array
     {
-        $path = TranscriptRouter::find_transcript_path($agentSessionId, $profile);
-
         if ($path === null) {
             return ['ok' => false, 'message' => 'Transcript file not found'];
         }

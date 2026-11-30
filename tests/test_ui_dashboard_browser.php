@@ -77,6 +77,18 @@ try {
     if ($page !== null) {
         assert_true(cdp_set_viewport($page, 390, 844, 1.0, true), 'dashboard: phone viewport set');
         assert_true(cdp_navigate($page, $base . '/'), 'dashboard: page loads');
+        assert_equal('Personal', cdp_evaluate($page, "document.querySelector('[data-session] .ui-chip-profile:not(.ui-chip-work)').textContent"), 'dashboard: the default Claude profile is labelled');
+        assert_equal('Work', cdp_evaluate($page, "document.querySelector('.ui-chip-work').textContent"), 'dashboard: Work is labelled');
+        assert_equal(['rgb(219, 234, 254)', 'rgb(30, 58, 138)'], cdp_evaluate($page, <<<'JS'
+        (function () {
+            var root = document.documentElement, oldTheme = root.dataset.theme;
+            var pill = document.querySelector('.ui-chip-work');
+            root.dataset.theme = 'light'; var light = getComputedStyle(pill).backgroundColor;
+            root.dataset.theme = 'dark'; var dark = getComputedStyle(pill).backgroundColor;
+            root.dataset.theme = oldTheme;
+            return [light, dark];
+        }())
+        JS), 'dashboard: Work has a distinct background in both themes');
         assert_equal([], cdp_drain_console_errors($page), 'dashboard: boot has no uncaught exception or console error');
         assert_true(cdp_click($page, '#ui-new'), 'new session: user clicks the New button');
         $opened = uidb_wait($page, "document.getElementById('ui-new-dialog').open");

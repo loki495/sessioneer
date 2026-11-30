@@ -33,6 +33,7 @@ use HostAgent\Services\CodexTranscriptService;
 use HostAgent\Services\UploadService;
 use HostAgent\Services\QuotaService;
 use HostAgent\Stores\SidecarStore;
+use HostAgent\Stores\SessionLinkStore;
 use HostAgent\Stores\SessionStatusStore;
 use HostAgent\Stores\GlobalStateStore;
 use HostAgent\Runtimes\RuntimeRegistry;
@@ -469,6 +470,25 @@ function sessioneer_dispatch_action(array $request): array
                 (string)($request['agent_session_id'] ?? ''),
                 is_string($request['profile'] ?? null) && $request['profile'] !== '' ? $request['profile'] : null
             );
+
+        case 'resolve_session_link':
+            $oldName = (string)($request['session'] ?? '');
+            $id = (string)($request['agent_session_id'] ?? '');
+            if ($id === '' && $oldName !== '') {
+                $id = SessionLinkStore::find($oldName) ?? $oldName;
+            }
+
+            $name = SidecarStore::find_by_agent_session_id($id);
+            if ($name !== null && $name !== $oldName) {
+                $detail = sessioneer_dispatch_action(['action' => 'session_detail', 'session' => $name]);
+                if (($detail['ok'] ?? false) === true && ($detail['agent_session_id'] ?? null) === $id) {
+                    return ['ok' => true, 'session' => $name];
+                }
+            }
+
+            return $id !== '' && TranscriptRouter::find_transcript_path_any_profile($id) !== null
+                ? ['ok' => true, 'agent_session_id' => $id]
+                : ['ok' => false, 'message' => 'Session not found'];
 
         case 'session_history':
             $historySession = (string)($request['session'] ?? '');

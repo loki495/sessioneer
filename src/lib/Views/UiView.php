@@ -262,6 +262,7 @@ class UiView extends View
             $rows .= self::render('ui/bare-row', [
                 'pid' => (int)$b['pid'],
                 'title' => (string)($b['resolved_title'] ?? $b['title'] ?? 'Claude process'),
+                'profileLabel' => array_key_exists('resolved_profile', $b) ? self::profile_label($b['resolved_profile']) : 'Profile unknown',
                 'cwd' => $b['cwd'] ?? null,
                 'tmuxSession' => $b['tmux_session'] ?? null,
                 'startedAt' => ($b['started_at'] ?? null) !== null ? self::relative_time((int)$b['started_at']) : null,

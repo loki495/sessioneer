@@ -17,6 +17,7 @@ require __DIR__ . '/lib/free_port.php';
 require __DIR__ . '/lib/cdp.php';
 
 const UIB_SESSION = 'cc-20260101-1200';
+const UIB_CONVERSATION = '11111111-2222-4333-8444-555555555555';
 const UIB_BLOCKED = 'cc-20260101-1300';
 const UIB_ARCHIVED = '99999999-8888-4777-a666-555555555555';
 
@@ -92,7 +93,8 @@ try {
 
     if ($page !== null) {
         assert_true(cdp_set_viewport($page, 390, 844, 1.0, true), 'cdp: phone viewport (390x844) set');
-        assert_true(cdp_navigate($page, "{$base}/session?session=" . UIB_SESSION), 'navigation to the session page succeeds');
+        assert_true(cdp_navigate($page, "{$base}/session?agent_session_id=" . UIB_CONVERSATION), 'navigation by conversation id succeeds');
+        assert_equal('?session=' . UIB_SESSION, cdp_evaluate($page, 'location.search'), 'links: the permalink opens the current live session');
         assert_true(uib_wait($page, "document.querySelectorAll('#sess-list > *').length > 5"), 'the transcript renders');
 
         // --- transcript ---
@@ -427,6 +429,8 @@ try {
         // --- sessions popup: needs-input first, filter, star toggle, tap switches ---
         cdp_evaluate($page, "document.querySelector('[data-open=\"sess-sessions\"]').click()");
         assert_true(uib_wait($page, "document.querySelectorAll('#sess-sessions-list .sess-srow').length === 2"), 'sessions popup: lists every session');
+        assert_equal('Personal', cdp_evaluate($page, "document.querySelector('#sess-sessions-list .is-current .ui-chip-profile').textContent"), 'sessions popup: default account has a Personal pill');
+        assert_equal('Work', cdp_evaluate($page, "document.querySelector('#sess-sessions-list .ui-chip-work').textContent"), 'sessions popup: Work has a distinct pill');
         assert_true((float)cdp_evaluate($page, "document.getElementById('sess-sessions').getBoundingClientRect().height") >= 844 * 0.85, 'sessions popup: opens at full height instead of the loading height');
         assert_equal(UIB_SESSION, cdp_evaluate($page, "decodeURIComponent(document.querySelector('#sess-sessions-list .sess-srow-main').getAttribute('href').split('session=')[1])"), 'sessions popup: the open session is pinned on top');
         assert_equal(UIB_BLOCKED, cdp_evaluate($page, "decodeURIComponent(document.querySelector('#sess-sessions-list .sess-srow:not(.is-current) .sess-srow-main').getAttribute('href').split('session=')[1])"), 'sessions popup: below the divider, the session needing input is first');
@@ -563,7 +567,25 @@ try {
         assert_true(uib_wait($page, "location.pathname === '/'"), 'swipe: with nothing to go back to, a right swipe opens the dashboard');
 
         // --- archived conversation: read-only transcript, Resume, search and jump ---
-        assert_true(cdp_navigate($page, "{$base}/archived-session?agent_session_id=" . UIB_ARCHIVED), 'navigation to the archived page succeeds');
+        $archiveUrl = "{$base}/session?agent_session_id=" . UIB_ARCHIVED;
+        assert_true(cdp_navigate($page, "{$base}/session?session=" . UIB_SESSION), 'links: reopen the live session');
+        $archiveLink = json_encode("[Refactor the old widget]({$archiveUrl})");
+        cdp_evaluate($page, <<<JS
+        (function () {
+            var originalFetch = window.fetch;
+            window.fetch = function (url, options) {
+                if (String(url).indexOf('/history?') !== 0) { return originalFetch(url, options); }
+                var entry = { type: 'assistant', role: 'assistant', timestamp: '2026-01-01T12:00:05Z', blocks: [{ kind: 'text', text: {$archiveLink} }], line: 3 };
+                return Promise.resolve(new Response(JSON.stringify({ ok: true, entries: [entry], has_more: false }), { status: 200 }));
+            };
+            UiSession.api.jumpTo(0);
+        }())
+        JS);
+        assert_true(uib_wait($page, "document.querySelector('#sess-list .sess-text a') !== null"), 'links: a Markdown session reference becomes an anchor');
+        assert_equal('Refactor the old widget', cdp_evaluate($page, "document.querySelector('#sess-list .sess-text a').textContent"), 'links: the anchor uses the displayed session title');
+        assert_equal($archiveUrl, cdp_evaluate($page, "document.querySelector('#sess-list .sess-text a').href"), 'links: the anchor keeps the archive destination');
+        cdp_evaluate($page, "document.querySelector('#sess-list .sess-text a').click()");
+        assert_true(uib_wait($page, "location.pathname === '/archived-session'"), 'links: clicking the transcript link opens the archive');
         assert_true(uib_wait($page, "document.querySelectorAll('#sess-list > *').length > 5"), 'archived: the transcript renders');
         assert_equal('Refactor the old widget', cdp_evaluate($page, "document.getElementById('sess-title').textContent"), 'archived: header title');
         assert_contains('Archived', (string)cdp_evaluate($page, "document.getElementById('sess-sub').textContent"), 'archived: header says archived');
@@ -590,6 +612,43 @@ try {
         cdp_evaluate($page, "window.__posted = []; var of = window.fetch; window.fetch = function (u, o) { if (o && o.body) { window.__posted.push({ url: String(u), body: decodeURIComponent(o.body) }); } return of(u, o); }; true");
         cdp_evaluate($page, "document.getElementById('sess-resume').click()");
         assert_true(uib_wait($page, "location.pathname === '/session'"), 'archived: Resume (headless) lands on the new live session');
+
+        assert_true(cdp_navigate($page, "{$base}/session?session=claude-headless-archived-fixture&jump_line=3"), 'links: an older tracking-name URL still loads');
+        assert_equal('/archived-session?agent_session_id=' . UIB_ARCHIVED . '&jump_line=3', cdp_evaluate($page, 'location.pathname + location.search'), 'links: the redirect preserves the line jump');
+        assert_equal('Work', cdp_evaluate($page, "document.querySelector('#sess-sub .ui-chip-work').textContent"), 'archived: Work account is labelled');
+        assert_equal(null, cdp_evaluate($page, "document.getElementById('sess-archive-ready')"), 'archived: no live archive action');
+
+        assert_true(cdp_navigate($page, "{$base}/session?session=" . UIB_SESSION), 'archive offer: reopen the live session');
+        assert_equal('Personal', cdp_evaluate($page, "document.querySelector('#sess-sub .ui-chip-profile').textContent"), 'live header: default account is labelled');
+        uib_patch_detail($page, <<<'JS'
+        d.working = true; d.status = 'working'; d.blocked_reason = null; d.title = 'Fixture work in progress';
+        d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: 'Safe to archive this session.'}]};
+        JS);
+        assert_true(uib_wait($page, "document.getElementById('sess-title').textContent === 'Fixture work in progress'"), 'archive offer: the working state arrives');
+        assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-archive-offer').hidden"), 'archive offer: a working session stays protected');
+        uib_patch_detail($page, <<<'JS'
+        d.working = false; d.status = 'idle'; d.blocked_reason = null;
+        d.agent_session_id = '99999999-8888-4777-a666-555555555555';
+        d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: 'Checks passed.\n\n**All planned work is done.**'}]};
+        JS);
+        assert_true(uib_wait($page, "!document.getElementById('sess-archive-offer').hidden"), 'archive offer: an idle completion line offers Archive');
+        cdp_evaluate($page, <<<'JS'
+        (function () {
+            var original = window.fetch;
+            window.fetch = function (url, options) {
+                if (url === '/action' && options && options.body) {
+                    sessionStorage.setItem('archive-action', new URLSearchParams(options.body).get('action'));
+                }
+                return original(url, options);
+            };
+        }())
+        JS);
+        cdp_evaluate($page, "window.confirm = function () { window.__archiveAsked = true; return false; }; document.getElementById('sess-archive-ready').click()");
+        assert_equal(true, cdp_evaluate($page, "window.__archiveAsked && location.pathname === '/session'"), 'archive offer: cancelling leaves the live session open');
+        assert_equal(null, cdp_evaluate($page, "sessionStorage.getItem('archive-action')"), 'archive offer: cancelling sends no request');
+        cdp_evaluate($page, "window.confirm = function () { return true; }; document.getElementById('sess-archive-ready').click()");
+        assert_true(uib_wait($page, "location.pathname === '/archived-session'"), 'archive offer: confirmation uses the guarded action and opens the archive');
+        assert_equal('archive_idle', cdp_evaluate($page, "sessionStorage.getItem('archive-action')"), 'archive offer: the browser requests the idle-only archive action');
     }
 } finally {
     if ($page !== null) {

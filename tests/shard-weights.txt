@@ -137,3 +137,7 @@ test_session_tags_host.php 1
 test_session_tags_ui.php 1
 test_session_tags_browser.php 12
 test_cli_replaces.php 3
+test_cli_spawn_cleanup.php 1
+test_launch_spawn_cleanup.php 2
+test_tmp_project_takeover.php 6
+test_session_links.php 1
