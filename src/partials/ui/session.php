@@ -169,7 +169,7 @@ $bootstrap = json_encode([
       <label class="ui-field" for="sess-wake-at">Wake up at</label>
       <input type="datetime-local" id="sess-wake-at" required>
       <label class="ui-field" for="sess-wake-text">Prompt to send</label>
-      <textarea id="sess-wake-text" rows="3" maxlength="30000" required>continue</textarea>
+      <textarea id="sess-wake-text" rows="3" maxlength="30000" required>continue, quota refreshed</textarea>
       <div class="ui-row"><button type="submit" class="ui-btn">Schedule</button><button type="button" class="ui-btn" id="sess-wake-cancel">Cancel</button></div>
     </form>
     <?php if (!$archived): ?><div id="sess-wakes" class="ui-col"></div><?php endif ?>
