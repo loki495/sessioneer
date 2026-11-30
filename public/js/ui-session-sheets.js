@@ -630,7 +630,7 @@
       if (x.current_effort) { pill.push(x.current_effort); }
       bits.push('<span class="ui-chip ui-agent-' + esc(x.agent || 'claude') + '">' + esc(pill.join(' · ')) + '</span>');
     }
-    if ((x.agent || 'claude') === 'claude' && x.profile) { bits.push('<span class="ui-chip ui-chip-accent">' + esc(x.profile) + '</span>'); }
+    bits.push(api.profileChip(x));
     if (x.runtime !== 'headless') { bits.push('<span class="ui-chip ui-chip-warn">Terminal, read only</span>'); }
     if (typeof x.context_used_percentage === 'number') { bits.push('<span class="ui-chip">ctx ' + Math.round(x.context_used_percentage) + '%</span>'); }
     // Same tail the dashboard card shows (UiView card chip): the agent's own conversation id.
@@ -655,7 +655,8 @@
   function readChoice(key) { try { return window.localStorage.getItem(key) || ''; } catch (e) { return ''; } }
   function saveChoice(key, v) { try { window.localStorage.setItem(key, v); } catch (e) {} }
   function rowAgent(x) { return x.agent || 'claude'; }
-  function rowProfile(x) { return rowAgent(x) === 'claude' ? String(x.profile || '') : ''; }
+  function rowProfile(x) { return rowAgent(x) === 'claude' ? String(x.profile || 'personal') : ''; }
+  function rowProfileLabel(x) { var p = rowProfile(x); return p.charAt(0).toUpperCase() + p.slice(1); }
   function syncFilterSelect(select, key, label, valueOf, labelOf) {
     var chosen = readChoice(key);
     var values = {};
@@ -676,7 +677,7 @@
   function renderSessionRows() {
     var q = $('sess-sessions-filter').value.trim().toLowerCase();
     var agentChoice = syncFilterSelect($('sess-sessions-agent'), AGENT_KEY, 'All agents', rowAgent, function (x) { return x.agent_label || rowAgent(x); });
-    var profileChoice = syncFilterSelect($('sess-sessions-profile'), PROFILE_KEY, 'All profiles', rowProfile, rowProfile);
+    var profileChoice = syncFilterSelect($('sess-sessions-profile'), PROFILE_KEY, 'All profiles', rowProfile, rowProfileLabel);
     var order = { blocked: 0, working: 1, idle: 2 };
     // The open session is always pinned on top, outside the filter; the filter applies to the rest.
     var current = sessionRows.filter(function (x) { return x.name === session; });

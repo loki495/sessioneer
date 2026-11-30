@@ -69,9 +69,10 @@ class UiController extends Controller
     {
         AuthService::start_app_session();
 
-        $sessionName = trim((string)($_GET['session'] ?? ''));
+        $sessionName = is_string($_GET['session'] ?? null) ? trim($_GET['session']) : '';
+        $conversationId = is_string($_GET['agent_session_id'] ?? null) ? trim($_GET['agent_session_id']) : '';
 
-        if ($sessionName === '') {
+        if ($sessionName === '' && $conversationId === '') {
             header('Location: /', true, 303);
 
             return;
@@ -83,11 +84,32 @@ class UiController extends Controller
         // browser show a minute-old band and a stale reset time for a button that then posts.
         header('Cache-Control: no-store');
 
-        $detail = AgentClient::agent_call(['action' => 'session_detail', 'session' => $sessionName]);
         $jumpLine = isset($_GET['jump_line']) ? (int)$_GET['jump_line'] : 0;
+        $detail = $conversationId === ''
+            ? AgentClient::agent_call(['action' => 'session_detail', 'session' => $sessionName])
+            : ['ok' => false, 'message' => 'Session not found'];
+
+        if (($detail['ok'] ?? false) !== true) {
+            $target = AgentClient::agent_call([
+                'action' => 'resolve_session_link',
+                'session' => $sessionName,
+                'agent_session_id' => $conversationId,
+            ]);
+            $destination = is_string($target['session'] ?? null)
+                ? '/session?session=' . rawurlencode($target['session'])
+                : (is_string($target['agent_session_id'] ?? null)
+                    ? '/archived-session?agent_session_id=' . rawurlencode($target['agent_session_id'])
+                    : null);
+
+            if (($target['ok'] ?? false) === true && $destination !== null) {
+                header('Location: ' . $destination . ($jumpLine > 0 ? '&jump_line=' . $jumpLine : ''), true, 302);
+
+                return;
+            }
+        }
 
         echo UiView::session_page([
-            'sessionName' => $sessionName,
+            'sessionName' => $conversationId !== '' ? $conversationId : $sessionName,
             'csrfToken' => $csrfToken,
             'found' => (bool)($detail['ok'] ?? false),
             'detail' => $detail,
@@ -291,6 +313,7 @@ class UiController extends Controller
             'flow_judge' => $this->flow_judge(),
             'flow_schedule' => $this->flow_schedule(),
             'kill' => $this->agent_plain(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? ''), 'force' => true]),
+            'archive_idle' => $this->agent_plain(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? '')]),
             'take_over' => $this->take_over(),
             'take_over_confirm' => trim((string)($_POST['agent_session_id'] ?? '')) === ''
                 ? ['ok' => false, 'message' => 'Pick a conversation to resume']

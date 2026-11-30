@@ -164,6 +164,7 @@ $response = match ($action) {
             'name' => CANNED_BLOCKED_SESSION_NAME,
             'agent' => 'claude',
             'agent_label' => 'Claude Code',
+            'profile' => 'work',
             'runtime' => 'headless',
             'agent_session_id' => CANNED_BLOCKED_AGENT_SESSION_ID,
             'activity' => time() - 60,
@@ -213,6 +214,12 @@ $response = match ($action) {
             'profile' => CANNED_ARCHIVED_CLAUDE_PROFILE,
         ]],
     ],
+    'resolve_session_link' => match (true) {
+        ($request['agent_session_id'] ?? null) === CANNED_CLAUDE_SESSION_ID => ['ok' => true, 'session' => CANNED_SESSION_NAME],
+        ($request['agent_session_id'] ?? null) === CANNED_ARCHIVED_CLAUDE_SESSION_ID,
+        ($request['session'] ?? null) === 'claude-headless-archived-fixture' => ['ok' => true, 'agent_session_id' => CANNED_ARCHIVED_CLAUDE_SESSION_ID],
+        default => ['ok' => false, 'message' => 'Session not found'],
+    },
     'archived_session_detail' => ($request['agent_session_id'] ?? null) === CANNED_ARCHIVED_CLAUDE_SESSION_ID
         ? [
             'ok' => true,
@@ -364,9 +371,13 @@ $response = match ($action) {
     'flow_judge' => in_array($request['session'] ?? null, [CANNED_HEADLESS_RESUMED_SESSION_NAME, CANNED_SESSION_NAME], true)
         ? ['ok' => true, 'state' => 'ROTATE', 'why' => 'the model says rotate now', 'trigger' => 'quota', 'close_call' => false, 'receiver' => null, 'reset_at' => null, 'needs_approval' => true, 'warnings' => []]
         : ['ok' => false, 'message' => 'Not a close call: only a quota reset less than an hour away is judged by a model'],
-    'launch_kill' => ($request['target'] ?? null) === CANNED_SESSION_NAME && ($request['force'] ?? null) === true
-        ? ['ok' => true, 'name' => CANNED_SESSION_NAME, 'message' => 'Killed ' . CANNED_SESSION_NAME]
-        : ['ok' => false, 'message' => 'Rejected: not a currently active managed session'],
+    'launch_kill' => match (true) {
+        ($request['target'] ?? null) === CANNED_SESSION_NAME && ($request['force'] ?? null) === true
+            => ['ok' => true, 'name' => CANNED_SESSION_NAME, 'message' => 'Killed ' . CANNED_SESSION_NAME],
+        ($request['target'] ?? null) === CANNED_SESSION_NAME && !array_key_exists('force', $request)
+            => ['ok' => true, 'name' => CANNED_SESSION_NAME, 'message' => 'Archived ' . CANNED_SESSION_NAME],
+        default => ['ok' => false, 'message' => 'Rejected: not a currently active managed session'],
+    },
     'kill_bare' => ($request['pid'] ?? null) === CANNED_BARE_PID
         ? ['ok' => true, 'message' => 'Killed tmux session sessioneer-test-adhoc (pid ' . CANNED_BARE_PID . ')']
         : ['ok' => false, 'message' => 'Rejected: not a currently running claude process'],

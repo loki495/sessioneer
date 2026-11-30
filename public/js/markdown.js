@@ -76,20 +76,29 @@ function mdSplitIntoSegments(text) {
   });
 }
 
-// Bold/italic/inline-code on an ALREADY html-escaped string - inline code
-// spans are pulled to placeholder tokens first so their content can never
-// be reinterpreted as bold/italic syntax by the passes after (the
-// classic naive-markdown-regex pitfall this sidesteps). [\s\S] instead of
-// a dotAll "." (no /s flag - not universally supported) lets bold/italic
-// span multiple lines the same way the PHP side's /s-flagged regex does.
-function mdRenderInline(escaped) {
+// Protect code and links from the emphasis passes, then escape all text
+// and attribute values before putting the HTML back together.
+function mdRenderInline(text) {
   var codeSpans = [];
-  var withoutCode = escaped.replace(/`([^`\n]+?)`/g, function (match, code) {
+  var withoutCode = text.replace(/`([^`\n]+?)`/g, function (match, code) {
     codeSpans.push(code);
     return MD_NUL + 'IC' + (codeSpans.length - 1) + MD_NUL;
   });
 
-  var bold = withoutCode
+  var links = [];
+  var withoutLinks = withoutCode.replace(/\[((?:\\[\[\]\\]|[^\[\]\\\n])+)\]\((https?:\/\/[^\s\x00-\x1f\x7f<>"\\()]+)\)/gi, function (match, label, href, offset) {
+    var before = withoutCode.charAt(offset - 1);
+    if (before === '!' || before === '\\') { return match; }
+
+    var url;
+    try { url = new URL(href); } catch (error) { return match; }
+    if (url.username || url.password) { return match; }
+
+    links.push('<a href="' + escapeHtml(url.href) + '">' + escapeHtml(label.replace(/\\([\[\]\\])/g, '$1')) + '</a>');
+    return MD_NUL + 'LK' + (links.length - 1) + MD_NUL;
+  });
+
+  var bold = escapeHtml(withoutLinks)
     .replace(/\*\*([\s\S]+?)\*\*/g, '<strong>$1</strong>')
     .replace(/__([\s\S]+?)__/g, '<strong>$1</strong>');
 
@@ -101,18 +110,22 @@ function mdRenderInline(escaped) {
     .replace(/\*([\s\S]+?)\*/g, '<em>$1</em>')
     .replace(/\b_([\s\S]+?)_\b/g, '<em>$1</em>');
 
-  return italic.replace(new RegExp(MD_NUL + 'IC(\\d+)' + MD_NUL, 'g'), function (match, idx) {
-    return '<code class="px-1 py-0.5 rounded bg-slate-800 text-slate-200 text-[0.85em] font-mono">' + (codeSpans[parseInt(idx, 10)] || '') + '</code>';
-  });
+  return italic
+    .replace(new RegExp(MD_NUL + 'LK(\\d+)' + MD_NUL, 'g'), function (match, idx) {
+      return links[parseInt(idx, 10)] || match;
+    })
+    .replace(new RegExp(MD_NUL + 'IC(\\d+)' + MD_NUL, 'g'), function (match, idx) {
+      return '<code class="px-1 py-0.5 rounded bg-slate-800 text-slate-200 text-[0.85em] font-mono">' + escapeHtml(codeSpans[parseInt(idx, 10)] || '') + '</code>';
+    });
 }
 
 function mdRenderProse(lines) {
-  return '<p class="whitespace-pre-wrap break-words">' + mdRenderInline(escapeHtml(lines.join('\n'))) + '</p>';
+  return '<p class="whitespace-pre-wrap break-words">' + mdRenderInline(lines.join('\n')) + '</p>';
 }
 
 function mdRenderList(items, ordered, start) {
   var itemsHtml = items.map(function (item) {
-    return '<li class="whitespace-pre-wrap break-words">' + mdRenderInline(escapeHtml(item)) + '</li>';
+    return '<li class="whitespace-pre-wrap break-words">' + mdRenderInline(item) + '</li>';
   }).join('');
 
   if (ordered) {

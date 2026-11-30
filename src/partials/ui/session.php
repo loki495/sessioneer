@@ -73,6 +73,11 @@ $bootstrap = json_encode([
       <div id="sess-thinking"></div>
       <div id="sess-error"></div>
       <div id="sess-prompt"></div>
+      <?php if (!$archived): ?>
+      <div class="sess-older" id="sess-archive-offer" hidden>
+        <button type="button" class="ui-btn" id="sess-archive-ready">Archive session</button>
+      </div>
+      <?php endif ?>
       <?php if (!$archived && ($flowSessionHtml ?? '') !== ''): ?><?= $flowSessionHtml ?><?php endif ?>
     </div>
   </main>

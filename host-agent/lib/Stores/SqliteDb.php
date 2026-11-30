@@ -177,6 +177,10 @@ class SqliteDb
                 value_json TEXT,
                 updated_at INTEGER
             );
+            CREATE TABLE IF NOT EXISTS session_link_aliases (
+                name TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL
+            );
             SQL;
     }
 }

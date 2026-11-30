@@ -166,11 +166,25 @@ There is no sidebar: the sessions popup in the session page replaces it.
 
 ## Session page (`/session?session=<name>`)
 
+Use `/session?agent_session_id=<conversation id>` for a link that follows a
+conversation between its live session and its archived transcript. Archiving
+saves the tracking name for older links. Both forms preserve `jump_line` when
+redirecting.
+
 One column, three parts: a sticky bar (back with a badge counting other sessions
 that need input, title with status and chips, search, details menu), the
 transcript as the only scroller, and a footer (scroll buttons, controls summary,
 message box). The shell follows the visual viewport, so the footer stays above
 the iOS keyboard and a pinch-zoom does not resize it.
+
+Claude sessions show their profile in the dashboard, session list and header.
+The default Claude account is labelled Personal. Work uses a blue pill in
+both themes. Untracked Claude processes with no identified account show Profile unknown.
+
+When the latest assistant reply ends with `Safe to archive this session.` or
+`All planned work is done.`, an idle session offers **Archive session** below
+the transcript. Confirming opens the archived conversation. Sessioneer rechecks
+the session state before archiving.
 
 **No zoom.** Every page sets `maximum-scale=1, user-scalable=no` in its viewport meta and
 `touch-action: pan-x pan-y` on `html`; the layout also cancels the `gesture*` events, which iOS
@@ -230,11 +244,11 @@ session detail, hex-escaped so transcript text cannot close the `<script>`); the
 transcript comes from `/history` (the `session_history` action plus
 `include_thinking`) and is drawn by one client renderer for the first page,
 "Load older", and the live tail. An archived page opened on a search hit (`jump_line`) ends at the hit and has a **Load newer** button that calls `/archived-history` with `after` set to the last line shown (50 at a time; a short page hides the button, since `after` carries no `has_more`). Archived pages never poll. Each user and assistant message is a bubble or
-free text with markdown (`markdown.js`); every tool
+free text with Markdown (`markdown.js`). Links written as `[title](URL)` open HTTP or HTTPS destinations,
+including live and archived session pages. Every tool
 call and its result is one collapsed `<details>` whose headline is the call's
 description; pretty-printed JSON results; plan, question, subagent,
-task-notification and agent-message cards; inline images and attachments as
-thumbnails. Polling is
+task-notification and agent-message cards; inline images and attachments as thumbnails. Polling is
 `session_detail` plus `session_history?after=<newest line>` on the same interval
 setting as the dashboard, paused while the tab is hidden, and a rotated transcript
 (`/clear`, `/compact`, `--resume`) restarts from its first page.

@@ -3,7 +3,10 @@
     <a class="ui-title ui-link-cover" href="/archived-session?agent_session_id=<?= urlencode($agentSessionId) ?>"><?= $this->e($title) ?></a>
     <div class="ui-chips">
       <span class="ui-chip ui-agent-<?= $this->e($agentId) ?>"><?= $this->e($agentLabel) ?></span>
-      <?php if ($agentId === 'claude'): ?><span class="ui-chip"><?= $this->e(\App\Views\UiView::profile_label($profile)) ?></span><?php endif ?>
+      <?php if ($agentId === 'claude'): ?>
+      <?php $profileLabel = \App\Views\UiView::profile_label($profile); ?>
+      <span class="ui-chip ui-chip-profile<?= $profileLabel === 'Work' ? ' ui-chip-work' : '' ?>"><?= $this->e($profileLabel) ?></span>
+      <?php endif ?>
       <span class="ui-chip ui-chip-id" title="Conversation <?= $this->e($agentSessionId) ?>">&hellip;<?= $this->e(substr($agentSessionId, -8)) ?></span>
     </div>
     <?php if (!empty($cwd)): ?><div class="ui-path"><?= $this->e((string)$cwd) ?></div><?php endif ?>
