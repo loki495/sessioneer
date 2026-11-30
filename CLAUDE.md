@@ -294,6 +294,10 @@ Docker-spawned, makes that impossible by construction — not by convention.
    A headless process renders no status line, so the manager writes each
    `rate_limit_event` into the per-account quota state itself, through
    `QuotaLiveStateWriter` (the same merge rule the statusLine script uses).
+   `Config::quota_live_state_key()` resolves the profile by config dir, so
+   the manager's `personal` label and the statusLine's `null` both reach the
+   default account's one `quota_live_state` row; the two writers must never
+   build different keys for one account.
    The push-check timer builds its session list with
    `sessioneer_sessions_for_push()` - the dashboard's own merge - so any
    new headless agent's rows must be handled in
