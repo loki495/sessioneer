@@ -89,6 +89,32 @@ try {
             return [light, dark];
         }())
         JS), 'dashboard: Work has a distinct background in both themes');
+
+        // --- agent and profile filters, shared with the session popup ---
+        assert_equal(['', 'claude'], cdp_evaluate($page, "Array.prototype.map.call(document.getElementById('ui-agent-filter').options, function (o) { return o.value; })"), 'dashboard filters: agent options come from the cards');
+        assert_equal(['', 'personal', 'work'], cdp_evaluate($page, "Array.prototype.map.call(document.getElementById('ui-profile-filter').options, function (o) { return o.value; })"), 'dashboard filters: profile options come from the cards');
+        uidb_change($page, 'ui-profile-filter', 'work');
+        assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#ui-sessions .ui-card:not([hidden])').length"), 'dashboard filters: the Work profile leaves one card');
+        assert_equal('work', cdp_evaluate($page, "window.localStorage.getItem('sessioneer-sessions-profile-filter')"), 'dashboard filters: the choice is saved under the session popup key');
+
+        cdp_click($page, '[data-tab="archived"]');
+        assert_true(uidb_wait($page, "document.querySelectorAll('[data-archived-row]').length === 1"), 'archived filters: the archived list loads');
+        assert_equal(['', 'work'], cdp_evaluate($page, "Array.prototype.map.call(document.getElementById('ui-archived-profile-filter').options, function (o) { return o.value; })"), 'archived filters: profile options come from the archived rows');
+        assert_equal('work', cdp_evaluate($page, "document.getElementById('ui-archived-profile-filter').value"), 'archived filters: the shared profile choice is selected');
+        assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('[data-archived-row]:not([hidden])').length"), 'archived filters: the Work row stays visible');
+        uidb_change($page, 'ui-archived-agent-filter', 'claude');
+        assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('[data-archived-row]:not([hidden])').length"), 'archived filters: the archived agent filter keeps its own row');
+        assert_equal('claude', cdp_evaluate($page, "document.getElementById('ui-agent-filter').value"), 'dashboard filters: the archived choice reaches the dashboard select');
+        uidb_change($page, 'ui-archived-agent-filter', '');
+        cdp_click($page, '[data-tab="sessions"]');
+        uidb_change($page, 'ui-profile-filter', 'personal');
+        assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#ui-sessions .ui-card:not([hidden])').length"), 'dashboard filters: the Personal profile leaves one card');
+        assert_equal('personal', cdp_evaluate($page, "document.getElementById('ui-archived-profile-filter').value"), 'archived filters: the dashboard choice reaches the archived select');
+        assert_equal(0, cdp_evaluate($page, "document.querySelectorAll('[data-archived-row]:not([hidden])').length"), 'archived filters: a profile with no archived row hides them all');
+        uidb_change($page, 'ui-profile-filter', '');
+        assert_equal(2, cdp_evaluate($page, "document.querySelectorAll('#ui-sessions .ui-card:not([hidden])').length"), 'dashboard filters: clearing the profile shows every card again');
+        assert_equal('', cdp_evaluate($page, "window.localStorage.getItem('sessioneer-sessions-profile-filter')"), 'dashboard filters: clearing the choice persists');
+
         assert_equal([], cdp_drain_console_errors($page), 'dashboard: boot has no uncaught exception or console error');
         assert_true(cdp_click($page, '#ui-new'), 'new session: user clicks the New button');
         $opened = uidb_wait($page, "document.getElementById('ui-new-dialog').open");

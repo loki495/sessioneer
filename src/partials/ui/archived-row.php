@@ -1,10 +1,10 @@
-<article class="ui-card ui-card-flat" data-archived-row data-agent="<?= $this->e($agentId) ?>" data-search="<?= $this->e(mb_strtolower($title . ' ' . (string)$cwd . ' ' . $agentSessionId)) ?>">
+<?php $profileLabel = $agentId === 'claude' ? \App\Views\UiView::profile_label($profile) : ''; ?>
+<article class="ui-card ui-card-flat" data-archived-row data-agent="<?= $this->e($agentId) ?>" data-agent-label="<?= $this->e($agentLabel) ?>"<?= $profileLabel !== '' ? ' data-profile="' . $this->e(strtolower($profileLabel)) . '" data-profile-label="' . $this->e($profileLabel) . '"' : '' ?> data-search="<?= $this->e(mb_strtolower($title . ' ' . (string)$cwd . ' ' . $agentSessionId)) ?>">
   <div class="ui-card-main">
     <a class="ui-title ui-link-cover" href="/archived-session?agent_session_id=<?= urlencode($agentSessionId) ?>"><?= $this->e($title) ?></a>
     <div class="ui-chips">
       <span class="ui-chip ui-agent-<?= $this->e($agentId) ?>"><?= $this->e($agentLabel) ?></span>
-      <?php if ($agentId === 'claude'): ?>
-      <?php $profileLabel = \App\Views\UiView::profile_label($profile); ?>
+      <?php if ($profileLabel !== ''): ?>
       <span class="ui-chip ui-chip-profile<?= $profileLabel === 'Work' ? ' ui-chip-work' : '' ?>"><?= $this->e($profileLabel) ?></span>
       <?php endif ?>
       <span class="ui-chip ui-chip-id" title="Conversation <?= $this->e($agentSessionId) ?>">&hellip;<?= $this->e(substr($agentSessionId, -8)) ?></span>

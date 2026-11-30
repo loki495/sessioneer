@@ -95,13 +95,66 @@
   }
 
   // ---- filters + counts ----
+  // The agent and profile choice is shared with the session popup (same
+  // localStorage keys), so picking Work here narrows the popup there too.
+  var FILTER_AGENT_KEY = 'sessioneer-sessions-agent-filter';
+  var FILTER_PROFILE_KEY = 'sessioneer-sessions-profile-filter';
+
+  function filterChoice(key) { try { return window.localStorage.getItem(key) || ''; } catch (e) { return ''; } }
+  function saveFilterChoice(key, value) { try { window.localStorage.setItem(key, value); } catch (e) {} }
+
+  function filterValues(rows) {
+    var agents = {};
+    var profiles = {};
+    rows.forEach(function (row) {
+      var agent = row.getAttribute('data-agent') || '';
+      var profile = row.getAttribute('data-profile') || '';
+      if (agent) { agents[agent] = row.getAttribute('data-agent-label') || agent; }
+      if (profile) { profiles[profile] = row.getAttribute('data-profile-label') || profile; }
+    });
+    return { agents: agents, profiles: profiles };
+  }
+
+  function fillFilterSelect(select, values, allLabel) {
+    var chosen = filterChoice(select.getAttribute('data-key'));
+    if (chosen && !values[chosen]) { values[chosen] = chosen; }
+    var keys = Object.keys(values).sort();
+    var sig = keys.join('|');
+    if (select.getAttribute('data-options') !== sig) {
+      select.innerHTML = '';
+      select.appendChild(new Option(allLabel, ''));
+      keys.forEach(function (k) { select.appendChild(new Option(values[k], k)); });
+      select.setAttribute('data-options', sig);
+    }
+    select.value = chosen;
+    return chosen;
+  }
+
+  function syncFilterGroup(group, values) {
+    fillFilterSelect(group.agent, values.agents, 'All agents');
+    fillFilterSelect(group.profile, values.profiles, 'All profiles');
+  }
+
+  var filterGroups = {
+    dashboard: { agent: document.getElementById('ui-agent-filter'), profile: document.getElementById('ui-profile-filter') },
+    archived: { agent: document.getElementById('ui-archived-agent-filter'), profile: document.getElementById('ui-archived-profile-filter') }
+  };
+  filterGroups.dashboard.agent.setAttribute('data-key', FILTER_AGENT_KEY);
+  filterGroups.dashboard.profile.setAttribute('data-key', FILTER_PROFILE_KEY);
+  filterGroups.archived.agent.setAttribute('data-key', FILTER_AGENT_KEY);
+  filterGroups.archived.profile.setAttribute('data-key', FILTER_PROFILE_KEY);
+
   function applyFilters() {
     var visible = 0;
+    var agentChoice = filterGroups.dashboard.agent.value;
+    var profileChoice = filterGroups.dashboard.profile.value;
     $all('.ui-card', sessionsEl).forEach(function (card) {
       var status = card.getAttribute('data-status');
       var selectedTag = document.getElementById('ui-tag-filter').value;
       var hide = (selectedTag && (card.getAttribute('data-tags') || '').split(',').indexOf(selectedTag) === -1)
         || (state.filter !== 'all' && status !== state.filter)
+        || (agentChoice && (card.getAttribute('data-agent') || '') !== agentChoice)
+        || (profileChoice && (card.getAttribute('data-profile') || '') !== profileChoice)
         || (!state.showWorkers && card.getAttribute('data-kind') === 'worker')
         || (state.hideIdle && status === 'idle' && card.getAttribute('data-starred') !== '1');
       card.hidden = hide;
@@ -130,6 +183,22 @@
     select.value = chosen;
   }
   document.getElementById('ui-tag-filter').addEventListener('change', applyFilters);
+
+  function refreshFilterOptions() {
+    syncFilterGroup(filterGroups.dashboard, filterValues($all('.ui-card', sessionsEl)));
+  }
+
+  function onFilterChange(key, value) {
+    saveFilterChoice(key, value);
+    syncFilterGroup(filterGroups.dashboard, filterValues($all('.ui-card', sessionsEl)));
+    if (archivedLoaded) { syncFilterGroup(filterGroups.archived, filterValues($all('[data-archived-row]', archivedEl))); }
+    applyFilters();
+    if (archivedLoaded) { renderArchivedPage(); }
+  }
+  filterGroups.dashboard.agent.addEventListener('change', function () { onFilterChange(FILTER_AGENT_KEY, this.value); });
+  filterGroups.dashboard.profile.addEventListener('change', function () { onFilterChange(FILTER_PROFILE_KEY, this.value); });
+  filterGroups.archived.agent.addEventListener('change', function () { onFilterChange(FILTER_AGENT_KEY, this.value); });
+  filterGroups.archived.profile.addEventListener('change', function () { onFilterChange(FILTER_PROFILE_KEY, this.value); });
 
   function applyCounts(c) {
     state.counts = c;
@@ -168,6 +237,7 @@
         sessionsEl.innerHTML = data.sessions_html;
         bareEl.innerHTML = data.bare_html;
         refreshTags();
+        refreshFilterOptions();
         applyFilters();
       })
       .catch(function () { inFlight = false; });
@@ -401,9 +471,13 @@
 
   function renderArchivedPage() {
     var q = archivedFilter.value.trim().toLowerCase();
+    var agentChoice = filterGroups.archived.agent.value;
+    var profileChoice = filterGroups.archived.profile.value;
     var shown = 0, matched = 0;
     $all('[data-archived-row]', archivedEl).forEach(function (row) {
-      var ok = q === '' || row.getAttribute('data-search').indexOf(q) !== -1;
+      var ok = (q === '' || row.getAttribute('data-search').indexOf(q) !== -1)
+        && (!agentChoice || (row.getAttribute('data-agent') || '') === agentChoice)
+        && (!profileChoice || (row.getAttribute('data-profile') || '') === profileChoice);
       if (ok) { matched++; }
       row.hidden = !(ok && shown < archivedLimit);
       if (!row.hidden) { shown++; }
@@ -419,6 +493,7 @@
       .then(function (data) {
         if (!data || !data.ok) { archivedLoaded = false; archivedEl.innerHTML = '<p class="ui-muted ui-center">' + esc((data && data.message) || 'Failed to load') + '</p>'; return; }
         archivedEl.innerHTML = data.archived_html;
+        syncFilterGroup(filterGroups.archived, filterValues($all('[data-archived-row]', archivedEl)));
         renderArchivedPage();
       })
       .catch(function () { archivedLoaded = false; archivedEl.innerHTML = '<p class="ui-muted ui-center">Network error</p>'; });
@@ -681,6 +756,7 @@
   if (bootPrefill) { openNewDialog(bootPrefill); }
   // A browser-restored page (iOS PWA resume) can be hours old.
   window.addEventListener('pageshow', function (e) { if (e.persisted) { poll(); } });
+  refreshFilterOptions();
   applyFilters();
   function chipCount(id) { return parseInt(document.getElementById('ui-n-' + id).textContent, 10) || 0; }
   applyCounts({ total: chipCount('all'), blocked: chipCount('blocked'), working: chipCount('working'), idle: chipCount('idle') });
