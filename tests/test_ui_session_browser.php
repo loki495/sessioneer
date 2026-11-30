@@ -621,6 +621,49 @@ try {
 
         assert_true(cdp_navigate($page, "{$base}/session?session=" . UIB_SESSION), 'archive offer: reopen the live session');
         assert_equal('Personal', cdp_evaluate($page, "document.querySelector('#sess-sub .ui-chip-profile').textContent"), 'live header: default account is labelled');
+
+        // --- quota-finished reply: offer a wake-up at the reset ---
+        assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: an ordinary session shows no offer');
+        uib_patch_detail($page, <<<'JS'
+        d.working = false; d.status = 'idle'; d.blocked_reason = null;
+        d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: "You've hit your usage limit. Resets at 5pm (America/New_York)."}]};
+        JS);
+        assert_true(uib_wait($page, "!document.getElementById('sess-quota-wake').hidden"), 'quota wake: an idle quota reply offers a wake-up');
+        assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-archive-offer').hidden"), 'quota wake: a quota reply is not an archive offer');
+        cdp_evaluate($page, "document.getElementById('sess-quota-schedule').click()");
+        assert_true(uib_wait($page, "document.getElementById('sess-info').open && !document.getElementById('sess-wake-form').hidden"), 'quota wake: the button opens the wake form');
+        $resetMinutes = cdp_evaluate($page, "(new Date(document.getElementById('sess-wake-at').value).getTime() - Date.now()) / 60000");
+        assert_true(is_numeric($resetMinutes) && $resetMinutes > 85 && $resetMinutes < 95, 'quota wake: the form is prefilled from the stored reset, about 90 minutes away');
+        assert_equal('continue, quota refreshed', cdp_evaluate($page, "document.getElementById('sess-wake-text').value"), 'quota wake: the prompt keeps the refresh default');
+        cdp_evaluate($page, "document.getElementById('sess-info').close()");
+
+        // No stored reset for the account: the clock time in the message, in its named zone.
+        cdp_evaluate($page, <<<'JS'
+        (function () {
+            window.__origQuota = window.fetch;
+            window.fetch = function (u, o) {
+                if (String(u).indexOf('/quota.php') === 0) {
+                    return Promise.resolve(new Response(JSON.stringify({ ok: true, agents: { claude: { ok: true, quota: { session: { pct: 100 } } } } }), { status: 200 }));
+                }
+                return window.__origQuota(u, o);
+            };
+            document.getElementById('sess-quota-schedule').click();
+        }())
+        JS);
+        assert_true(uib_wait($page, "!document.getElementById('sess-wake-form').hidden"), 'quota wake: without a stored reset the form still opens');
+        assert_equal('17:00', cdp_evaluate($page, "new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(document.getElementById('sess-wake-at').value))"), 'quota wake: the message clock time is used in its named zone');
+        cdp_evaluate($page, "(function () { window.fetch = window.__origQuota; document.getElementById('sess-info').close(); }())");
+        uib_patch_detail($page, <<<'JS'
+        d.working = true; d.status = 'working';
+        d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: "You've hit your usage limit. Resets at 5pm."}]};
+        JS);
+        assert_true(uib_wait($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: a working session offers nothing');
+        uib_patch_detail($page, <<<'JS'
+        d.working = false; d.status = 'idle';
+        d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: 'The tests passed and the build is green.'}]};
+        JS);
+        assert_true(uib_wait($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: an ordinary reply offers nothing');
+
         uib_patch_detail($page, <<<'JS'
         d.working = true; d.status = 'working'; d.blocked_reason = null; d.title = 'Fixture work in progress';
         d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: 'Safe to archive this session.'}]};
