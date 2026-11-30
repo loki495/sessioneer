@@ -149,6 +149,7 @@ try {
         assert_equal(0, cdp_evaluate($page, $tall), 'nav: next never stalls short of the end, even with fractional message heights');
         $up = cdp_evaluate($page, $stepJs('sess-prev'));
         assert_true($up[0] < 60 && $up[2] === 0, 'nav: repeated prev reaches the top and stops moving there');
+        assert_equal('continue, quota refreshed', cdp_evaluate($page, "document.getElementById('sess-wake-text').value"), 'wake form: the default prompt says the quota has refreshed');
         cdp_evaluate($page, "(function () { var d = document.getElementById('sess-info'); d.showModal(); document.getElementById('sess-wake-at').value = ''; document.getElementById('sess-wake-form').dispatchEvent(new Event('submit', { cancelable: true })); }())");
         assert_true(uib_wait($page, "(function () { var t = document.getElementById('ui-toast'); if (t.hidden) { return false; } var r = t.getBoundingClientRect(); return t.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }())"), 'a toast raised while a sheet is open paints above the sheet');
         cdp_evaluate($page, "document.getElementById('sess-info').close()");
