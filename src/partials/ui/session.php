@@ -74,6 +74,12 @@ $bootstrap = json_encode([
       <div id="sess-error"></div>
       <div id="sess-prompt"></div>
       <?php if (!$archived): ?>
+      <div class="sess-quota-wake" id="sess-quota-wake" hidden>
+        <p class="ui-small" id="sess-quota-why">The agent's account has reached its usage limit.</p>
+        <button type="button" class="ui-btn ui-btn-primary" id="sess-quota-schedule">Schedule wake-up at reset</button>
+      </div>
+      <?php endif ?>
+      <?php if (!$archived): ?>
       <div class="sess-older" id="sess-archive-offer" hidden>
         <button type="button" class="ui-btn" id="sess-archive-ready">Archive session</button>
       </div>

@@ -119,6 +119,8 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 /* ---- thinking, error, prompt ---- */
 .sess-working { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border); font-size: 0.85rem; color: var(--text-muted); }
 .sess-working .ui-thinking { margin-right: 8px; }
+.sess-quota-wake { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); font-size: 0.88rem; }
+.sess-quota-wake[hidden] { display: none; }
 .sess-error { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--blocked-bg); color: var(--blocked); font-size: 0.88rem; overflow-wrap: anywhere; }
 .sess-prompt { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--radius); background: var(--blocked-bg); border: 1px solid color-mix(in srgb, var(--blocked) 45%, transparent); }
 .sess-prompt.is-pending { opacity: 0.55; pointer-events: none; }

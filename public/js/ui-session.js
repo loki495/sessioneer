@@ -1029,6 +1029,30 @@
     errorEl.innerHTML = text ? '<div class="sess-error"><b>' + esc(d.agent_label || 'The agent') + ' reported a problem</b><br>' + esc(text) + '</div>' : '';
   }
 
+  // A turn that ended on an exhausted quota says so in its last message, and
+  // that is the one moment a wake-up at the reset is the useful next move.
+  var QUOTA_TEXT_RE = /you'?ve hit your (?:usage|session|weekly|daily) limit|(?:usage|session|weekly|daily) limit (?:has been )?(?:reached|exceeded)|quota (?:exceeded|exhausted)|insufficient quota|rate limit (?:reached|exceeded)|too many requests|\b429\b/i;
+  var lastQuotaText = '';
+  function quotaText(d) {
+    if (statusOf(d) !== 'idle') { return ''; }
+    var message = d.last_message;
+    if (!message || message.role !== 'assistant' || !Array.isArray(message.blocks)) { return ''; }
+    var last = message.blocks[message.blocks.length - 1];
+    var text = last && last.kind === 'text' ? String(last.text || '').trim() : '';
+    if (!text || text.length > 800 || !QUOTA_TEXT_RE.test(text)) { return ''; }
+    return text;
+  }
+  function renderQuotaWake(d) {
+    var box = $('sess-quota-wake');
+    if (!box) { return; }
+    lastQuotaText = quotaText(d);
+    box.hidden = lastQuotaText === '';
+    if (lastQuotaText !== '') { $('sess-quota-why').textContent = 'The account has reached its usage limit. Schedule a wake-up for when it resets.'; }
+  }
+  if ($('sess-quota-schedule')) {
+    $('sess-quota-schedule').addEventListener('click', function () { UiSession.api.openQuotaWake(); });
+  }
+
   function renderFooter(d) {
     var blocked = !!d.blocked_reason;
     var terminal = d.runtime !== 'headless';
@@ -1067,6 +1091,7 @@
     renderHeader(d);
     renderThinking(d, false);
     renderError(d);
+    renderQuotaWake(d);
     renderArchiveReady();
     var near = nearBottom();
     var changed = renderPrompt(d);
@@ -1446,7 +1471,8 @@
     reload: function () { resetTranscript(); return loadFirstPage(null); },
     // replaced by the sheets file
     controlsSummary: function () {}, onDetail: function () {}, refreshFiles: function () {},
-    openSheet: function () {}, fullscreen: function () {}, viewImage: function () {}
+    openSheet: function () {}, fullscreen: function () {}, viewImage: function () {},
+    openQuotaWake: function () {}, quotaText: function () { return lastQuotaText; }
   };
 
   // ---- start ----

@@ -295,12 +295,93 @@
   // The page picks the time in the browser's zone and sends it as a unix time, so the host's zone never matters.
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
-  function openWakeForm() {
-    var t = new Date(Date.now() + 3600000);
-    t.setMinutes(0, 0, 0);
-    $('sess-wake-at').value = t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate()) + 'T' + pad2(t.getHours()) + ':00';
+  function localInput(t) {
+    return t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate()) + 'T' + pad2(t.getHours()) + ':' + pad2(t.getMinutes());
+  }
+
+  // An epoch from the quota data, or undefined for the next whole hour.
+  function openWakeForm(resetAt) {
+    var planned = typeof resetAt === 'number' && isFinite(resetAt) && resetAt * 1000 > Date.now() + 60000;
+    var t = planned ? new Date(resetAt * 1000) : new Date(Date.now() + 3600000);
+    if (!planned) { t.setMinutes(0, 0, 0); }
+    $('sess-wake-at').value = localInput(t);
     $('sess-wake-form').hidden = false;
     $('sess-wake-at').focus();
+    $('sess-wake-form').scrollIntoView({ block: 'nearest' });
+  }
+
+  // ---- wake-up at the quota reset the model just reported ----
+  // The stored reset time for this session's own account is authoritative
+  // (the statusLine writer and the Codex bridge record it); the clock time in
+  // the model's message is the fallback when no reset is stored.
+  function earliestReset(data, agent) {
+    var entry = data && data.agents ? (data.agents[agent] || data.agents.claude) : null;
+    var buckets = entry && entry.quota ? entry.quota : null;
+    if (!buckets) { return null; }
+    var now = Math.floor(Date.now() / 1000);
+    var best = null;
+    Object.keys(buckets).forEach(function (key) {
+      var bucket = buckets[key];
+      if (!bucket || typeof bucket.resets_at !== 'number' || bucket.resets_at <= now) { return; }
+      if (best === null || bucket.resets_at < best) { best = bucket.resets_at; }
+    });
+    return best;
+  }
+
+  function wallTimeParts(epoch, zone) {
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: zone, hour12: false, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+      }).formatToParts(new Date(epoch));
+      var out = {};
+      parts.forEach(function (part) { if (part.type !== 'literal') { out[part.type] = part.value; } });
+      return { y: parseInt(out.year, 10), mo: parseInt(out.month, 10) - 1, d: parseInt(out.day, 10), h: parseInt(out.hour, 10) % 24, mi: parseInt(out.minute, 10) };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // The epoch whose wall clock in `zone` is the given local calendar day and time.
+  function epochForWall(day, hour, minute, zone) {
+    var guess = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute, 0, 0).getTime();
+    for (var i = 0; i < 3; i++) {
+      var got = wallTimeParts(guess, zone);
+      if (!got) { return guess; }
+      var diff = Date.UTC(got.y, got.mo, got.d, got.h, got.mi) - Date.UTC(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute);
+      if (!diff) { break; }
+      guess -= diff;
+    }
+    return guess;
+  }
+
+  // "Resets at 5pm (America/New_York)" or "resets at 3am": the next matching
+  // wall-clock time, in the named zone when the message names one.
+  function resetFromText(text) {
+    var match = /resets?(?:\s+at)?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?/i.exec(String(text || ''));
+    if (!match) { return null; }
+    var hour = (parseInt(match[1], 10) % 12) + (/pm/i.test(match[3]) ? 12 : 0);
+    var minute = match[2] ? parseInt(match[2], 10) : 0;
+    var zone = match[4] || '';
+    var now = Date.now();
+    var today = new Date();
+    for (var day = 0; day <= 1; day++) {
+      var at = epochForWall(new Date(today.getFullYear(), today.getMonth(), today.getDate() + day), hour, minute, zone);
+      if (at > now + 60000) { return Math.floor(at / 1000); }
+    }
+    return null;
+  }
+
+  function openQuotaWake() {
+    var d = api.detail() || {};
+    api.getJson('/quota.php?' + api.qs({ session: session })).then(function (data) {
+      var at = earliestReset(data, d.agent || 'claude');
+      if (at === null) { at = resetFromText(api.quotaText()); }
+      openSheet('sess-info');
+      openWakeForm(at);
+    }).catch(function () {
+      openSheet('sess-info');
+      openWakeForm(resetFromText(api.quotaText()));
+    });
   }
 
   // The conversation's pending wake-ups, listed under the schedule form; no timer, refreshed on open and after a change.
@@ -793,6 +874,7 @@
   api.openSheet = openSheet;
   api.fullscreen = fullscreen;
   api.viewImage = viewImage;
+  api.openQuotaWake = openQuotaWake;
   // Header readout: usage windows change slowly, so they are fetched rarely; context rides on every detail poll.
   var miniEl = $('sess-mini');
   var miniQuota = null;
