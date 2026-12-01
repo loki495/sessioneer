@@ -44,6 +44,10 @@ assert_equal($prev, QuotaLiveStateWriter::merge_bucket(['used_percentage' => 60.
 assert_equal(null, QuotaLiveStateWriter::merge_bucket(['used_percentage' => 60.0], null), 'a bucket without resets_at is never stored');
 assert_equal(['pct' => 9, 'resets_at' => 77], QuotaLiveStateWriter::merge_bucket(['used_percentage' => 9.0, 'resets_at' => 77], ['pct' => 'x', 'resets_at' => null]), 'a corrupt previous bucket is replaced by a good reading');
 
+assert_equal(['pct' => 1, 'resets_at' => 1000], QuotaLiveStateWriter::merge_bucket(['used_percentage' => 1.0, 'resets_at' => 1000], $prev, true), 'a live lower reading in the same window is taken: a manual reset keeps resets_at');
+assert_equal($prev, QuotaLiveStateWriter::merge_bucket(null, $prev, true), 'a live reading without this window keeps the previous bucket');
+assert_equal($prev, QuotaLiveStateWriter::merge_bucket(['used_percentage' => 'lots', 'resets_at' => 1000], $prev, true), 'a live unusable reading is still ignored');
+
 echo "record\n";
 $before = time();
 QuotaLiveStateWriter::record(null, ['used_percentage' => 20.0, 'resets_at' => 100], ['used_percentage' => 5.0, 'resets_at' => 900]);
@@ -73,5 +77,12 @@ assert_equal(['pct' => 77, 'resets_at' => 300], $state['session'] ?? null, 'a pe
 assert_equal(['pct' => 40, 'resets_at' => 900], $state['week_all'] ?? null, 'for both windows');
 assert_equal(null, GlobalStateStore::read('quota_live_state:personal'), 'and never writes a separate personal row');
 assert_equal(['pct' => 61, 'resets_at' => 300], GlobalStateStore::read(Config::quota_live_state_key('work'))['session'] ?? null, 'the work account keeps its own row');
+
+QuotaLiveStateWriter::record(null, ['used_percentage' => 2.0, 'resets_at' => 300], ['used_percentage' => 1.0, 'resets_at' => 900]);
+assert_equal(40, GlobalStateStore::read(Config::quota_live_state_key())['week_all']['pct'] ?? null, 'a status-line reading cannot lower a running window');
+QuotaLiveStateWriter::record(null, ['used_percentage' => 2.0, 'resets_at' => 300], ['used_percentage' => 1.0, 'resets_at' => 900], true);
+$state = GlobalStateStore::read(Config::quota_live_state_key());
+assert_equal(['pct' => 2, 'resets_at' => 300], $state['session'] ?? null, 'a live reading lowers the session bucket');
+assert_equal(['pct' => 1, 'resets_at' => 900], $state['week_all'] ?? null, 'and the week_all bucket');
 
 test_exit();

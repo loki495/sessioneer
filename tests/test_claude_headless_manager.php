@@ -554,7 +554,7 @@ make_session($root, $sn(70));
 call($m8, 'sessioneer/sendInput', ['session' => $sn(70), 'content' => 'lower reading']);
 assert_true((bool)wait_until(static fn (): bool => has_result($m8, 'echo: lower reading') && status_is($sn(70), 'idle')), 'a normal turn runs');
 $afterLower = GlobalStateStore::read(Config::quota_live_state_key());
-assert_equal(50, $afterLower['session']['pct'] ?? null, 'a LOWER reading within the same window (another session\'s stale view) does not move the figure backward');
+assert_equal(25, $afterLower['session']['pct'] ?? null, 'a lower headless reading within the same window replaces the stored one: it is live, and a quota reset keeps resets_at');
 assert_true(($afterLower['captured_at'] ?? 0) >= $capturedBefore, 'while the capture time still advances');
 
 make_session($root, $sn(71), ['profile' => 'work']);
@@ -562,7 +562,7 @@ call($m8, 'sessioneer/sendInput', ['session' => $sn(71), 'content' => 'work acco
 $work = wait_until(static fn (): array|false => GlobalStateStore::read(Config::quota_live_state_key('work')) ?? false);
 assert_true(is_array($work), 'a session on another account writes that account\'s own quota key');
 assert_equal(25, $work['session']['pct'] ?? null, 'with its own reading');
-assert_equal(50, GlobalStateStore::read(Config::quota_live_state_key())['session']['pct'] ?? null, 'and leaves the default account\'s reading alone');
+assert_equal(25, GlobalStateStore::read(Config::quota_live_state_key())['session']['pct'] ?? null, 'and leaves the default account\'s reading alone');
 
 $workBefore = GlobalStateStore::read(Config::quota_live_state_key('work'));
 usleep(1100000);
@@ -579,7 +579,7 @@ $personalBefore = GlobalStateStore::read(Config::quota_live_state_key());
 make_session($root, $sn(72), ['profile' => 'personal']);
 call($m8, 'sessioneer/sendInput', ['session' => $sn(72), 'content' => 'personal account turn']);
 assert_true((bool)wait_until(static fn (): bool => (GlobalStateStore::read(Config::quota_live_state_key())['captured_at'] ?? 0) > ($personalBefore['captured_at'] ?? 0)), 'a personal headless reading lands on the default account row');
-assert_equal(50, GlobalStateStore::read(Config::quota_live_state_key())['session']['pct'] ?? null, 'while a lower reading in the same window still respects the merge rule');
+assert_equal(25, GlobalStateStore::read(Config::quota_live_state_key())['session']['pct'] ?? null, 'with the reading it carried');
 assert_equal(null, GlobalStateStore::read('quota_live_state:personal'), 'and no separate personal row appears');
 assert_true((bool)wait_until(static fn (): bool => status_is($sn(72), 'idle')), 'the personal turn completes');
 
