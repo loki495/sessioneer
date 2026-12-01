@@ -50,7 +50,7 @@ Both are opened with WAL mode by one connection per request; the schemas live in
 
 A throttled listing cache (`$CACHE_DIR/session_list.json`, about 0.9 s) coalesces concurrent dashboard polls, and a per-conversation `<sha1>.resume-lock` file in the sidecar directory keeps two resumes of one conversation from racing.
 
-Three scans that change slowly have their own `$CACHE_DIR/cache-*.json` entries (`JsonCacheStore`): the Claude transcript listing and each Codex thread listing (30 and 55 seconds), and the archived list itself (20 seconds, keyed by the tracked conversation ids so a session that starts or stops is always a miss rather than a stale row). They only make repeated user-triggered views cheap; the dashboard poll never reads them.
+Three scans that change slowly have their own `$CACHE_DIR/cache-*.json` entries (`JsonCacheStore`): the Claude transcript listing and each Codex thread listing (30 and 55 seconds), and the archived list itself (20 seconds, keyed by the tracked conversation ids and the transcript file names, so a session that starts or stops or a new transcript is always a miss rather than a stale row). Entries older than an hour are dropped on the next write, which keeps the tmpfs cache directory bounded when the archived list's key changes as sessions come and go. They only make repeated user-triggered views cheap; the dashboard poll never reads them.
 
 **Kill inactive** removes sessions idle for longer than `CLEANUP_THRESHOLD_SECONDS` (default 12 hours).
 

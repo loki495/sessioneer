@@ -69,6 +69,29 @@ final class JsonCacheStore
 
         if (@file_put_contents($temp, $payload) === false || !@rename($temp, $path)) {
             @unlink($temp);
+
+            return;
+        }
+
+        self::prune($dir);
+    }
+
+    /**
+     * The archived-list key changes whenever a session starts or stops, and
+     * each entry holds the whole list, so old families of entries are dropped
+     * after an hour: bounded RAM in a tmpfs cache directory, and a miss after
+     * that hour costs one scan.
+     */
+    private static function prune(string $dir): void
+    {
+        $cutoff = time() - 3600;
+
+        foreach (glob($dir . '/cache-*.json') ?: [] as $old) {
+            $mtime = @filemtime($old);
+
+            if ($mtime !== false && $mtime < $cutoff) {
+                @unlink($old);
+            }
         }
     }
 }
