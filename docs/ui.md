@@ -248,6 +248,14 @@ View section has **Wrap long lines in code blocks** (off by default, kept in `lo
 **Code blocks.** Every fenced block in message text gets Copy and Full screen, however short.
 Inline code and quotes are not fenced and get no buttons.
 
+**Tables.** A Markdown pipe table in message text (a header row, a `|---|` delimiter row with the same
+number of cells, then rows) is drawn as a table in its own scroll box: sideways when it is wider than the
+message, and up to 70% of the screen height with the header row kept in view (the latest-reply panel, which
+already scrolls, has no height cap on tables). Outer pipes are optional, `:` in the delimiter row sets
+alignment, and `\|` or a pipe inside inline code stays in its cell. Short rows are padded and surplus cells
+join the last column. Cell text wraps at 22rem (55% of the screen width on narrow screens). Tables inside
+fenced blocks or tool output stay as plain text.
+
 **Scroll buttons.** Up and down step to the previous or next visible user or assistant message
 (tool calls are not stops). Down treats a message that cannot reach the top edge as the end, so it
 cannot stall on the last messages, and a landed message counts as passed even when it reads a

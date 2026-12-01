@@ -475,7 +475,7 @@ deliberately narrow.
   normalization, limits and CLI/host contract.
 - Dashboard and session-detail polling pause while the browser tab is hidden;
   manual refresh remains available.
-- Transcript blocks support Markdown, collapsing, copying, attachments,
+- Transcript blocks support Markdown (including scrollable pipe tables), collapsing, copying, attachments,
   tool-call grouping, subagent/worker lineage, thinking state, and turn errors
   where the source agent records them.
 - A message delivered to a Claude Code session while it is working shows where

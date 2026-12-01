@@ -13,6 +13,76 @@ function mdExtractFencedCodeBlocks(text) {
   return { text: replaced, codeBlocks: codeBlocks };
 }
 
+// Pipes split cells unless escaped or inside a code span; agents rarely escape the latter.
+function mdSplitTableRow(line) {
+  var text = line.trim();
+  var cells = [];
+  var cell = '';
+  var endsWithDivider = false;
+  var i = 0;
+
+  while (i < text.length) {
+    var ch = text.charAt(i);
+    var close = ch === '`' ? text.indexOf('`', i + 1) : -1;
+    endsWithDivider = false;
+    if (ch === '\\' && text.charAt(i + 1) === '|') {
+      cell += '|';
+      i += 2;
+    } else if (close !== -1) {
+      cell += text.slice(i, close + 1).replace(/\\\|/g, '|');
+      i = close + 1;
+    } else if (ch === '|') {
+      cells.push(cell);
+      cell = '';
+      endsWithDivider = true;
+      i++;
+    } else {
+      cell += ch;
+      i++;
+    }
+  }
+  cells.push(cell);
+
+  // The outer pipes are optional.
+  if (endsWithDivider) { cells.pop(); }
+  if (cells.length > 1 && text.charAt(0) === '|') { cells.shift(); }
+
+  return cells.map(function (c) { return c.trim(); });
+}
+
+// A table needs a header row followed by a delimiter row with the same number of cells.
+// Returns the segment and the index of the first line after it, or null.
+function mdParseTable(lines, start) {
+  var delimiter = lines[start + 1];
+  if (delimiter === undefined || delimiter.indexOf('|') === -1 || lines[start].indexOf('|') === -1) { return null; }
+
+  var marks = mdSplitTableRow(delimiter);
+  var header = mdSplitTableRow(lines[start]);
+  if (header.length !== marks.length || !marks.every(function (m) { return /^:?-+:?$/.test(m); })) { return null; }
+
+  var align = marks.map(function (m) {
+    if (m.charAt(m.length - 1) !== ':') { return ''; }
+    return m.charAt(0) === ':' ? 'center' : 'right';
+  });
+
+  var rows = [];
+  var next = start + 2;
+  while (next < lines.length && lines[next].indexOf('|') !== -1) {
+    var cells = mdSplitTableRow(lines[next]);
+    var piped = lines[next].trim().charAt(0) === '|';
+    if (!piped && (cells.length < 2 || /^\s*([-*]|\d+\.)\s/.test(lines[next]))) { break; }
+    // Surplus cells are folded into the last column so no text disappears.
+    if (cells.length > header.length) {
+      cells = cells.slice(0, header.length - 1).concat(cells.slice(header.length - 1).join(' | '));
+    }
+    while (cells.length < header.length) { cells.push(''); }
+    rows.push(cells);
+    next++;
+  }
+
+  return { segment: { type: 'table', header: header, align: align, rows: rows }, next: next };
+}
+
 // A blank/whitespace-only prose segment is dropped (mirrors PHP's
 // array_filter at the end of split_into_segments()) - it only ever
 // exists as a separator that used to sit between a list/code block and
@@ -31,7 +101,19 @@ function mdSplitIntoSegments(text) {
 
   var codeTokenRe = new RegExp('^' + MD_NUL + 'CB(\\d+)' + MD_NUL + '$');
 
-  lines.forEach(function (line) {
+  var tableEnd = 0;
+
+  lines.forEach(function (line, index) {
+    if (index < tableEnd) { return; }
+
+    var table = mdParseTable(lines, index);
+    if (table) {
+      flush();
+      segments.push(table.segment);
+      tableEnd = table.next;
+      return;
+    }
+
     var codeMatch = codeTokenRe.exec(line);
     if (codeMatch) {
       flush();
@@ -140,6 +222,20 @@ function mdRenderCodeBlock(code) {
   return '<pre class="whitespace-pre overflow-auto rounded border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-300 my-1"><code>' + escapeHtml(code) + '</code></pre>';
 }
 
+function mdRenderTable(table) {
+  function row(cells, tag) {
+    return '<tr>' + cells.map(function (cell, i) {
+      var align = table.align[i] ? ' class="md-align-' + table.align[i] + '"' : '';
+      return '<' + tag + align + '><div class="md-cell">' + mdRenderInline(cell) + '</div></' + tag + '>';
+    }).join('') + '</tr>';
+  }
+
+  var body = table.rows.map(function (cells) { return row(cells, 'td'); }).join('');
+
+  return '<div class="md-table" tabindex="0"><table><thead>' + row(table.header, 'th') + '</thead>'
+    + (body ? '<tbody>' + body + '</tbody>' : '') + '</table></div>';
+}
+
 // renderCode(code) may return HTML for a fenced block, or null to keep the plain <pre>.
 function renderMarkdown(text, renderCode) {
   var extracted = mdExtractFencedCodeBlocks(text);
@@ -150,6 +246,9 @@ function renderMarkdown(text, renderCode) {
       var code = extracted.codeBlocks[segment.index] || '';
       var custom = renderCode ? renderCode(code) : null;
       return custom !== null && custom !== undefined ? custom : mdRenderCodeBlock(code);
+    }
+    if (segment.type === 'table') {
+      return mdRenderTable(segment);
     }
     if (segment.type === 'ul') {
       return mdRenderList(segment.items, false, null);
