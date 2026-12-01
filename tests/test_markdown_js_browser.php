@@ -5,7 +5,7 @@ declare(strict_types=1);
  * public/js/markdown.js (the transcript renderer's inline markdown) in a real
  * browser engine: plain text, HTML escaping, bold/italic (both marker styles,
  * nesting, the unmatched-asterisk and underscore-word guards), code spans, both
- * list types, fenced blocks and the NUL-placeholder collision case. The
+ * list types, fenced blocks, pipe tables and the NUL-placeholder collision case. The
  * expected strings are the output of the PHP renderer this file replaced, so
  * the shipped format is unchanged.
  *
@@ -19,6 +19,15 @@ require __DIR__ . '/lib/cdp.php';
 $markdownJs = (string)file_get_contents(dirname(__DIR__) . '/public/js/markdown.js');
 // The page scripts define this global before markdown.js is used.
 $escapeHtmlJs = "function escapeHtml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;'); }";
+
+$p = fn (string $html): string => '<p class="whitespace-pre-wrap break-words">' . $html . '</p>';
+$code = fn (string $html): string => '<code class="px-1 py-0.5 rounded bg-slate-800 text-slate-200 text-[0.85em] font-mono">' . $html . '</code>';
+$cell = fn (string $tag, string $html, string $align): string => '<' . $tag . ($align !== '' ? ' class="md-align-' . $align . '"' : '') . '><div class="md-cell">' . $html . '</div></' . $tag . '>';
+$th = fn (string $html, string $align = ''): string => $cell('th', $html, $align);
+$td = fn (string $html, string $align = ''): string => $cell('td', $html, $align);
+$table = fn (array $head, array $rows): string => '<div class="md-table" tabindex="0"><table><thead><tr>' . implode('', $head) . '</tr></thead>'
+    . ($rows === [] ? '' : '<tbody>' . implode('', array_map(fn (array $row): string => '<tr>' . implode('', $row) . '</tr>', $rows)) . '</tbody>')
+    . '</table></div>';
 
 $cases = [
     ['Just a plain reply, nothing special.', '<p class="whitespace-pre-wrap break-words">Just a plain reply, nothing special.</p>'],
@@ -42,6 +51,16 @@ $cases = [
     ["before\n```\nfoo `bar` baz\n```\nafter", '<p class="whitespace-pre-wrap break-words">before</p><pre class="whitespace-pre overflow-auto rounded border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-300 my-1"><code>foo `bar` baz</code></pre><p class="whitespace-pre-wrap break-words">after</p>'],
     ["```\n<script>alert(1)</script>\n```", '<pre class="whitespace-pre overflow-auto rounded border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-300 my-1"><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>'],
     ['the IC5 pin should not be corrupted', '<p class="whitespace-pre-wrap break-words">the IC5 pin should not be corrupted</p>'],
+    ["| a | b |\n|---|---|\n| 1 | 2 |", $table([$th('a'), $th('b')], [[$td('1'), $td('2')]])],
+    ["a | b\n--- | ---\n1 | 2", $table([$th('a'), $th('b')], [[$td('1'), $td('2')]])],
+    ["| l | c | r | n |\n|:--|:-:|--:|---|", $table([$th('l'), $th('c', 'center'), $th('r', 'right'), $th('n')], [])],
+    ["| **x** | <i> |\n|---|---|\n| `a|b` | c\\|d |", $table([$th('<strong>x</strong>'), $th('&lt;i&gt;')], [[$td($code('a|b')), $td('c|d')]])],
+    ["| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |\n|  |  |", $table([$th('a'), $th('b')], [[$td('1'), $td('')], [$td('1'), $td('2 | 3')], [$td(''), $td('')]])],
+    ["before\n| a |\n|---|\n| 1 |\nafter\n- x | y", $p('before') . $table([$th('a')], [[$td('1')]]) . $p('after') . '<ul class="list-disc pl-5 space-y-0.5"><li class="whitespace-pre-wrap break-words">x | y</li></ul>'],
+    ["a | b\n---", $p("a | b\n---")],
+    ["| a | b |\n|---|", $p("| a | b |\n|---|")],
+    ["run a | b\nthen c", $p("run a | b\nthen c")],
+    ["```\n| a |\n|---|\n```", '<pre class="whitespace-pre overflow-auto rounded border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-300 my-1"><code>| a |' . "\n" . '|---|</code></pre>'],
 ];
 
 $browser = null;
