@@ -96,8 +96,12 @@ try {
     assert_true(!str_contains($body, 'tailwind.css') && !str_contains($body, 'id="sessions-container"'), 'GET /: none of the classic page\'s own markup');
     assert_true(!str_contains($body, '/classic'), 'GET /: no link to a classic UI');
     assert_contains('ui-fold ui-health"', $body, 'GET /: the health section collapses');
-    assert_contains('<details class="ui-fold-inner">', $body, 'GET /: a health group whose checks all pass is collapsed');
-    assert_contains('<details class="ui-fold-inner" open>', $body, 'GET /: a group with a failing check is open');
+    assert_contains('id="ui-health-body"', $body, 'GET /: the health checks wait for the Status tab instead of delaying the page');
+    $status = json_decode(curl_request('GET', "{$base}/status.php", [], $jar)['body'], true);
+    $healthHtml = is_array($status) ? (string)($status['health_html'] ?? '') : '';
+    assert_true(is_array($status) && ($status['ok'] ?? false) === true, 'GET /status.php: answers ok');
+    assert_contains('<details class="ui-fold-inner">', $healthHtml, 'GET /status.php: a health group whose checks all pass is collapsed');
+    assert_contains('<details class="ui-fold-inner" open>', $healthHtml, 'GET /status.php: a group with a failing check is open');
     assert_contains('<details class="ui-card ui-card-flat ui-col ui-fold" open>', $body, 'GET /: the usage section collapses too, open by default');
     assert_contains('/js/ui-sheets.js', $body, 'GET /: sheets close on a tap outside or a swipe down');
     assert_contains('/js/ui-quota.js', $body, 'GET /: loads the shared usage renderer');

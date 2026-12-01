@@ -139,6 +139,49 @@ $input = stream_get_contents(STDIN);
 $request = json_decode((string)$input, true);
 $action = is_array($request) ? ($request['action'] ?? null) : null;
 
+
+/**
+ * The archived list as the real host answers it: filters, one page at a time
+ * and the agent/profile facets. One row only, so tests can tell a matching
+ * filter from a hiding one.
+ *
+ * @param array<string, mixed> $request
+ * @return array<string, mixed>
+ */
+function canned_archived(array $request): array
+{
+    $rows = [[
+        'agent_session_id' => CANNED_ARCHIVED_CLAUDE_SESSION_ID,
+        'cwd' => '/home/user/www/old-project',
+        'title' => 'Refactor the old widget',
+        'last_activity' => time() - 3 * 86400,
+        'agent' => 'claude',
+        'agent_label' => 'Claude Code',
+        'profile' => CANNED_ARCHIVED_CLAUDE_PROFILE,
+    ]];
+    $agent = strtolower((string)($request['agent'] ?? ''));
+    $profile = strtolower((string)($request['profile'] ?? ''));
+    $query = mb_strtolower(trim((string)($request['q'] ?? '')));
+    $filtered = array_values(array_filter($rows, static function (array $row) use ($agent, $profile, $query): bool {
+        if ($agent !== '' && $row['agent'] !== $agent) { return false; }
+        if ($profile !== '' && strtolower((string)($row['profile'] ?? 'personal')) !== $profile) { return false; }
+        if ($query !== '' && !str_contains(mb_strtolower($row['title'] . ' ' . $row['cwd']), $query)) { return false; }
+        return true;
+    }));
+    $offset = max(0, (int)($request['offset'] ?? 0));
+    $limit = isset($request['limit']) ? max(1, (int)$request['limit']) : null;
+    $page = $limit === null ? array_slice($filtered, $offset) : array_slice($filtered, $offset, $limit);
+
+    return [
+        'ok' => true,
+        'archived' => $page,
+        'total' => count($filtered),
+        'offset' => $offset,
+        'has_more' => $limit !== null && $offset + count($page) < count($filtered),
+        'facets' => ['agents' => ['claude' => 'Claude Code'], 'profiles' => ['work' => 'Work']],
+    ];
+}
+
 $response = match ($action) {
     'list' => [
         'ok' => true,
@@ -202,18 +245,7 @@ $response = match ($action) {
             'resolved_title' => 'Refactor the old widget',
         ]],
     ],
-    'list_archived' => [
-        'ok' => true,
-        'archived' => [[
-            'agent_session_id' => CANNED_ARCHIVED_CLAUDE_SESSION_ID,
-            'cwd' => '/home/user/www/old-project',
-            'title' => 'Refactor the old widget',
-            'last_activity' => time() - 3 * 86400,
-            'agent' => 'claude',
-            'agent_label' => 'Claude Code',
-            'profile' => CANNED_ARCHIVED_CLAUDE_PROFILE,
-        ]],
-    ],
+    'list_archived' => canned_archived($request),
     'resolve_session_link' => match (true) {
         ($request['agent_session_id'] ?? null) === CANNED_CLAUDE_SESSION_ID => ['ok' => true, 'session' => CANNED_SESSION_NAME],
         ($request['agent_session_id'] ?? null) === CANNED_ARCHIVED_CLAUDE_SESSION_ID,

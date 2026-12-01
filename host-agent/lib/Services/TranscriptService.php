@@ -241,22 +241,63 @@ class TranscriptService
      */
     public static function list_all_transcripts(?string $profile = null): array
     {
+        // The cache key is the set of transcript files, not their mtimes: a
+        // live session appends to its file every turn, and keying on mtime
+        // would throw the listing away each time. A transcript that appears or
+        // disappears is a miss, which is what has to be fresh; a title that
+        // changes inside an existing file can wait the 30 seconds.
         $paths = glob(self::claude_projects_dir($profile) . '/*/*.jsonl') ?: [];
-        $result = [];
+        $mtimes = [];
+        $signature = [];
 
         foreach ($paths as $path) {
             $mtime = @filemtime($path);
+            $mtimes[$path] = $mtime !== false ? $mtime : 0;
+            $signature[] = basename($path);
+        }
 
+        sort($signature);
+        $cacheKey = 'transcripts-' . md5(self::claude_projects_dir($profile) . '|' . implode('|', $signature));
+        $cached = \HostAgent\Stores\JsonCacheStore::read($cacheKey, 30);
+
+        if (is_array($cached)) {
+            return $cached;
+        }
+
+        $result = [];
+
+        foreach ($paths as $path) {
             $result[] = [
                 'agent_session_id' => basename($path, '.jsonl'),
                 'cwd' => self::find_first_cwd($path),
                 'ai_title' => self::find_display_title($path),
-                'last_activity' => $mtime !== false ? $mtime : 0,
+                'last_activity' => $mtimes[$path],
                 'path' => $path,
             ];
         }
 
+        \HostAgent\Stores\JsonCacheStore::write($cacheKey, $result);
+
         return $result;
+    }
+
+    /**
+     * A cheap fingerprint of the projects tree: the transcript file names.
+     * A new or removed conversation changes it, while a live session appending
+     * to its own file does not, so a cached listing keyed by this hides no new
+     * conversation and is not thrown away on every turn.
+     */
+    public static function projects_signature(?string $profile = null): string
+    {
+        $parts = [];
+
+        foreach (glob(self::claude_projects_dir($profile) . '/*/*.jsonl') ?: [] as $path) {
+            $parts[] = basename($path);
+        }
+
+        sort($parts);
+
+        return md5(implode('|', $parts));
     }
 
     /**

@@ -297,6 +297,24 @@ class UiView extends View
         return self::render('ui/wake-list', ['rowsHtml' => $rows, 'truncated' => $truncated]);
     }
 
+    /**
+     * The health checks, grouped by their section, for the dashboard's Health
+     * fold. Rendered on demand by GET /status.php so a ~0.5 s agent check does
+     * not delay the first paint.
+     *
+     * @param array<int, array{section?:string, label?:string, key?:string, ok?:bool, detail?:?string}> $checks
+     */
+    public static function health_html(array $checks): string
+    {
+        $groups = [];
+
+        foreach ($checks as $check) {
+            $groups[(string)($check['section'] ?? 'General')][] = $check;
+        }
+
+        return self::render('ui/health', ['checks' => $checks, 'groups' => $groups]);
+    }
+
     /** @param array<int, array<string, mixed>> $archived */
     public static function archived_html(array $archived, string $csrfToken): string
     {
@@ -327,8 +345,7 @@ class UiView extends View
      * @param array<string, mixed> $s
      * @param array<string, mixed> $resets
      */
-    public static function card_html(array $s, string $csrfToken, array $resets = [], int $depth = 0): string
-    {
+    public static function card_html(array $s, string $csrfToken, array $resets = [], int $depth = 0): string    {
         $name = (string)$s['name'];
         $title = (string)($s['title'] ?? $name);
         $agentId = (string)($s['agent'] ?? 'claude');

@@ -110,10 +110,17 @@ try {
         uidb_change($page, 'ui-profile-filter', 'personal');
         assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#ui-sessions .ui-card:not([hidden])').length"), 'dashboard filters: the Personal profile leaves one card');
         assert_equal('personal', cdp_evaluate($page, "document.getElementById('ui-archived-profile-filter').value"), 'archived filters: the dashboard choice reaches the archived select');
-        assert_equal(0, cdp_evaluate($page, "document.querySelectorAll('[data-archived-row]:not([hidden])').length"), 'archived filters: a profile with no archived row hides them all');
+        assert_true(uidb_wait($page, "document.querySelectorAll('[data-archived-row]').length === 0"), 'archived filters: a profile with no archived row hides them all');
         uidb_change($page, 'ui-profile-filter', '');
         assert_equal(2, cdp_evaluate($page, "document.querySelectorAll('#ui-sessions .ui-card:not([hidden])').length"), 'dashboard filters: clearing the profile shows every card again');
         assert_equal('', cdp_evaluate($page, "window.localStorage.getItem('sessioneer-sessions-profile-filter')"), 'dashboard filters: clearing the choice persists');
+
+        // --- health is lazy: nothing fetched for it until the Status tab opens ---
+        assert_equal(false, cdp_evaluate($page, "performance.getEntriesByType('resource').some(function (r) { return r.name.indexOf('/status.php') !== -1; })"), 'status: first paint does not wait for the health checks');
+        cdp_click($page, '[data-tab="status"]');
+        assert_true(uidb_wait($page, "document.getElementById('ui-health-chip').textContent === 'all OK' || document.getElementById('ui-health-chip').textContent === 'needs attention'"), 'status: the health checks load when the tab opens');
+        assert_true(uidb_wait($page, "document.querySelectorAll('#ui-health-body .ui-checks li').length > 0"), 'status: the fold lists every check');
+        cdp_click($page, '[data-tab="sessions"]');
 
         assert_equal([], cdp_drain_console_errors($page), 'dashboard: boot has no uncaught exception or console error');
         assert_true(cdp_click($page, '#ui-new'), 'new session: user clicks the New button');
