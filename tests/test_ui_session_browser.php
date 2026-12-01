@@ -160,6 +160,7 @@ try {
         cdp_evaluate($page, "document.getElementById('sess-wake-chip').click()");
         assert_true(uib_wait($page, "document.getElementById('sess-info').open"), 'wake chip: tapping it opens the session details');
         assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#sess-wakes .ui-wake').length"), 'wake chip: the details sheet lists the wake-up');
+        assert_equal(0, cdp_evaluate($page, "document.querySelectorAll('#sess-info-actions [data-info=\"wake\"]').length"), 'wake chip: the sheet does not also offer to schedule another');
         cdp_evaluate($page, "document.getElementById('sess-info').close()");
 
         // --- fenced code blocks in message text: Copy and Full screen on every fenced block ---
@@ -645,11 +646,22 @@ try {
         assert_equal('Personal', cdp_evaluate($page, "document.querySelector('#sess-sub .ui-chip-profile').textContent"), 'live header: default account is labelled');
 
         // --- quota-finished reply: offer a wake-up at the reset ---
+        cdp_evaluate($page, <<<'JS'
+        (function () {
+            window.__wakeStub = window.fetch;
+            window.fetch = function (u, o) {
+                if (String(u).indexOf('/wakes') === 0) { return Promise.resolve(new Response(JSON.stringify({ ok: true, count: 0, next_at: null, wakes_html: '' }), { status: 200 })); }
+                return window.__wakeStub(u, o);
+            };
+            UiSession.api.reloadWakes();
+        }())
+        JS);
         assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: an ordinary session shows no offer');
         uib_patch_detail($page, <<<'JS'
         d.working = false; d.status = 'idle'; d.blocked_reason = null;
         d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: "You've hit your usage limit. Resets at 5pm (America/New_York)."}]};
         JS);
+        cdp_evaluate($page, "UiSession.api.pollNow(); true");
         assert_true(uib_wait($page, "!document.getElementById('sess-quota-wake').hidden"), 'quota wake: an idle quota reply offers a wake-up');
         assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-archive-offer').hidden"), 'quota wake: a quota reply is not an archive offer');
         cdp_evaluate($page, "document.getElementById('sess-quota-schedule').click()");
@@ -723,6 +735,13 @@ try {
         JS);
         assert_true(uib_wait($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: a window at 90% used leaves the note hidden');
         cdp_evaluate($page, "window.fetch = window.__quotaStub;");
+        cdp_evaluate($page, "window.fetch = window.__wakeStub; UiSession.api.reloadWakes(); true");
+        assert_true(uib_wait($page, "!document.getElementById('sess-wake-chip').hidden"), 'wake pending: the footer chip shows the queued wake-up');
+        assert_true(uib_wait($page, "document.getElementById('sess-quota-wake').hidden"), 'wake pending: the quota note stops offering another');
+        cdp_evaluate($page, "document.querySelector('[data-open=\"sess-info\"]').click()");
+        assert_true(uib_wait($page, "document.getElementById('sess-info').open"), 'wake pending: the sheet opens');
+        assert_equal(0, cdp_evaluate($page, "document.querySelectorAll('#sess-info-actions [data-info=\"wake\"]').length"), 'wake pending: the sheet has no schedule action while one is queued');
+        cdp_evaluate($page, "document.getElementById('sess-info').close()");
 
         uib_patch_detail($page, <<<'JS'
         d.working = true; d.status = 'working'; d.blocked_reason = null; d.title = 'Fixture work in progress';
