@@ -64,6 +64,8 @@ A write that throws (SQLITE_BUSY under WAL contention is the known case - a real
 
 Claude's account-wide rate-limit windows are kept in `global_state`: one row per distinct account, `quota_live_state` for the default account and one `quota_live_state:<profile>` per extra account. `Config::quota_live_state_key()` resolves the profile by its config dir before building the key, so the default account's row is reached whatever label the caller uses (`null` from the statusLine script, `personal` from the headless manager). Two writers feed it through one merge rule: the statusLine script of a tmux session, and the headless manager from its processes' rate-limit events (a headless process renders no status line).
 
+A manager process that started before that resolution can still be writing the account name into `quota_live_state:personal` (it loaded the old code once and keeps running). `QuotaService::quota_from_statusline_state()` therefore reads both rows for the default account, prefers the newer `captured_at`, and copies it onto the canonical row, so a split never shows a frozen reading; restarting the manager converges it for good.
+
 ## Quick Prompt state
 
 The optional Quick Prompt API adds two small SQLite stores:
