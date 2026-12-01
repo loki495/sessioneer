@@ -1046,8 +1046,18 @@
     var box = $('sess-quota-wake');
     if (!box) { return; }
     lastQuotaText = quotaText(d);
-    box.hidden = lastQuotaText === '';
-    if (lastQuotaText !== '') { $('sess-quota-why').textContent = 'The account has reached its usage limit. Schedule a wake-up for when it resets.'; }
+    var lowReset = !lastQuotaText && statusOf(d) === 'idle' && UiSession.api.quotaLowReset ? UiSession.api.quotaLowReset() : null;
+    var show = lastQuotaText !== '' || lowReset !== null;
+    box.hidden = !show || statusOf(d) !== 'idle';
+    // One schedule action at a time: while this note is up it owns the reset,
+    // and the flow band's own "Wait for reset" buttons would be a duplicate.
+    var bandResets = document.querySelector('.sess-col [data-flow-where="session"] .ui-flow-resets');
+    if (bandResets) { bandResets.style.display = show ? 'none' : ''; }
+    if (show) {
+      $('sess-quota-why').textContent = lastQuotaText !== ''
+        ? 'The account has reached its usage limit. Schedule a wake-up for when it resets.'
+        : 'A quota window is 5% or less from full. Schedule a wake-up for when it resets.';
+    }
   }
   if ($('sess-quota-schedule')) {
     $('sess-quota-schedule').addEventListener('click', function () { UiSession.api.openQuotaWake(); });
@@ -1466,13 +1476,15 @@
     session: session, csrf: function () { return csrf; }, esc: esc, toast: toast, post: post, getJson: getJson, qs: qs,
     copy: copyText, fileSize: fileSize, relTime: relTime, save: save, load: load, prefs: prefs, profileChip: profileChip,
     detail: function () { return detail; }, parseAnswered: parseAnswered, answerRows: answerRows, rememberAnswers: rememberAnswers,
+    sizeFooter: function () { sizeFooter(); },
     pollNow: pollNow, schedule: schedule,
     jumpTo: function (line) { resetTranscript(); return loadFirstPage(line); },
     reload: function () { resetTranscript(); return loadFirstPage(null); },
     // replaced by the sheets file
     controlsSummary: function () {}, onDetail: function () {}, refreshFiles: function () {},
     openSheet: function () {}, fullscreen: function () {}, viewImage: function () {},
-    openQuotaWake: function () {}, quotaText: function () { return lastQuotaText; }
+    openQuotaWake: function () {}, quotaText: function () { return lastQuotaText; },
+    refreshQuotaWake: function () { if (typeof detail !== 'undefined' && detail) { renderQuotaWake(detail); } }
   };
 
   // ---- start ----

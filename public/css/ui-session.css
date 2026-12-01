@@ -152,6 +152,9 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .sess-chip-x { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 6px 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); font-size: 0.8rem; }
 .sess-chip-x span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 12rem; }
 .sess-chip-x button { width: 28px; height: 28px; border: 0; border-radius: 50%; background: none; font-size: 1.1rem; color: var(--text-muted); }
+.sess-wake-chip { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 32px; margin-top: 4px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); font-size: 0.8rem; }
+.sess-wake-chip[hidden] { display: none; }
+.sess-wake-icon { font-size: 0.95rem; }
 .sess-status { padding-top: 4px; font-size: 0.8rem; color: var(--danger); }
 .sess-note { padding: 8px 4px; }
 

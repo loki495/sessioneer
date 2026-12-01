@@ -110,6 +110,9 @@ $bootstrap = json_encode([
         </div>
         <p id="sess-compose-status" class="sess-status" role="status" hidden></p>
       </div>
+      <button type="button" class="sess-wake-chip" id="sess-wake-chip" data-open="sess-info" hidden>
+        <span class="sess-wake-icon" aria-hidden="true">&#9200;</span><span id="sess-wake-chip-text"></span>
+      </button>
       <p id="sess-compose-note" class="ui-muted ui-small sess-note" hidden></p>
     </div>
   </footer>

@@ -378,11 +378,28 @@
     });
   }
 
-  // The conversation's pending wake-ups, listed under the schedule form; no timer, refreshed on open and after a change.
+  // The conversation's pending wake-ups: the list under the schedule form and
+  // the clock chip in the footer, which stays visible with the sheet closed.
+  function renderWakeChip(res) {
+    var chip = $('sess-wake-chip');
+    if (!chip) { return; }
+    var count = res && res.ok && typeof res.count === 'number' ? res.count : 0;
+    if (!count) { chip.hidden = true; return; }
+    var text = count === 1 ? 'Wake-up scheduled' : count + ' wake-ups scheduled';
+    if (res.next_at) { text += ' · next ' + new Date(res.next_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); }
+    $('sess-wake-chip-text').textContent = text;
+    chip.title = text + ' — tap for the list';
+    chip.hidden = false;
+    api.sizeFooter();
+  }
+
   function loadWakes() {
     var box = $('sess-wakes');
-    if (!box || !api.detail() || !api.detail().agent_session_id) { return; }
+    var d = api.detail();
+    if (!d || !d.agent_session_id) { renderWakeChip(null); return; }
     api.getJson('/wakes?' + api.qs({ session: session, compact: 1 })).then(function (res) {
+      renderWakeChip(res);
+      if (!box) { return; }
       if (res && res.ok) {
         box.innerHTML = res.wakes_html;
         window.UiWakes.localize(box);
@@ -391,7 +408,8 @@
         box.firstChild.textContent = (res && res.message) || 'Could not load wake-ups';
       }
     }).catch(function () {
-      box.innerHTML = '<p class="ui-muted ui-small">Could not load wake-ups</p>';
+      renderWakeChip(null);
+      if (box) { box.innerHTML = '<p class="ui-muted ui-small">Could not load wake-ups</p>'; }
     });
   }
 
@@ -728,14 +746,37 @@
     if (miniEl.innerHTML !== html) { miniEl.innerHTML = html; }
     miniEl.hidden = html === '';
   }
+  // The earliest reset among this account's windows that are 5% or less from
+  // full: enough to offer a wake-up before the agent actually runs dry.
+  function quotaLowReset() {
+    var d = api.detail() || {};
+    var groups = miniQuota && miniQuota.agents ? miniQuota.agents : null;
+    var entry = groups ? (groups[d.agent || 'claude'] || groups.claude) : null;
+    var buckets = entry && entry.quota ? entry.quota : null;
+    if (!buckets) { return null; }
+    var now = Math.floor(Date.now() / 1000);
+    var best = null;
+    Object.keys(buckets).forEach(function (key) {
+      var bucket = buckets[key];
+      if (!bucket || typeof bucket.pct !== 'number' || bucket.pct < 95) { return; }
+      if (typeof bucket.resets_at !== 'number' || bucket.resets_at <= now) { return; }
+      if (best === null || bucket.resets_at < best) { best = bucket.resets_at; }
+    });
+    return best;
+  }
+  api.quotaLowReset = quotaLowReset;
+
   function loadMini() {
     api.getJson('/quota.php?' + api.qs({ session: session })).then(function (data) {
       miniQuota = data;
       renderMini(api.detail());
+      if (api.refreshQuotaWake) { api.refreshQuotaWake(); }
     }).catch(function () {});
   }
+  api.reloadQuota = loadMini;
   api.onDetail = renderMini;
   loadMini();
+  loadWakes();
   setInterval(function () { if (!document.hidden) { loadMini(); } }, 300000);
 
   controlsSummary(api.detail());

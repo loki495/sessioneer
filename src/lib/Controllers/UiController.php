@@ -265,7 +265,17 @@ class UiController extends Controller
 
         $wakes = is_array($result['wakes'] ?? null) ? $result['wakes'] : [];
         $truncated = !empty($result['truncated']);
-        $out = ['ok' => true, 'count' => count($wakes), 'wakes_html' => UiView::wakes_html($wakes, ($_GET['compact'] ?? '') === '1', $truncated)];
+        $nextAt = null;
+
+        foreach ($wakes as $wake) {
+            $at = is_array($wake) && is_numeric($wake['at'] ?? null) ? (int)$wake['at'] : 0;
+
+            if ($at > 0 && ($nextAt === null || $at < $nextAt)) {
+                $nextAt = $at;
+            }
+        }
+
+        $out = ['ok' => true, 'count' => count($wakes), 'next_at' => $nextAt, 'wakes_html' => UiView::wakes_html($wakes, ($_GET['compact'] ?? '') === '1', $truncated)];
 
         if ($truncated) {
             $out['truncated'] = true;
