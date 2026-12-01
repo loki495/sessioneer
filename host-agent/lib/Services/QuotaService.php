@@ -102,10 +102,8 @@ class QuotaService
      * jitter bug documented in PushDeliveryService::check_and_send_quota_pushes().
      *
      * QuotaLiveStateWriter merges each write against whatever it last
-     * saw, so a bucket only ever moves DOWN when its resets_at also moved forward - a genuine
-     * window rollover - rather than whichever session's script happened
-     * to fire most recently. This method just reads the result; no merge
-     * logic lives here.
+     * saw (see merge_bucket() for when a figure may go down). This method
+     * just reads the result; no merge logic lives here.
      *
      * Returns null only on a genuinely fresh install (the script has never
      * fired at all yet, or no session has had a turn since) - get_quota()

@@ -52,13 +52,7 @@ class StatuslineMarkerService
      */
     private const JQ_FILTER = '{session_id: .session_id, ctx_pct: .context_window.used_percentage, git_worktree: (.workspace.git_worktree // .worktree.name)} | with_entries(select(.value != null))';
 
-    // The merge-against-whatever's-already-there logic (a bucket only
-    // moves DOWN when its resets_at also moved forward - a genuine window
-    // rollover; otherwise the higher pct wins, since usage only climbs
-    // within one window) used to live here as a jq filter string, run via
-    // a shell tmp-file-then-mv - moved to PHP (merge_quota_bucket() in
-    // host-agent/quota_live_state_write.php), see that file's
-    // own docblock for why.
+    // The pane marker carries no quota: merging readings is QuotaLiveStateWriter's job.
 
     /**
      * The live pane text carries our marker as a single compact JSON blob,

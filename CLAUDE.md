@@ -293,7 +293,9 @@ Docker-spawned, makes that impossible by construction — not by convention.
    stay disabled. Model, mode and effort share the mobile footer row.
    A headless process renders no status line, so the manager writes each
    `rate_limit_event` into the per-account quota state itself, through
-   `QuotaLiveStateWriter` (the same merge rule the statusLine script uses).
+   `QuotaLiveStateWriter`, as live readings: unlike a status-line render, which
+   can only raise a running window, one may lower it (a manual quota reset keeps
+   `resets_at`).
    `Config::quota_live_state_key()` resolves the profile by config dir, so
    the manager's `personal` label and the statusLine's `null` both reach the
    default account's one `quota_live_state` row; the two writers must never

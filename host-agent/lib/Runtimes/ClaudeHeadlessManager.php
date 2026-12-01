@@ -1500,7 +1500,8 @@ final class ClaudeHeadlessManager
 
         // A headless child renders no status line, so the dashboard's quota
         // footer (fed by the statusLine script for TUI sessions) would freeze
-        // without this. Same store, same merge rule, keyed by the child's own account.
+        // without this. Same store, keyed by the child's own account; recorded as live
+        // because the event reflects the API response just received.
         $fiveHour = self::quota_bucket($windows['five_hour'] ?? null);
         $sevenDay = self::quota_bucket($windows['seven_day'] ?? null);
         $stored = $fiveHour !== null || $sevenDay !== null;
@@ -1521,7 +1522,7 @@ final class ClaudeHeadlessManager
         }
 
         if ($stored) {
-            QuotaLiveStateWriter::record($child->profile, $fiveHour, $sevenDay);
+            QuotaLiveStateWriter::record($child->profile, $fiveHour, $sevenDay, true);
         } else {
             // Not stored means the dashboard quota footer goes stale; say why
             // so the health check's "not being updated" has a traceable cause.
