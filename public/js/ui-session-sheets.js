@@ -228,7 +228,7 @@
     if ((d.agent || 'claude') === 'claude' && d.runtime !== 'headless') {
       actions += '<button type="button" class="ui-btn" data-info="switch" data-runtime="headless">Take over (headless)</button>';
     }
-    if (d.agent_session_id) {
+    if (d.agent_session_id && scheduledWakeCount() === 0) {
       actions += '<button type="button" class="ui-btn" data-info="wake">Wake up session at&hellip;</button>';
     }
     $('sess-info-actions').innerHTML = actions;
@@ -380,12 +380,22 @@
 
   // The conversation's pending wake-ups: the list under the schedule form and
   // the clock chip in the footer, which stays visible with the sheet closed.
+  // A pending wake-up replaces the schedule actions: the footer chip (and the
+  // sheet's own list) is where it is read or cancelled, so the quota note and
+  // the flow band stop offering another one.
+  var scheduledWakes = 0;
+  function scheduledWakeCount() { return scheduledWakes; }
+  api.scheduledWakeCount = scheduledWakeCount;
+
   function renderWakeChip(res) {
     var chip = $('sess-wake-chip');
+    scheduledWakes = res && res.ok && typeof res.count === 'number' ? res.count : 0;
+    if (api.refreshQuotaWake) { api.refreshQuotaWake(); }
+    var info = $('sess-info');
+    if (info && info.open && api.detail()) { buildInfo(api.detail()); }
     if (!chip) { return; }
-    var count = res && res.ok && typeof res.count === 'number' ? res.count : 0;
-    if (!count) { chip.hidden = true; return; }
-    var text = count === 1 ? 'Wake-up scheduled' : count + ' wake-ups scheduled';
+    if (!scheduledWakes) { chip.hidden = true; return; }
+    var text = scheduledWakes === 1 ? 'Wake-up scheduled' : scheduledWakes + ' wake-ups scheduled';
     if (res.next_at) { text += ' · next ' + new Date(res.next_at * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }); }
     $('sess-wake-chip-text').textContent = text;
     chip.title = text + ' — tap for the list';
@@ -393,11 +403,14 @@
     api.sizeFooter();
   }
 
+  var wakeToken = 0;
   function loadWakes() {
     var box = $('sess-wakes');
     var d = api.detail();
     if (!d || !d.agent_session_id) { renderWakeChip(null); return; }
+    var token = ++wakeToken;
     api.getJson('/wakes?' + api.qs({ session: session, compact: 1 })).then(function (res) {
+      if (token !== wakeToken) { return; }
       renderWakeChip(res);
       if (!box) { return; }
       if (res && res.ok) {
@@ -408,6 +421,7 @@
         box.firstChild.textContent = (res && res.message) || 'Could not load wake-ups';
       }
     }).catch(function () {
+      if (token !== wakeToken) { return; }
       renderWakeChip(null);
       if (box) { box.innerHTML = '<p class="ui-muted ui-small">Could not load wake-ups</p>'; }
     });
@@ -774,6 +788,7 @@
     }).catch(function () {});
   }
   api.reloadQuota = loadMini;
+  api.reloadWakes = loadWakes;
   api.onDetail = renderMini;
   loadMini();
   loadWakes();

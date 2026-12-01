@@ -1047,12 +1047,15 @@
     if (!box) { return; }
     lastQuotaText = quotaText(d);
     var lowReset = !lastQuotaText && statusOf(d) === 'idle' && UiSession.api.quotaLowReset ? UiSession.api.quotaLowReset() : null;
-    var show = lastQuotaText !== '' || lowReset !== null;
+    // A queued wake-up already covers the reset: offering another schedule
+    // action would only duplicate it, so the footer chip takes over.
+    var scheduled = UiSession.api.scheduledWakeCount ? UiSession.api.scheduledWakeCount() : 0;
+    var show = scheduled === 0 && (lastQuotaText !== '' || lowReset !== null);
     box.hidden = !show || statusOf(d) !== 'idle';
     // One schedule action at a time: while this note is up it owns the reset,
     // and the flow band's own "Wait for reset" buttons would be a duplicate.
     var bandResets = document.querySelector('.sess-col [data-flow-where="session"] .ui-flow-resets');
-    if (bandResets) { bandResets.style.display = show ? 'none' : ''; }
+    if (bandResets) { bandResets.style.display = scheduled > 0 || show ? 'none' : ''; }
     if (show) {
       $('sess-quota-why').textContent = lastQuotaText !== ''
         ? 'The account has reached its usage limit. Schedule a wake-up for when it resets.'
