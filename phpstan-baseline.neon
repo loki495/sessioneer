@@ -31,12 +31,6 @@ parameters:
 			path: host-agent/lib/Services/ArchivedSessionService.php
 
 		-
-			message: '#^Method HostAgent\\Services\\ArchivedSessionService\:\:list_archived_dashboard\(\) return type has no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: host-agent/lib/Services/ArchivedSessionService.php
-
-		-
 			message: '#^Method HostAgent\\Services\\ArchivedSessionService\:\:session_transcript_search\(\) return type has no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
 			count: 1

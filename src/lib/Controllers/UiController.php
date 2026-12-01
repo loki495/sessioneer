@@ -36,7 +36,6 @@ class UiController extends Controller
         $agentReachable = (bool)($listResult['ok'] ?? false);
 
         $hookResult = $agentReachable ? AgentClient::agent_call(['action' => 'check_session_hook']) : ['ok' => false];
-        $healthResult = $agentReachable ? AgentClient::agent_call(['action' => 'health_check']) : ['ok' => false];
         $pushTimerResult = $agentReachable ? AgentClient::agent_call(['action' => 'get_push_timer_interval']) : ['ok' => false];
 
         $csrfToken = AuthService::csrf_token();
@@ -52,10 +51,37 @@ class UiController extends Controller
             'sessionsHtml' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions)),
             'bareHtml' => UiView::bare_html($bare, $csrfToken),
             'hooksMissing' => $agentReachable && (bool)($hookResult['ok'] ?? false) && !($hookResult['installed'] ?? false),
-            'healthChecks' => (bool)($healthResult['ok'] ?? false) ? ($healthResult['checks'] ?? []) : [],
             'pushTimerSeconds' => (bool)($pushTimerResult['ok'] ?? false) ? (int)($pushTimerResult['interval_seconds'] ?? 0) : null,
             'vapidPublicKey' => $agentReachable ? (string)(AgentClient::agent_call(['action' => 'push_public_key'])['public_key'] ?? '') : '',
             'agentOptions' => array_diff_key(\App\Views\UiView::AGENT_OPTIONS, ['antigravity' => true]),
+        ]);
+    }
+
+    /**
+     * The Status tab's health checks, fetched after the dashboard has painted:
+     * health_check is the slowest host-agent call (~0.5 s) and its answer is
+     * only visible in a collapsed fold that most visits never open.
+     */
+    public function statusPanel(): void
+    {
+        $this->start_readonly_json();
+
+        $health = AgentClient::agent_call(['action' => 'health_check']);
+        $checks = ($health['ok'] ?? false) ? (array)($health['checks'] ?? []) : [];
+        $allOk = $checks !== [];
+
+        foreach ($checks as $check) {
+            if (!($check['ok'] ?? false)) {
+                $allOk = false;
+                break;
+            }
+        }
+
+        echo json_encode([
+            'ok' => true,
+            'health_html' => UiView::health_html($checks),
+            'all_ok' => $allOk,
+            'has_checks' => $checks !== [],
         ]);
     }
 
@@ -264,12 +290,30 @@ class UiController extends Controller
             : $this->agent_plain(['action' => 'launch_wake_cancel', 'job' => $job]);
     }
 
-    /** Lazy, like the classic one: a full transcript-directory scan is not worth doing on every poll. */
+    /**
+     * Lazy, like the classic one: a full transcript-directory scan is not
+     * worth doing on every poll. A page at a time (100 rows) with the agent,
+     * account and text filters applied by the host, so the browser never
+     * receives thousands of rows it will not show.
+     */
     public function archived(): void
     {
         $this->start_readonly_json();
 
-        $result = AgentClient::agent_call(['action' => 'list_archived']);
+        $limit = is_numeric($_GET['limit'] ?? null) ? max(1, min(500, (int)$_GET['limit'])) : 100;
+        $offset = is_numeric($_GET['offset'] ?? null) ? max(0, (int)$_GET['offset']) : 0;
+        $agent = is_string($_GET['agent'] ?? null) ? trim($_GET['agent']) : '';
+        $profile = is_string($_GET['profile'] ?? null) ? trim($_GET['profile']) : '';
+        $query = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
+
+        $result = AgentClient::agent_call([
+            'action' => 'list_archived',
+            'limit' => $limit,
+            'offset' => $offset,
+            'agent' => $agent,
+            'profile' => $profile,
+            'q' => $query,
+        ]);
 
         if (!($result['ok'] ?? false)) {
             echo json_encode(['ok' => false, 'message' => (string)($result['message'] ?? 'Unknown error')]);
@@ -277,7 +321,21 @@ class UiController extends Controller
             return;
         }
 
-        echo json_encode(['ok' => true, 'archived_html' => UiView::archived_html($result['archived'] ?? [], AuthService::csrf_token())]);
+        $rows = is_array($result['archived'] ?? null) ? $result['archived'] : [];
+        $filtered = $agent !== '' || $profile !== '' || $query !== '';
+        $html = $filtered && $rows === []
+            ? '<p class="ui-muted ui-center">Nothing matches these filters.</p>'
+            : UiView::archived_html($rows, AuthService::csrf_token());
+
+        echo json_encode([
+            'ok' => true,
+            'archived_html' => $html,
+            'offset' => (int)($result['offset'] ?? $offset),
+            'count' => count($rows),
+            'total' => (int)($result['total'] ?? count($rows)),
+            'has_more' => (bool)($result['has_more'] ?? false),
+            'facets' => is_array($result['facets'] ?? null) ? $result['facets'] : ['agents' => [], 'profiles' => []],
+        ]);
     }
 
     /**

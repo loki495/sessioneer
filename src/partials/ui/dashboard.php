@@ -1,10 +1,4 @@
 <?php $this->layout('ui/layout', ['title' => 'Sessioneer']) ?>
-<?php
-  $allOk = true;
-  foreach ($healthChecks as $check) { if (!($check['ok'] ?? false)) { $allOk = false; break; } }
-  $groups = [];
-  foreach ($healthChecks as $check) { $groups[(string)($check['section'] ?? 'General')][] = $check; }
-?>
 <div id="ui-app" data-csrf="<?= $this->e($csrfToken) ?>">
 
 <header class="ui-appbar">
@@ -79,25 +73,9 @@
       <div id="ui-quota" class="ui-quota"><span class="ui-muted ui-small">Loading&hellip;</span></div>
     </details>
 
-    <details class="ui-card ui-card-flat ui-col ui-fold ui-health"<?= $allOk && $healthChecks !== [] ? '' : ' open' ?>>
-      <summary class="ui-section-title">Health <span class="ui-chip <?= $allOk ? 'ui-chip-ok' : 'ui-chip-warn' ?>"><?= $healthChecks === [] ? 'unknown' : ($allOk ? 'all OK' : 'needs attention') ?></span></summary>
-      <?php foreach ($groups as $section => $checks): ?>
-        <?php $groupOk = true; foreach ($checks as $c) { if (!($c['ok'] ?? false)) { $groupOk = false; } } ?>
-        <details class="ui-fold-inner"<?= $groupOk ? '' : ' open' ?>>
-        <summary class="ui-subtitle"><?= $this->e($section) ?> <span class="ui-chip <?= $groupOk ? 'ui-chip-ok' : 'ui-chip-warn' ?>"><?= $groupOk ? 'OK' : 'check' ?></span></summary>
-        <ul class="ui-checks">
-          <?php foreach ($checks as $check): ?>
-            <li class="<?= ($check['ok'] ?? false) ? 'is-ok' : 'is-bad' ?>">
-              <span class="ui-dot <?= ($check['ok'] ?? false) ? 'ui-dot-working' : 'ui-dot-blocked' ?>"></span>
-              <span><?= $this->e((string)($check['label'] ?? $check['key'] ?? '')) ?>
-                <?php if (!empty($check['detail'])): ?><small class="ui-muted"><?= $this->e((string)$check['detail']) ?></small><?php endif ?>
-              </span>
-            </li>
-          <?php endforeach ?>
-        </ul>
-        </details>
-      <?php endforeach ?>
-      <?php if ($healthChecks === []): ?><p class="ui-muted ui-small">No health data (the host agent may be unreachable).</p><?php endif ?>
+    <details class="ui-card ui-card-flat ui-col ui-fold ui-health" id="ui-health">
+      <summary class="ui-section-title">Health <span class="ui-chip" id="ui-health-chip">checking</span></summary>
+      <div id="ui-health-body"><p class="ui-muted ui-small">Loading&hellip;</p></div>
     </details>
 
     <div class="ui-card ui-card-flat ui-col">

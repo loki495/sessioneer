@@ -147,19 +147,57 @@ class ArchivedSessionService
 
     /**
      * The dispatcher-facing wrapper around list_archived_sessions() - an
-     * on-demand action (only ever called when the user actually opens the
-     * dashboard's archived-sessions toggle, never part of the regular
-     * poll - see this project's own workflow reminders about being extra
-     * careful with anything periodic vs explicitly user-triggered) that
-     * computes the exclude set itself by re-running list_all_sessions().
-     * That's a second full tracked-session scan on top of whatever poll
-     * already did one moments ago, but it's cheap and only happens once
-     * per toggle-open, not worth threading the caller's already-known
-     * list through an extra request parameter for.
+     * on-demand action, called when the user opens the dashboard's
+     * archived-sessions panel and again for each page or filter change. The
+     * exclude set is computed by re-running list_all_sessions(), and the
+     * resulting rows are cached for a few seconds so paging and typing do not
+     * re-run the transcript scans.
      *
-     * @return array{archived: array<int, array>}
+     * Options: limit (null returns every row), offset, agent, profile and q
+     * (title, folder or conversation id). The reply always carries the total,
+     * has_more and the agent/profile facets the filter selects need.
+     *
+     * @param array{limit?:?int, offset?:?int, agent?:?string, profile?:?string, q?:?string} $options
+     * @return array{archived: array<int, array<string, mixed>>, total:int, offset:int, has_more:bool, facets:array{agents:array<string,string>, profiles:array<string,string>}}
      */
-    public static function list_archived_dashboard(): array
+    public static function list_archived_dashboard(array $options = []): array
+    {
+        $trackedIds = self::tracked_session_ids();
+        // The rows depend on which sessions are live, so the cache key does
+        // too: a session that starts or stops is a miss, not a stale list.
+        // The rows come from several local stores, so the key names them as
+        // well as the tracked ids: a fixture with another HOME_ROOT (or a
+        // second OpenCode database) is a miss, never another install's list.
+        $roots = [
+            Config::home_root(),
+            Config::opencode_db_path(),
+            (string)getenv('CODEX_HOME'),
+        ];
+
+        foreach (Config::claude_profiles_to_scan() as $profile) {
+            $roots[] = TranscriptService::projects_signature($profile);
+        }
+
+        $roots[] = implode(',', $trackedIds);
+        $cacheKey = 'archived-' . substr(sha1(implode('|', $roots)), 0, 16);
+        $rows = \HostAgent\Stores\JsonCacheStore::read($cacheKey, 20);
+
+        if (!is_array($rows)) {
+            $rows = self::list_archived_sessions($trackedIds);
+            \HostAgent\Stores\JsonCacheStore::write($cacheKey, $rows);
+        }
+
+        return self::page_archived($rows, $options);
+    }
+
+    /**
+     * Every conversation that is live right now, so the archived list can
+     * exclude it: tracked sessions, bare hand-started processes, and a
+     * headless session's current conversation.
+     *
+     * @return array<int, string>
+     */
+    private static function tracked_session_ids(): array
     {
         $trackedIds = [];
 
@@ -185,7 +223,92 @@ class ArchivedSessionService
             }
         }
 
-        return ['archived' => self::list_archived_sessions($trackedIds)];
+        sort($trackedIds);
+
+        return $trackedIds;
+    }
+
+    /**
+     * Filters and pages the cached rows.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @param array{limit?:?int, offset?:?int, agent?:?string, profile?:?string, q?:?string} $options
+     * @return array{archived: array<int, array<string, mixed>>, total:int, offset:int, has_more:bool, facets:array{agents:array<string,string>, profiles:array<string,string>}}
+     */
+    private static function page_archived(array $rows, array $options): array
+    {
+        $agent = is_string($options['agent'] ?? null) ? strtolower(trim($options['agent'])) : '';
+        $profile = is_string($options['profile'] ?? null) ? strtolower(trim($options['profile'])) : '';
+        $query = is_string($options['q'] ?? null) ? mb_strtolower(trim($options['q'])) : '';
+
+        $facets = ['agents' => [], 'profiles' => []];
+
+        foreach ($rows as $row) {
+            $agentId = (string)($row['agent'] ?? 'claude');
+            $facets['agents'][$agentId] = (string)($row['agent_label'] ?? $agentId);
+            $label = self::row_profile_label($row);
+
+            if ($label !== '') {
+                $facets['profiles'][strtolower($label)] = $label;
+            }
+        }
+
+        ksort($facets['agents']);
+        ksort($facets['profiles']);
+
+        $filtered = array_values(array_filter($rows, static function (array $row) use ($agent, $profile, $query): bool {
+            if ($agent !== '' && (string)($row['agent'] ?? 'claude') !== $agent) {
+                return false;
+            }
+
+            if ($profile !== '' && strtolower(self::row_profile_label($row)) !== $profile) {
+                return false;
+            }
+
+            if ($query !== '') {
+                $haystack = mb_strtolower(implode(' ', [
+                    (string)($row['title'] ?? ''),
+                    (string)($row['cwd'] ?? ''),
+                    (string)($row['agent_session_id'] ?? ''),
+                ]));
+
+                if (!str_contains($haystack, $query)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }));
+
+        $total = count($filtered);
+        $offset = max(0, (int)($options['offset'] ?? 0));
+        $limit = isset($options['limit']) ? max(1, min(500, (int)$options['limit'])) : null;
+        $page = $limit === null ? array_slice($filtered, $offset) : array_slice($filtered, $offset, $limit);
+
+        return [
+            'archived' => $page,
+            'total' => $total,
+            'offset' => $offset,
+            'has_more' => $limit !== null && $offset + count($page) < $total,
+            'facets' => $facets,
+        ];
+    }
+
+    /**
+     * The account label the row shows: Claude's stored profile with the
+     * default account labelled Personal, empty for an agent without accounts.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function row_profile_label(array $row): string
+    {
+        if ((string)($row['agent'] ?? 'claude') !== 'claude') {
+            return '';
+        }
+
+        $profile = $row['profile'] ?? null;
+
+        return is_string($profile) && $profile !== '' ? ucfirst($profile) : 'Personal';
     }
 
     /**

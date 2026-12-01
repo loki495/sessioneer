@@ -866,6 +866,15 @@ try {
     assert_true(!in_array($liveAgentSessionId, $archivedIds, true), 'list_archived_dashboard: the currently-tracked (live) session is excluded');
     assert_true(in_array($archivedUuid, $archivedIds, true), 'list_archived_dashboard: a genuinely dormant transcript is included');
 
+    $paged = ArchivedSessionService::list_archived_dashboard(['limit' => 1]);
+    assert_true(isset($paged['total'], $paged['has_more'], $paged['facets']) && $paged['total'] >= 1, 'list_archived_dashboard: a page reports its total, has_more and facets');
+    assert_true(count($paged['archived']) <= 1, 'list_archived_dashboard: the limit caps the page');
+    assert_equal($paged['total'] > 1, $paged['has_more'], 'list_archived_dashboard: has_more agrees with the total');
+    $claudeOnly = ArchivedSessionService::list_archived_dashboard(['agent' => 'claude']);
+    assert_equal([], array_values(array_filter(array_column($claudeOnly['archived'], 'agent'), static fn ($agent): bool => $agent !== 'claude')), 'list_archived_dashboard: the agent filter keeps only that agent');
+    assert_true(isset($claudeOnly['facets']['agents']['claude']), 'list_archived_dashboard: the facets name every agent in the list');
+    assert_equal(0, ArchivedSessionService::list_archived_dashboard(['agent' => 'opencode'])['total'], 'list_archived_dashboard: an agent with no rows totals zero');
+
     @unlink($archivedFakeHome . '/.claude/projects/-tracked-project/' . $liveAgentSessionId . '.jsonl');
     @unlink($archivedFakeHome . '/.claude/projects/-archived-project/' . $archivedUuid . '.jsonl');
     @rmdir($archivedFakeHome . '/.claude/projects/-tracked-project');

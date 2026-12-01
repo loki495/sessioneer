@@ -441,7 +441,13 @@ function sessioneer_dispatch_action(array $request): array
             return $list;
 
         case 'list_archived':
-            return ['ok' => true] + ArchivedSessionService::list_archived_dashboard();
+            return ['ok' => true] + ArchivedSessionService::list_archived_dashboard([
+                'limit' => is_numeric($request['limit'] ?? null) ? (int)$request['limit'] : null,
+                'offset' => is_numeric($request['offset'] ?? null) ? (int)$request['offset'] : 0,
+                'agent' => is_string($request['agent'] ?? null) ? $request['agent'] : null,
+                'profile' => is_string($request['profile'] ?? null) ? $request['profile'] : null,
+                'q' => is_string($request['q'] ?? null) ? $request['q'] : null,
+            ]);
 
         case 'session_detail':
             $session = (string)($request['session'] ?? '');

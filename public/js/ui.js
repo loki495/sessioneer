@@ -89,8 +89,8 @@
     var fab = document.getElementById('ui-new');
     if (fab) { fab.hidden = name !== 'sessions'; }
     window.scrollTo(0, 0);
-    if (name === 'archived') { loadArchived(); }
-    if (name === 'status') { loadQuota(); }
+    if (name === 'archived' && !archivedState.loaded) { loadArchivedPage(true); }
+    if (name === 'status') { loadQuota(); loadHealth(); }
     if (name === 'search') { document.getElementById('ui-search-input').focus(); }
   }
 
@@ -191,9 +191,9 @@
   function onFilterChange(key, value) {
     saveFilterChoice(key, value);
     syncFilterGroup(filterGroups.dashboard, filterValues($all('.ui-card', sessionsEl)));
-    if (archivedLoaded) { syncFilterGroup(filterGroups.archived, filterValues($all('[data-archived-row]', archivedEl))); }
     applyFilters();
-    if (archivedLoaded) { renderArchivedPage(); }
+    syncFilterGroup(filterGroups.archived, archivedFacets);
+    if (archivedState.loaded) { loadArchivedPage(true); }
   }
   filterGroups.dashboard.agent.addEventListener('change', function () { onFilterChange(FILTER_AGENT_KEY, this.value); });
   filterGroups.dashboard.profile.addEventListener('change', function () { onFilterChange(FILTER_PROFILE_KEY, this.value); });
@@ -462,45 +462,72 @@
   });
 
   // ---- archived ----
+  // One page at a time from the host (100 rows), filtered there too, so the
+  // panel never receives or renders thousands of rows it will not show.
   var archivedEl = document.getElementById('ui-archived');
   var archivedFilter = document.getElementById('ui-archived-filter');
   var archivedMore = document.getElementById('ui-archived-more');
-  var archivedLoaded = false;
-  var ARCHIVED_PAGE = 50;
-  var archivedLimit = ARCHIVED_PAGE;
+  var ARCHIVED_PAGE = 100;
+  var archivedState = { loaded: false, loading: false, offset: 0, hasMore: true };
+  var archivedFacets = { agents: {}, profiles: {} };
 
-  function renderArchivedPage() {
-    var q = archivedFilter.value.trim().toLowerCase();
-    var agentChoice = filterGroups.archived.agent.value;
-    var profileChoice = filterGroups.archived.profile.value;
-    var shown = 0, matched = 0;
-    $all('[data-archived-row]', archivedEl).forEach(function (row) {
-      var ok = (q === '' || row.getAttribute('data-search').indexOf(q) !== -1)
-        && (!agentChoice || (row.getAttribute('data-agent') || '') === agentChoice)
-        && (!profileChoice || (row.getAttribute('data-profile') || '') === profileChoice);
-      if (ok) { matched++; }
-      row.hidden = !(ok && shown < archivedLimit);
-      if (!row.hidden) { shown++; }
+  var archivedToken = 0;
+
+  function loadArchivedPage(reset) {
+    if (!reset && (archivedState.loading || !archivedState.hasMore)) { return; }
+    // A filter change while a request is in flight supersedes it: only the
+    // newest answer may touch the list, or the panel would keep showing rows
+    // that no longer match the selects.
+    var token = ++archivedToken;
+    if (reset) { archivedState.offset = 0; archivedState.hasMore = true; }
+    archivedState.loading = true;
+    // The shared choice may have been made on another surface before this panel
+    // ever loaded, so make sure both selects carry it before reading them.
+    syncFilterGroup(filterGroups.archived, archivedFacets);
+    var params = [];
+    [
+      ['limit', ARCHIVED_PAGE], ['offset', archivedState.offset],
+      ['agent', filterGroups.archived.agent.value],
+      ['profile', filterGroups.archived.profile.value],
+      ['q', archivedFilter.value.trim()]
+    ].forEach(function (pair) {
+      if (pair[1] !== '' && pair[1] !== null) { params.push(pair[0] + '=' + encodeURIComponent(pair[1])); }
     });
-    archivedMore.hidden = matched <= shown;
-  }
-
-  function loadArchived() {
-    if (archivedLoaded) { return; }
-    archivedLoaded = true;
-    fetch('/archived', { credentials: 'same-origin' })
+    fetch('/archived?' + params.join('&'), { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
-        if (!data || !data.ok) { archivedLoaded = false; archivedEl.innerHTML = '<p class="ui-muted ui-center">' + esc((data && data.message) || 'Failed to load') + '</p>'; return; }
-        archivedEl.innerHTML = data.archived_html;
-        syncFilterGroup(filterGroups.archived, filterValues($all('[data-archived-row]', archivedEl)));
-        renderArchivedPage();
+        if (token !== archivedToken) { return; }
+        archivedState.loading = false;
+        if (!data || !data.ok) {
+          archivedState.loaded = false;
+          archivedEl.innerHTML = '<p class="ui-muted ui-center">' + esc((data && data.message) || 'Failed to load') + '</p>';
+          return;
+        }
+        if (reset || archivedState.offset === 0) { archivedEl.innerHTML = data.archived_html; }
+        else { archivedEl.insertAdjacentHTML('beforeend', data.archived_html); }
+        archivedState.loaded = true;
+        archivedState.offset = data.offset + data.count;
+        archivedState.hasMore = !!data.has_more;
+        archivedMore.hidden = !data.has_more;
+        if (data.facets) {
+          archivedFacets = { agents: data.facets.agents || {}, profiles: data.facets.profiles || {} };
+          syncFilterGroup(filterGroups.archived, archivedFacets);
+        }
       })
-      .catch(function () { archivedLoaded = false; archivedEl.innerHTML = '<p class="ui-muted ui-center">Network error</p>'; });
+      .catch(function () {
+        if (token !== archivedToken) { return; }
+        archivedState.loading = false;
+        archivedState.loaded = false;
+        archivedEl.innerHTML = '<p class="ui-muted ui-center">Network error</p>';
+      });
   }
 
-  archivedFilter.addEventListener('input', function () { archivedLimit = ARCHIVED_PAGE; renderArchivedPage(); });
-  archivedMore.addEventListener('click', function () { archivedLimit += ARCHIVED_PAGE; renderArchivedPage(); });
+  var archivedTimer = null;
+  archivedFilter.addEventListener('input', function () {
+    clearTimeout(archivedTimer);
+    archivedTimer = setTimeout(function () { if (archivedState.loaded) { loadArchivedPage(true); } }, 300);
+  });
+  archivedMore.addEventListener('click', function () { loadArchivedPage(false); });
 
   // ---- usage (status tab) ----
   var quotaAt = 0;
@@ -513,6 +540,40 @@
       .then(function (r) { return r.json(); })
       .then(function (data) { box.innerHTML = UiQuota.render(data); })
       .catch(function () { quotaAt = 0; box.innerHTML = '<span class="ui-muted ui-small">Could not load usage.</span>'; });
+  }
+
+  // ---- health (status tab, fetched after first paint) ----
+  // health_check is the slowest host-agent call and sits in a fold most visits
+  // never open, so the page renders a placeholder and this fills it on demand.
+  var healthAt = 0;
+
+  function loadHealth() {
+    if (Date.now() - healthAt < 60000) { return; }
+    healthAt = Date.now();
+    var body = document.getElementById('ui-health-body');
+    var chip = document.getElementById('ui-health-chip');
+    if (!body) { return; }
+    fetch('/status.php', { credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (data) {
+        if (!data || !data.ok) {
+          body.innerHTML = '<p class="ui-muted ui-small">' + esc((data && data.message) || 'Could not load health.') + '</p>';
+          if (chip) { chip.className = 'ui-chip ui-chip-warn'; chip.textContent = 'unknown'; }
+          return;
+        }
+        body.innerHTML = data.health_html || '<p class="ui-muted ui-small">No health data.</p>';
+        if (chip) {
+          chip.className = 'ui-chip ' + (data.has_checks && data.all_ok ? 'ui-chip-ok' : 'ui-chip-warn');
+          chip.textContent = !data.has_checks ? 'unknown' : (data.all_ok ? 'all OK' : 'needs attention');
+        }
+        var fold = document.getElementById('ui-health');
+        if (fold && data.has_checks && !data.all_ok) { fold.open = true; }
+      })
+      .catch(function () {
+        healthAt = 0;
+        body.innerHTML = '<p class="ui-muted ui-small">Could not load health.</p>';
+        if (chip) { chip.className = 'ui-chip ui-chip-warn'; chip.textContent = 'unknown'; }
+      });
   }
 
   // ---- settings ----

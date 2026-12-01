@@ -101,6 +101,17 @@ class CodexTranscriptService
      */
     public static function list_threads(bool $archived = false, ?CodexBridgeClient $client = null, bool $allSourceKinds = false): array
     {
+        // A supplied client means a caller with its own transport (tests and
+        // fixtures): never answer that from the shared cache.
+        $cacheKey = 'codex-threads-' . ($archived ? 'archived' : 'live') . ($allSourceKinds ? '-all' : '');
+        $injected = $client !== null;
+        if (!$injected) {
+            $cached = \HostAgent\Stores\JsonCacheStore::read($cacheKey, 55);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+
         $client ??= new CodexBridgeClient();
         $threads = [];
         $cursor = null;
@@ -138,7 +149,13 @@ class CodexTranscriptService
             $cursor = is_string($next) && $next !== '' ? $next : null;
         } while ($cursor !== null);
 
-        return ['ok' => true, 'threads' => $threads];
+        $result = ['ok' => true, 'threads' => $threads];
+
+        if (!$injected) {
+            \HostAgent\Stores\JsonCacheStore::write($cacheKey, $result);
+        }
+
+        return $result;
     }
 
     public static function is_codex_path(string $path): bool

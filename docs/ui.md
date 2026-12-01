@@ -15,8 +15,8 @@ details sheet.
 
 | Piece | Where |
 |---|---|
-| Routes `/`, `/session`, `/archived-session`, the redirecting `/v2*` page URLs, and the JSON `/history`, `/archived-history`, `/fragment`, `/archived`, `/action` | `src/routes.php` |
-| Pages, poll fragment, archived list, history, JSON action endpoint | `src/lib/Controllers/UiController.php` |
+| Routes `/`, `/session`, `/archived-session`, the redirecting `/v2*` page URLs, and the JSON `/history`, `/archived-history`, `/fragment`, `/archived`, `/status.php`, `/action` | `src/routes.php` |
+| Pages, poll fragment, paged archived list, lazy health panel, history, JSON action endpoint | `src/lib/Controllers/UiController.php` |
 | Render helpers (card, counts, archived and bare rows, session page) | `src/lib/Views/UiView.php` |
 | Templates | `src/partials/ui/` |
 | Design tokens and the dashboard's styling | `public/css/ui.css` (hand-written, no build step) |
@@ -24,6 +24,7 @@ details sheet.
 | Dashboard behaviour (tabs, filters, polling, actions) | `public/js/ui.js` (plain ES5) |
 | Session-flow band (rotation and wait decisions) | `public/js/ui-flow.js` (plain ES5, mounts on `[data-flow-host]`) |
 | Session page behaviour | `public/js/ui-session.js` (transcript, polling, prompts, footer) and `public/js/ui-session-sheets.js` (controls, details, files, search, viewers) |
+| Sessions popup shared by the live and archived session pages | `public/js/ui-session-list.js` |
 
 There is no framework and no build step. Browser push is subscribed from a
 Notifications card in Settings (`push-notify.js`, which also keeps the CSRF token
@@ -152,7 +153,8 @@ account select beside the tag filter, one-tap answers to
 single-question prompts, star, rename, kill, take over a terminal session as headless, new session (agent, account, model, starting mode, task
 tools, an optional first message, folder browser with new folder), "Hide idle unstarred", "Show worker
 sessions", poll interval, kill inactive > 12h, bare-process list with Take over (headless) and kill, scheduled wake-ups fold (hidden when empty) with full prompt and Cancel, a clock chip on cards with a pending wake-up,
-lazy archived list with filter, the same agent and account selects, Resume (headless), content
+lazy archived list, one page of 100 rows at a time with Show more, filtered by the host
+(the text box, agent and account), the same agent and account selects, Resume (headless), content
 search across live and archived sessions with Archive/Unarchive, usage meters
 per agent, health checks, hook install banner, push-check interval, agent
 unreachable banner, light/dark.
@@ -164,6 +166,11 @@ itself (the card opens the session page for those), Web Push
 subscribe/unsubscribe, pull to refresh, a "New content"
 divider and per-block highlight colours, and the full-screen draft editor.
 There is no sidebar: the sessions popup in the session page replaces it.
+
+Health is lazy too: the page renders a placeholder and `GET /status.php` fetches
+the checks the first time the Status tab opens (cached for a minute in the
+browser), because `health_check` is the slowest host-agent call and sits in a
+fold most visits never open.
 
 The agent and account selects on the dashboard, the archived list and the
 session page's popup share one remembered choice (`sessioneer-sessions-agent-filter`

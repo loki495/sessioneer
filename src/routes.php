@@ -115,5 +115,6 @@ $router->get('/push_unsubscribe.php', [PushController::class, 'unsubscribe']);
 $router->post('/push_unsubscribe.php', [PushController::class, 'unsubscribe']);
 
 $router->get('/quota.php', [QuotaController::class, 'show']);
+$router->get('/status.php', [UiController::class, 'statusPanel']);
 
 return $router;
