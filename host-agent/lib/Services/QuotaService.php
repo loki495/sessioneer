@@ -120,7 +120,8 @@ class QuotaService
      */
     public static function quota_from_statusline_state(?string $profile = null): ?array
     {
-        $decoded = GlobalStateStore::read(Config::quota_live_state_key($profile));
+        $key = Config::quota_live_state_key($profile);
+        $decoded = self::freshest_default_state($key, GlobalStateStore::read($key));
 
         if (!is_array($decoded) || !isset($decoded['captured_at']) || !is_int($decoded['captured_at'])) {
             return null;
@@ -149,6 +150,44 @@ class QuotaService
         $quota['captured_at'] = date('c', $fetchedAt);
 
         return ['quota' => $quota, 'fetched_at' => $fetchedAt];
+    }
+
+    /**
+     * The default Claude account's row, preferring a newer legacy row written
+     * under the configured account name (`quota_live_state:personal`).
+     *
+     * A headless manager that started before the account key was canonicalised
+     * writes that name into its own row while the statusLine writer uses the
+     * default row, so the two halves of one account can be split; reading only
+     * the default row then shows whatever the last TUI session saw, which can
+     * be hours old. Reading the newer row and copying it onto the canonical key
+     * converges the account on every read, without restarting that process.
+     * A named account (work) never looks at the legacy row.
+     *
+     * @param mixed $decoded
+     * @return mixed
+     */
+    private static function freshest_default_state(string $key, mixed $decoded): mixed
+    {
+        if ($key !== 'quota_live_state') {
+            return $decoded;
+        }
+
+        $legacy = GlobalStateStore::read('quota_live_state:personal');
+
+        if (!is_array($legacy) || !isset($legacy['captured_at']) || !is_int($legacy['captured_at'])) {
+            return $decoded;
+        }
+
+        $currentAt = is_array($decoded) && is_int($decoded['captured_at'] ?? null) ? $decoded['captured_at'] : 0;
+
+        if ($legacy['captured_at'] <= $currentAt) {
+            return $decoded;
+        }
+
+        GlobalStateStore::write($key, $legacy);
+
+        return $legacy;
     }
 
     /**

@@ -150,6 +150,31 @@ try {
     assert_equal(time() - 60, $rolled['quota']['session']['resets_at'] ?? null, 'quota_from_statusline_state: and keeps its stored resets_at');
     assert_equal(40, $rolled['quota']['week_all']['pct'] ?? null, 'quota_from_statusline_state: a window still running keeps its pct');
 
+    // --- a legacy row under the configured account name: the headless manager that
+    // started before the key was canonicalised keeps writing `quota_live_state:personal`
+    // while the statusLine writes the default row; the default account must read the
+    // newer of the two and converge it onto the canonical key ---
+
+    $legacyAt = time();
+    write_quota_live_state(['captured_at' => $legacyAt - 3600, 'session' => ['pct' => 12, 'resets_at' => $legacyAt + 3600], 'week_all' => ['pct' => 30, 'resets_at' => $legacyAt + 86400]]);
+    GlobalStateStore::write('quota_live_state:personal', ['captured_at' => $legacyAt, 'session' => ['pct' => 88, 'resets_at' => $legacyAt + 7200], 'week_all' => ['pct' => 61, 'resets_at' => $legacyAt + 86400]]);
+    $healed = QuotaService::quota_from_statusline_state();
+    assert_equal(88, $healed['quota']['session']['pct'] ?? null, 'quota_from_statusline_state: the newer row under the account name wins for the default account');
+    assert_equal($legacyAt, $healed['fetched_at'] ?? null, 'quota_from_statusline_state: and its captured_at is what the caller sees');
+    assert_equal(88, GlobalStateStore::read('quota_live_state')['session']['pct'] ?? null, 'quota_from_statusline_state: the newer row is copied onto the canonical key');
+    assert_equal($legacyAt, (GlobalStateStore::read('quota_live_state')['captured_at'] ?? null), 'quota_from_statusline_state: with its captured_at, so a second read does not rewrite it');
+
+    GlobalStateStore::write('quota_live_state:personal', ['captured_at' => $legacyAt - 7200, 'session' => ['pct' => 5, 'resets_at' => $legacyAt + 3600]]);
+    $kept = QuotaService::quota_from_statusline_state();
+    assert_equal(88, $kept['quota']['session']['pct'] ?? null, 'quota_from_statusline_state: an older legacy row never replaces the canonical one');
+
+    GlobalStateStore::write('quota_live_state:work', ['captured_at' => $legacyAt, 'session' => ['pct' => 5, 'resets_at' => $legacyAt + 3600]]);
+    assert_equal(5, QuotaService::quota_from_statusline_state('work')['quota']['session']['pct'] ?? null, 'quota_from_statusline_state: a named account reads only its own row');
+    assert_equal(88, GlobalStateStore::read('quota_live_state')['session']['pct'] ?? null, 'quota_from_statusline_state: reading a named account leaves the default row alone');
+
+    GlobalStateStore::delete('quota_live_state:work');
+    GlobalStateStore::delete('quota_live_state:personal');
+
     // --- QuotaService::antigravity_quota_state(): Antigravity quota reading ---
 
     assert_equal(null, QuotaService::antigravity_quota_state(), 'antigravity_quota_state: null when no row exists');
