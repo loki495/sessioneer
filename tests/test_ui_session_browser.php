@@ -489,6 +489,11 @@ try {
         assert_true(preg_match('/Resets .* P[SD]T · in /', $q) === 1, 'usage popup: reset time is in Pacific time with a relative part');
         assert_contains('12%', $q, 'usage popup: the session\'s context share');
         cdp_evaluate($page, "document.getElementById('sess-quota').close()");
+        cdp_evaluate($page, "window.__realFetch = window.fetch; window.fetch = function (u, o) { return String(u).indexOf('/quota.php') === 0 ? Promise.resolve(new Response('{}', { headers: { 'Content-Type': 'application/json' } })) : window.__realFetch.call(window, u, o); }; window.UiSession.api.reloadQuota();");
+        $bare = "(function () { window.UiSession.api.onDetail({ agent: 'claude' }); var m = document.getElementById('sess-mini'); return !m.hidden && m.classList.contains('is-empty') && m.textContent === '\\u23F1'; }())";
+        assert_true(uib_wait($page, $bare), 'header: with no readout the usage opener stays, as an icon');
+        cdp_evaluate($page, "window.fetch = window.__realFetch; window.UiSession.api.reloadQuota();");
+        assert_true(uib_wait($page, "document.getElementById('sess-mini').textContent.indexOf('5h 73%') >= 0"), 'header: and the readout returns with the data');
 
         // --- swipes: anywhere but where a finger may be scrolling; left opens the sessions popup, right goes back ---
         $swipe = static fn (int $x0, int $x1, string $target = 'document.body', int $y1 = 300): string => "(function () { var el = {$target}; function t(type, x, y) { var tt = new Touch({ identifier: 1, target: el, clientX: x, clientY: y }); el.dispatchEvent(new TouchEvent(type, { touches: type === 'touchend' ? [] : [tt], changedTouches: [tt], bubbles: true })); } t('touchstart', {$x0}, 300); t('touchend', {$x1}, {$y1}); }())";
@@ -565,6 +570,46 @@ try {
         // --- other sessions needing input are flagged on the way back ---
         assert_true(uib_wait($page, "document.getElementById('sess-back-badge').hidden === false"), 'back: a badge shows when another session needs input');
         assert_equal('1', cdp_evaluate($page, "document.getElementById('sess-back-badge').textContent"), 'back: and counts only the other sessions');
+
+        // --- keyboard shortcuts ---
+        $key = static fn (string $k, string $target = 'document.body', string $extra = ''): string => "{$target}.dispatchEvent(new KeyboardEvent('keydown', {key: " . json_encode($k) . ", bubbles: true, cancelable: true{$extra}}))";
+        $open = "(function () { return Array.prototype.map.call(document.querySelectorAll('dialog[open]'), function (d) { return d.id; }).join(','); }())";
+        $closeAll = "Array.prototype.forEach.call(document.querySelectorAll('dialog[open]'), function (d) { d.close(); })";
+        cdp_evaluate($page, $closeAll);
+        cdp_evaluate($page, $key('d'));
+        assert_equal('sess-info', cdp_evaluate($page, $open), 'keys: D opens the details sheet');
+        cdp_evaluate($page, $key('s'));
+        assert_equal('sess-info', cdp_evaluate($page, $open), 'keys: nothing else opens while a sheet is open');
+        cdp_evaluate($page, $closeAll);
+        cdp_evaluate($page, $key('S'));
+        assert_equal('sess-sessions', cdp_evaluate($page, $open), 'keys: S opens the sessions popup (also with caps lock)');
+        cdp_evaluate($page, $closeAll);
+        cdp_evaluate($page, $key('d', 'document.body', ', ctrlKey: true'));
+        cdp_evaluate($page, $key('d', 'document.body', ', shiftKey: true'));
+        assert_equal('', cdp_evaluate($page, $open), 'keys: a held Ctrl or Shift leaves the key to the browser');
+        cdp_evaluate($page, $key('a'));
+        assert_true(uib_wait($page, "document.getElementById('sess-prompt').contains(document.activeElement) || document.getElementById('ui-toast').textContent.indexOf('No prompt') >= 0"), 'keys: A focuses the prompt, or says there is none');
+        cdp_evaluate($page, $key('r'));
+        assert_true(uib_wait($page, "document.getElementById('ui-toast').textContent.indexOf('No message box') >= 0"), 'keys: R says so while a prompt hides the message box');
+        cdp_evaluate($page, "document.getElementById('sess-compose').hidden = false");
+        cdp_evaluate($page, $key('r'));
+        assert_equal('sess-text', cdp_evaluate($page, 'document.activeElement.id'), 'keys: R focuses the message box');
+        cdp_evaluate($page, $key('d', "document.getElementById('sess-text')"));
+        assert_equal('', cdp_evaluate($page, $open), 'keys: typing in the message box never triggers a shortcut');
+        cdp_evaluate($page, $key('Escape', "document.getElementById('sess-text')"));
+        assert_equal(true, cdp_evaluate($page, "document.activeElement !== document.getElementById('sess-text')"), 'keys: Escape leaves the message box');
+
+        // --- the way back shows it is loading ---
+        cdp_evaluate($page, "window.__stay = function (e) { e.preventDefault(); }; document.addEventListener('click', window.__stay, true);");
+        $backBusy = "document.querySelector('.sess-back').classList.contains('is-loading')";
+        cdp_evaluate($page, "document.querySelector('.sess-back').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, ctrlKey: true}))");
+        assert_equal(false, cdp_evaluate($page, $backBusy), 'back: a click that opens another tab shows no spinner');
+        cdp_evaluate($page, "document.querySelector('.sess-back').click()");
+        assert_equal(true, cdp_evaluate($page, $backBusy . " && document.querySelector('.sess-back').getAttribute('aria-busy') === 'true'"), 'back: a tap shows the spinner');
+        cdp_evaluate($page, "window.dispatchEvent(new Event('pageshow'))");
+        assert_equal(true, cdp_evaluate($page, "!{$backBusy} && !document.querySelector('.sess-back').hasAttribute('aria-busy')"), 'back: a page restored from history drops it');
+        assert_equal(true, cdp_evaluate($page, "(function () { var r = document.querySelector('.sess-back').getBoundingClientRect(); return r.width >= 48 && r.height >= 48; }())"), 'back: the tap target is at least 48px square');
+        cdp_evaluate($page, "document.removeEventListener('click', window.__stay, true)");
 
         // --- nothing threw ---
         $errors = array_values(array_filter(cdp_drain_console_errors($page), static fn (string $m): bool => !str_contains($m, 'Failed to load resource')));

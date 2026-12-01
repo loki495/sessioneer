@@ -93,6 +93,8 @@ try {
     foreach (['sess-controls', 'sess-search', 'sess-info', 'sess-sessions', 'sess-quota'] as $sheet) {
         assert_contains('<dialog class="ui-sheet" id="' . $sheet . '">', $body, "page: {$sheet} is a native dialog sheet");
     }
+    assert_equal(1, substr_count($body, 'data-open="sess-quota"'), 'page: the header usage readout is the one opener of the usage popup');
+    assert_true(!str_contains($body, 'aria-label="Session menu"'), 'page: no separate menu button, the title opens the details sheet');
     assert_true(!str_contains($body, 'data-classic-link'), 'page: no link to a classic page');
     assert_true(!str_contains($body, 'data-flow-host'), 'page: a freshly active session with no flow overlay has no flow band');
     assert_true(!str_contains($body, 'data-advise'), 'page: no advice markup any more');

@@ -757,8 +757,10 @@
     var pct = d.context_used_percentage;
     if (miniQuota && miniQuota.context && typeof miniQuota.context.pct === 'number' && typeof pct !== 'number') { pct = miniQuota.context.pct; }
     var html = miniQuota ? window.UiQuota.mini(miniQuota, d.agent || 'claude', d.profile, pct) : '';
-    if (miniEl.innerHTML !== html) { miniEl.innerHTML = html; }
-    miniEl.hidden = html === '';
+    // This is the only way to the usage popup, so with no readout it shows an icon instead.
+    var shown = html || '\u23F1';
+    if (miniEl.innerHTML !== shown) { miniEl.innerHTML = shown; }
+    miniEl.classList.toggle('is-empty', html === '');
   }
   // The earliest reset among this account's windows that are 5% or less from
   // full: enough to offer a wake-up before the agent actually runs dry.

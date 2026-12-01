@@ -318,7 +318,14 @@ an answer is ambiguous; text that does not match stays raw. OpenCode's in-transc
 question block carries the whole result text (`answer_output`). Codex writes no
 recognizable answer text in its transcript, so its answers stay as they are.
 
-**Sessions and usage popups.** The bar's list button (or a swipe left) opens a
+**Keyboard shortcuts.** On a physical keyboard, with no field focused and no popup open: `D` opens the
+details sheet, `S` the sessions popup, `R` focuses the message box (hidden while a prompt waits or when the session is read-only) and `A` focuses the first control of the
+blocked prompt (then Tab, Space and Enter work as usual; a terminal session's prompt is read-only, so it says
+there is nothing to answer). Escape in the message box leaves it so the shortcuts work again. Shortcuts
+with Ctrl, Alt, Cmd or Shift held are left to the browser. The archived page has `D` and `S`.
+
+**Sessions and usage popups.** The header's title opens the details sheet and its usage readout (an icon
+when there is nothing to read out) opens the usage popup. The bar's list button (or a swipe left) opens a
 popup of every session: starred first, then needs-input, working and idle, newest
 activity first within each tier (starred rows are faintly amber), a filter box, a star toggle per row,
 tap to switch. The Sessions and Usage popups open at full height and do not
@@ -327,7 +334,7 @@ reasoning level when known),
 account, runtime and context chips, a clock chip with the number and next time of
 its scheduled wake-ups, folder and
 age, and what the session waits on or its last message. A swipe right goes back in
-history (the dashboard when there is none). Swipes work anywhere except where a
+history (the dashboard when there is none). The header's back arrow, a 48px target with a badge for other sessions that need input, opens the dashboard and shows a spinner from the tap until the page changes. Swipes work anywhere except where a
 finger may be scrolling (a code block, a field), need 80px of mostly horizontal
 travel, ignore the outer 24px (left to the browser's own back/forward gestures) and
 are ignored while a popup is open. Every sheet (`public/js/ui-sheets.js`, both pages)

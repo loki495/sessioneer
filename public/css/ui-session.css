@@ -37,7 +37,8 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 }
 .sess-bar { gap: 0; padding-right: 4px; }
 .sess-bar > .ui-icon-btn { min-width: 34px; min-height: 40px; font-size: 1.15rem; }
-.sess-mini { flex: none; display: flex; flex-direction: column; align-items: flex-end; padding: 0 4px; background: none; border: 0; color: var(--text-muted); font-size: 0.6rem; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sess-mini { flex: none; display: flex; flex-direction: column; justify-content: center; align-items: flex-end; min-width: 34px; min-height: 40px; padding: 0 4px; background: none; border: 0; color: var(--text-muted); font-size: 0.6rem; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sess-mini.is-empty { align-items: center; font-size: 1.15rem; }
 .sess-titlebtn { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 4px 6px; background: none; border: 0; text-align: left; }
 .sess-title { max-width: 100%; font-weight: 650; font-size: 1rem; line-height: 1.2; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .sess-sub { max-width: 100%; display: flex; gap: 8px; align-items: center; font-size: 0.74rem; color: var(--text-muted); overflow: hidden; white-space: nowrap; }
@@ -204,7 +205,11 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 @media (min-width: 760px) { .sess-user { max-width: 75%; } }
 
 .ui-toast { bottom: calc(var(--footer-h) + var(--safe-bottom) + 12px); }
-.sess-bar > .ui-icon-btn:first-child { min-width: 30px; font-size: 2rem; line-height: 1; padding-bottom: 4px; }
+.sess-bar > .ui-icon-btn:first-child { min-width: 48px; min-height: 48px; font-size: 2.8rem; line-height: 1; padding-bottom: 6px; text-decoration: none; }
+.sess-bar > .sess-back.is-loading:first-child { color: transparent; }
+.sess-back.is-loading::after { content: ""; position: absolute; top: 50%; left: 50%; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; border: 3px solid var(--accent-line); border-top-color: var(--accent); animation: sess-spin 0.7s linear infinite; }
+@keyframes sess-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sess-back.is-loading::after { animation: none; } }
 
 /* option text with its explanation underneath */
 .sess-optbox { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

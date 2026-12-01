@@ -30,17 +30,15 @@ $bootstrap = json_encode([
 <div id="sess" class="sess">
   <header class="sess-bar">
     <a class="ui-icon-btn sess-back" href="/" aria-label="All sessions">&#8249;<i class="ui-badge sess-back-badge" id="sess-back-badge" hidden></i></a>
-    <button type="button" class="sess-titlebtn" data-open="sess-info" aria-label="Session details">
+    <button type="button" class="sess-titlebtn" data-open="sess-info" aria-label="Session details" aria-keyshortcuts="D" title="Session details (D)">
       <span class="sess-title" id="sess-title"><?= $this->e($title) ?></span>
       <span class="sess-sub" id="sess-sub"></span>
     </button>
     <?php if (!$archived): ?>
-    <button type="button" class="sess-mini" id="sess-mini" data-open="sess-quota" aria-label="Usage and context" hidden></button>
-    <button type="button" class="ui-icon-btn" data-open="sess-sessions" aria-label="Sessions">&#9776;</button>
-    <button type="button" class="ui-icon-btn" data-open="sess-quota" aria-label="Usage and context">&#9201;</button>
+    <button type="button" class="sess-mini is-empty" id="sess-mini" data-open="sess-quota" aria-label="Usage and context">&#9201;</button>
+    <button type="button" class="ui-icon-btn" data-open="sess-sessions" aria-label="Sessions" aria-keyshortcuts="S" title="Sessions (S)">&#9776;</button>
     <?php endif ?>
     <button type="button" class="ui-icon-btn" data-open="sess-search" aria-label="Search this session">&#9906;</button>
-    <button type="button" class="ui-icon-btn" data-open="sess-info" aria-label="Session menu">&#8943;</button>
   </header>
 
   <main id="sess-scroll" class="sess-scroll">
@@ -103,7 +101,7 @@ $bootstrap = json_encode([
         <div class="sess-composerow">
           <button type="button" class="ui-icon-btn sess-attach" id="sess-attach-btn" aria-label="Attach file">+</button>
           <input type="file" id="sess-file" multiple hidden>
-          <textarea id="sess-text" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message"></textarea>
+          <textarea id="sess-text" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message" aria-keyshortcuts="R" title="Reply (R); Esc leaves the box"></textarea>
           <button type="button" class="ui-icon-btn ui-mic" id="sess-mic" aria-label="Dictate a message" hidden>&#127908;</button>
           <button type="button" class="ui-btn ui-btn-danger sess-stop" id="sess-stop" hidden>Stop</button>
           <button type="button" class="ui-btn ui-btn-primary sess-send" id="sess-send" disabled>Send</button>
