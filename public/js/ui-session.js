@@ -1407,6 +1407,8 @@
   // touch screen: a soft keyboard reports shiftKey whenever it is in its capitalised state (the start of
   // a sentence), so Enter would send at random there; the Send button does.
   textEl.addEventListener('keydown', function (e) {
+    // Hands the keyboard back to the page shortcuts below.
+    if (e.key === 'Escape') { textEl.blur(); return; }
     if (e.key === 'Enter' && e.shiftKey && !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) { e.preventDefault(); sendMessage(); }
   });
   $('sess-attach-btn').addEventListener('click', function () { $('sess-file').click(); });
@@ -1470,6 +1472,48 @@
     if (dx > 0) { if (window.history.length > 1) { window.history.back(); } else { window.location.href = '/'; } }
     else { UiSession.api.openSheet('sess-sessions'); }
   }, { passive: true });
+
+  // The dashboard can take a moment to answer, so the way back shows that the tap registered.
+  var backLink = /** @type {HTMLElement} */ (document.querySelector('.sess-back'));
+  function backLoading(on) {
+    backLink.classList.toggle('is-loading', on);
+    if (on) { backLink.setAttribute('aria-busy', 'true'); } else { backLink.removeAttribute('aria-busy'); }
+  }
+  backLink.addEventListener('click', function (e) {
+    // A modified click opens another tab and leaves this page as it is.
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+    backLoading(true);
+  });
+  // A page restored from the back/forward cache keeps its classes.
+  window.addEventListener('pageshow', function () { backLoading(false); });
+
+  // Keyboard shortcuts: single keys, only while no field has focus and nothing is open on top of the page.
+  // The sheets script installs openSheet after this file runs.
+  function openSheet(id) { /** @type {any} */ (window).UiSession.api.openSheet(id); }
+  var PROMPT_CONTROLS = '.sess-opts button, input, textarea, select';
+  var SHORTCUTS = {
+    d: function () { openSheet('sess-info'); },
+    s: function () { openSheet('sess-sessions'); },
+    r: function () {
+      textEl.focus();
+      if (document.activeElement !== textEl) { toast('No message box right now', true); }
+    },
+    a: function () {
+      var controls = /** @type {NodeListOf<HTMLInputElement>} */ (promptEl.querySelectorAll(PROMPT_CONTROLS));
+      for (var i = 0; i < controls.length; i++) {
+        if (!controls[i].disabled) { controls[i].focus(); return; }
+      }
+      toast('No prompt to answer', true);
+    }
+  };
+  document.addEventListener('keydown', function (e) {
+    if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) { return; }
+    var run = SHORTCUTS[String(e.key).toLowerCase()];
+    var t = /** @type {HTMLElement | null} */ (e.target);
+    if (!run || (t && (t.isContentEditable || (t.closest && t.closest('input, textarea, select')))) || overlayOpen()) { return; }
+    e.preventDefault();
+    run();
+  });
 
   // ======================================================================
   // public API for ui-session-sheets.js
