@@ -345,7 +345,8 @@ class UiView extends View
      * @param array<string, mixed> $s
      * @param array<string, mixed> $resets
      */
-    public static function card_html(array $s, string $csrfToken, array $resets = [], int $depth = 0): string    {
+    public static function card_html(array $s, string $csrfToken, array $resets = [], int $depth = 0): string
+    {
         $name = (string)$s['name'];
         $title = (string)($s['title'] ?? $name);
         $agentId = (string)($s['agent'] ?? 'claude');

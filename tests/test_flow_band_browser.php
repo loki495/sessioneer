@@ -217,6 +217,18 @@ try {
         $load('/');
         assert_true($awaitActs(['wait']), 'PARK: the card band shows the state just written');
         assert_true(in_array('wait', $acts('[data-flow-where="card"]'), true) && !in_array('start', $acts('[data-flow-where="card"]'), true), 'PARK offers Wait for reset and no rotate');
+        file_put_contents($state, json_encode([
+            'flow' => $decision('PARK', ['trigger' => 'quota', 'reset_at' => time() + 7200]),
+            'offer' => null,
+            'log' => $log,
+            'resets' => ['ok' => true, 'agents' => ['claude' => ['label' => 'Claude Code', 'profiles' => ['work' => ['reset_at' => time() + 7200]]]]],
+        ]));
+        $load('/session?session=' . FBB_SESSION);
+        assert_true(fbb_wait($page, 'document.querySelector("[data-flow-where=session] [data-flow-wait-reset]") !== null'), 'PARK: the conversation column offers the reset');
+        assert_equal(0, cdp_evaluate($page, 'document.querySelectorAll("[data-flow-where=popup] [data-flow-wait-reset]").length'), 'PARK: the details sheet copy does not repeat the reset buttons');
+        $setState($decision('PARK', ['trigger' => 'quota', 'reset_at' => time() + 7200]), null);
+        $load('/');
+        assert_true($awaitActs(['wait']), 'PARK: the card band is back');
         cdp_evaluate($page, $click($card('wait')));
         $entries = fbb_logged($log);
         assert_equal('flow_offer_dismiss', $entries[0]['action'] ?? null, 'wait posts flow_offer_dismiss');

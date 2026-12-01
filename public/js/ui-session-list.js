@@ -48,6 +48,12 @@
         bits.push('<span class="ui-chip ui-agent-' + esc(x.agent || 'claude') + '">' + esc(pill.join(' · ')) + '</span>');
       }
       bits.push(api.profileChip(x));
+      // Same clock chip the dashboard card carries: how many wake-ups are queued and when the next one fires.
+      if (x.pending_wake && x.pending_wake.count) {
+        var wakeAt = parseInt(x.pending_wake.next_at, 10) || 0;
+        var wakeLocal = x.pending_wake.next_at_local != null ? String(x.pending_wake.next_at_local) : '';
+        bits.push('<span class="ui-chip ui-chip-wake" data-wake-at="' + wakeAt + '" data-wake-count="' + (parseInt(x.pending_wake.count, 10) || 0) + '" title="Next wake-up ' + esc(wakeLocal) + '">&#9200; ' + (parseInt(x.pending_wake.count, 10) || 0) + '</span>');
+      }
       if (x.runtime !== 'headless') { bits.push('<span class="ui-chip ui-chip-warn">Terminal, read only</span>'); }
       if (typeof x.context_used_percentage === 'number') { bits.push('<span class="ui-chip">ctx ' + Math.round(x.context_used_percentage) + '%</span>'); }
       // Same tail the dashboard card shows (UiView card chip): the agent's own conversation id.

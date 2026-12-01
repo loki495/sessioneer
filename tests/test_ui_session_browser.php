@@ -154,6 +154,14 @@ try {
         assert_true(uib_wait($page, "(function () { var t = document.getElementById('ui-toast'); if (t.hidden) { return false; } var r = t.getBoundingClientRect(); return t.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }())"), 'a toast raised while a sheet is open paints above the sheet');
         cdp_evaluate($page, "document.getElementById('sess-info').close()");
 
+        // --- a scheduled wake-up is visible at the bottom of the session ---
+        assert_true(uib_wait($page, "!document.getElementById('sess-wake-chip').hidden"), 'wake chip: a scheduled wake-up shows at the bottom of the session');
+        assert_true(str_starts_with((string)cdp_evaluate($page, "document.getElementById('sess-wake-chip-text').textContent"), 'Wake-up scheduled'), 'wake chip: it names the count and the next time');
+        cdp_evaluate($page, "document.getElementById('sess-wake-chip').click()");
+        assert_true(uib_wait($page, "document.getElementById('sess-info').open"), 'wake chip: tapping it opens the session details');
+        assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#sess-wakes .ui-wake').length"), 'wake chip: the details sheet lists the wake-up');
+        cdp_evaluate($page, "document.getElementById('sess-info').close()");
+
         // --- fenced code blocks in message text: Copy and Full screen on every fenced block ---
         $codeText = "Run this:\n\n```php\n<?php\necho 'hello';\nexit(0);\n```\n\nOr just:\n\n```\nls\n```\n\nand a `short` inline span, plus\n\n```\n" . str_repeat('x', 200) . "\n```\n\n" . str_repeat('unbrokenword', 40);
         cdp_evaluate($page, "(function () { var prev = window.fetch; window.__beforeHistoryPatch = prev; window.fetch = function (u, o) { if (String(u).indexOf('/history?') === 0) { return Promise.resolve(new Response(JSON.stringify({ ok: true, entries: [{ type: 'assistant', role: 'assistant', timestamp: '2026-01-01T12:00:05Z', blocks: [{ kind: 'text', text: " . json_encode($codeText) . " }], line: 3 }], has_more: false, next_before: null }), { status: 200 })); } return prev(u, o); }; true; }())");
@@ -432,6 +440,8 @@ try {
         assert_true(uib_wait($page, "document.querySelectorAll('#sess-sessions-list .sess-srow').length === 2"), 'sessions popup: lists every session');
         assert_equal('Personal', cdp_evaluate($page, "document.querySelector('#sess-sessions-list .is-current .ui-chip-profile').textContent"), 'sessions popup: default account has a Personal pill');
         assert_equal('Work', cdp_evaluate($page, "document.querySelector('#sess-sessions-list .ui-chip-work').textContent"), 'sessions popup: Work has a distinct pill');
+        assert_equal('2', cdp_evaluate($page, "document.querySelector('#sess-sessions-list .ui-chip-wake').getAttribute('data-wake-count')"), 'sessions popup: a session with a scheduled wake-up shows the clock chip');
+        assert_contains('Next wake-up 2026-01-01 13:00', (string)cdp_evaluate($page, "document.querySelector('#sess-sessions-list .ui-chip-wake').title"), 'sessions popup: the chip names the next wake-up time');
         assert_true((float)cdp_evaluate($page, "document.getElementById('sess-sessions').getBoundingClientRect().height") >= 844 * 0.85, 'sessions popup: opens at full height instead of the loading height');
         assert_equal(UIB_SESSION, cdp_evaluate($page, "decodeURIComponent(document.querySelector('#sess-sessions-list .sess-srow-main').getAttribute('href').split('session=')[1])"), 'sessions popup: the open session is pinned on top');
         assert_equal(UIB_BLOCKED, cdp_evaluate($page, "decodeURIComponent(document.querySelector('#sess-sessions-list .sess-srow:not(.is-current) .sess-srow-main').getAttribute('href').split('session=')[1])"), 'sessions popup: below the divider, the session needing input is first');
@@ -666,15 +676,53 @@ try {
         assert_equal('17:00', cdp_evaluate($page, "new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(document.getElementById('sess-wake-at').value))"), 'quota wake: the message clock time is used in its named zone');
         cdp_evaluate($page, "(function () { window.fetch = window.__origQuota; document.getElementById('sess-info').close(); }())");
         uib_patch_detail($page, <<<'JS'
-        d.working = true; d.status = 'working';
+        d.working = true; d.status = 'working'; d.blocked_reason = null;
         d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: "You've hit your usage limit. Resets at 5pm."}]};
         JS);
         assert_true(uib_wait($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: a working session offers nothing');
         uib_patch_detail($page, <<<'JS'
-        d.working = false; d.status = 'idle';
+        d.working = false; d.status = 'idle'; d.blocked_reason = null;
         d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: 'The tests passed and the build is green.'}]};
         JS);
         assert_true(uib_wait($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: an ordinary reply offers nothing');
+
+        // --- near-empty quota: offer the wake-up before the agent runs dry ---
+        uib_patch_detail($page, <<<'JS'
+        d.working = false; d.status = 'idle'; d.blocked_reason = null;
+        d.last_message = {role: 'assistant', blocks: [{kind: 'text', text: 'The tests passed and the build is green.'}]};
+        JS);
+        cdp_evaluate($page, <<<'JS'
+        (function () {
+            window.__quotaStub = window.fetch;
+            var payload = { ok: true, agents: { claude: { ok: true, quota: { session: { pct: 97, resets_at: Math.floor(Date.now() / 1000) + 5400 } } } } };
+            window.fetch = function (u, o) {
+                if (String(u).indexOf('/quota.php') === 0) { return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 })); }
+                return window.__quotaStub(u, o);
+            };
+            UiSession.api.reloadQuota();
+            UiSession.api.pollNow();
+        }())
+        JS);
+        assert_true(uib_wait($page, "UiSession.api.quotaLowReset && UiSession.api.quotaLowReset() !== null"), 'quota wake: the nearly full window is recognised');
+        cdp_evaluate($page, "UiSession.api.refreshQuotaWake(); true");
+        assert_true(uib_wait($page, "!document.getElementById('sess-quota-wake').hidden"), 'quota wake: a window at 97% used offers a wake-up');
+        assert_contains('5% or less', (string)cdp_evaluate($page, "document.getElementById('sess-quota-why').textContent"), 'quota wake: the note says the window is nearly full');
+        cdp_evaluate($page, "document.getElementById('sess-quota-schedule').click()");
+        assert_true(uib_wait($page, "document.getElementById('sess-info').open && !document.getElementById('sess-wake-form').hidden"), 'quota wake: the near-quota button opens the wake form');
+        cdp_evaluate($page, "document.getElementById('sess-info').close()");
+        cdp_evaluate($page, <<<'JS'
+        (function () {
+            var payload = { ok: true, agents: { claude: { ok: true, quota: { session: { pct: 90, resets_at: Math.floor(Date.now() / 1000) + 5400 } } } } };
+            window.fetch = function (u, o) {
+                if (String(u).indexOf('/quota.php') === 0) { return Promise.resolve(new Response(JSON.stringify(payload), { status: 200 })); }
+                return window.__quotaStub(u, o);
+            };
+            UiSession.api.reloadQuota();
+            UiSession.api.pollNow();
+        }())
+        JS);
+        assert_true(uib_wait($page, "document.getElementById('sess-quota-wake').hidden"), 'quota wake: a window at 90% used leaves the note hidden');
+        cdp_evaluate($page, "window.fetch = window.__quotaStub;");
 
         uib_patch_detail($page, <<<'JS'
         d.working = true; d.status = 'working'; d.blocked_reason = null; d.title = 'Fixture work in progress';

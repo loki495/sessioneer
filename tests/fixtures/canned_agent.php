@@ -198,6 +198,7 @@ $response = match ($action) {
             'working' => true,
             'blocked_reason' => null,
             'resume_hint' => null,
+            'pending_wake' => ['count' => 2, 'next_at' => time() + 3600, 'next_at_local' => '2026-01-01 13:00'],
             'current_mode' => 'manual',
             'current_model' => 'sonnet',
             'current_effort' => 'high',
@@ -403,6 +404,21 @@ $response = match ($action) {
     'flow_judge' => in_array($request['session'] ?? null, [CANNED_HEADLESS_RESUMED_SESSION_NAME, CANNED_SESSION_NAME], true)
         ? ['ok' => true, 'state' => 'ROTATE', 'why' => 'the model says rotate now', 'trigger' => 'quota', 'close_call' => false, 'receiver' => null, 'reset_at' => null, 'needs_approval' => true, 'warnings' => []]
         : ['ok' => false, 'message' => 'Not a close call: only a quota reset less than an hour away is judged by a model'],
+    // One scheduled wake-up for the canned session: the session page's footer chip and
+    // wake list, and the dashboard fold, render from the same launch_wake_list reply.
+    'launch_wake_list' => [
+        'ok' => true,
+        'wakes' => [[
+            'job' => 41,
+            'at' => time() + 3600,
+            'at_local' => '2026-01-01 13:00',
+            'state' => 'scheduled',
+            'session' => CANNED_SESSION_NAME,
+            'agent_session_id' => CANNED_CLAUDE_SESSION_ID,
+            'title' => 'Fix the login redirect bug',
+            'prompt_preview' => 'continue, quota refreshed',
+        ]],
+    ],
     'launch_kill' => match (true) {
         ($request['target'] ?? null) === CANNED_SESSION_NAME && ($request['force'] ?? null) === true
             => ['ok' => true, 'name' => CANNED_SESSION_NAME, 'message' => 'Killed ' . CANNED_SESSION_NAME],

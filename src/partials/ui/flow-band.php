@@ -77,7 +77,8 @@ if ($state === 'ROTATE') {
       <button type="button" class="ui-btn ui-flow-btn" data-flow-act="<?= $act ?>"><?= $this->e($labels[$act]) ?></button>
     <?php endforeach ?>
   </div>
-  <?php if (in_array('wait', $acts, true) && $resets !== []): ?>
+  <?php /* The sheet repeats the transcript's band; its reset buttons would be a second copy of the same wake-up. */ ?>
+  <?php if ($where !== 'popup' && in_array('wait', $acts, true) && $resets !== []): ?>
   <div class="ui-flow-actions ui-flow-resets">
     <?php foreach ($resets as $r): ?>
       <button type="button" class="ui-btn ui-flow-btn" data-flow-wait-reset
