@@ -76,7 +76,7 @@ class SessionControl
             return ['ok' => false, 'name' => $name, 'message' => (string)($detail['message'] ?? 'Session detail unavailable')];
         }
 
-        $shown = ['ok' => true, 'name' => $name] + array_intersect_key($detail, array_flip(self::SHOWN_KEYS));
+        $shown = self::shown($name, $detail);
         $limit = (int)($request['history'] ?? 0);
 
         if ($limit > 0) {
@@ -407,6 +407,17 @@ class SessionControl
         $target = trim((string)($request['target'] ?? ''));
 
         return ['ok' => false, 'message' => $target === '' ? 'Needs a session name or conversation id' : "No tracked session found for '{$target}'"];
+    }
+
+    /**
+     * @param array<string, mixed> $detail
+     * @return array<string, mixed>
+     */
+    public static function shown(string $name, array $detail): array
+    {
+        $detail = \sessioneer_with_custom_titles($detail, $name);
+
+        return ['ok' => true, 'name' => $name] + array_intersect_key($detail, array_flip(self::SHOWN_KEYS));
     }
 
     /**
