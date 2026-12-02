@@ -27,6 +27,8 @@ assert_equal(['rename-a' => 'My name'], SidecarStore::custom_titles(), 'rename: 
 $list = sessioneer_with_custom_titles(['ok' => true, 'sessions' => [['name' => 'rename-a', 'title' => 'Agent title A'], ['name' => 'rename-b', 'title' => 'Agent title B']], 'headless' => [['id' => 'rename-a', 'title' => 'x']]]);
 assert_equal('My name', $list['sessions'][0]['title'], 'list: the custom name replaces the agent title');
 assert_equal('Agent title B', $list['sessions'][1]['title'], 'list: other sessions keep the agent title');
+$shown = \HostAgent\Launch\SessionControl::shown('rename-a', ['ok' => true, 'title' => 'Agent title A']);
+assert_equal(['My name', 'My name'], [$shown['custom_title'] ?? null, $shown['title'] ?? null], 'show: custom_title reaches --show, not only the dashboard reply');
 assert_equal('My name', $list['headless'][0]['title'], 'list: headless rows get the custom name too');
 
 $detail = sessioneer_with_custom_titles(['ok' => true, 'name' => 'rename-a', 'title' => 'Agent title A'], 'rename-a');
