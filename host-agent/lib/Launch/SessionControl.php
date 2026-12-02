@@ -39,7 +39,7 @@ use HostAgent\Stores\SidecarStore;
 class SessionControl
 {
     private const SHOWN_KEYS = [
-        'agent', 'runtime', 'status', 'workdir', 'title', 'agent_session_id', 'current_mode', 'current_model',
+        'agent', 'runtime', 'status', 'workdir', 'title', 'custom_title', 'agent_session_id', 'current_mode', 'current_model',
         'last_turn_error', 'blocked_reason', 'prompt_context', 'prompt_options', 'prompt_multi_question',
         'prompt_tool_name', 'prompt_tool_input', 'prompt_questions', 'prompt_request_id', 'last_message', 'git_branch',
     ];

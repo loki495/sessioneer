@@ -31,6 +31,9 @@ assert_equal('My name', $list['headless'][0]['title'], 'list: headless rows get 
 
 $detail = sessioneer_with_custom_titles(['ok' => true, 'name' => 'rename-a', 'title' => 'Agent title A'], 'rename-a');
 assert_equal('My name', $detail['title'], 'detail: the custom name replaces the agent title');
+assert_equal('My name', $detail['custom_title'], 'detail: custom_title reports a name set by hand');
+$plain = sessioneer_with_custom_titles(['ok' => true, 'name' => 'rename-b', 'title' => 'Agent title B'], 'rename-b');
+assert_equal(false, isset($plain['custom_title']), 'detail: a session never renamed has no custom_title');
 $failed = sessioneer_with_custom_titles(['ok' => false, 'message' => 'nope', 'title' => 'keep'], 'rename-a');
 assert_equal('keep', $failed['title'], 'detail: an error result is left untouched');
 

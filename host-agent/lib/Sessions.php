@@ -392,6 +392,7 @@ function sessioneer_with_custom_titles(array $result, string $detailSession = ''
 
     if ($detailSession !== '' && isset($titles[$detailSession])) {
         $result['title'] = $titles[$detailSession];
+        $result['custom_title'] = $titles[$detailSession];
     }
 
     foreach (['sessions' => 'name', 'headless' => 'id'] as $key => $idKey) {
