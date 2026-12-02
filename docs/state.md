@@ -6,7 +6,7 @@ Conversations live in each agent's own transcript files. Sessioneer itself keeps
 
 | File | Default location | Lifetime | Tables |
 | --- | --- | --- | --- |
-| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_offers`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends` |
+| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_state`, `session_offers`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends` |
 | `push.sqlite` | `host-agent/state/push.sqlite` (`PUSH_SQLITE_FILE` overrides) | persistent (a phone's push subscription must survive a reboot) | `push_subscriptions`, `push_session_state`, `push_quota_state`, `global_state` |
 
 These stores used to be JSON files written read-merge-write, which lost updates when two hooks fired close together (`PreToolUse` and `PermissionRequest` for the same tool call), and quota notifications could fire twice the same way. SQLite serialises writers, so each update is one atomic `UPDATE` or `INSERT ... ON CONFLICT DO UPDATE`: the race is closed structurally, not with a lock around the old read-modify-write.
@@ -32,6 +32,8 @@ Both are opened with WAL mode by one connection per request; the schemas live in
 | `rotation_closed_at` | set on a source when the `sessioneer-flow-reap` timer (`host-agent/flow_reap.php`, every 30 seconds; `install.sh` enables it when `SESSIONEER_CLAIMS_CMD` is set in `.env`) has archived it or found it or its receiver gone, or `--replaces` or a rotate attempted it right away with the same result; a new link for the source clears it; NULL means the reaper still visits it |
 
 **`session_status`** - one row per tracked session, its live state: `status` (`idle`, `working`, `blocked`), `blocked_json` (the pending prompt), `mode`, `model`, `last_message`, `last_turn_error`, `token_usage_json`, `updated_at`.
+
+**`session_state`** - per-conversation [session record](cli.md#session-record), one row per field (`conversation_id`, `field`, `value_json`, `at`). Claude Stop and Codex Stop/PostToolUse populate it without model calls. A merge is one transaction; unchanged values keep their timestamp. Hook record reads and writes use a 500 ms busy timeout, then restore the connection timeout. Records survive normal tracking-row deletion and remain until the sessions database is cleared.
 
 **`pending_tools`** - the exact, untruncated tool call a tmux session is about to run, written by the `PreToolUse` hook so a permission prompt can show it in full.
 

@@ -85,6 +85,13 @@ try {
             if (is_array($fields)) {
                 \HostAgent\Stores\SessionStatusStore::update_status($sessionId, $fields);
             }
+
+            // After the status write, so a failing record cannot cost it.
+            if ($event === 'Stop') {
+                \HostAgent\Services\SessionStateService::record_codex_stop($sessionId, $payload);
+            } elseif ($event === 'PostToolUse') {
+                \HostAgent\Services\SessionStateService::record_codex_tool($sessionId, $payload);
+            }
         }
     }
 } catch (\Throwable) {

@@ -11,6 +11,7 @@ use HostAgent\Services\SessionService;
 use HostAgent\Services\SessionWakeService;
 use HostAgent\Services\TranscriptRouter;
 use HostAgent\Services\TranscriptService;
+use HostAgent\Stores\SessionStateStore;
 use HostAgent\Stores\SidecarStore;
 
 /**
@@ -77,6 +78,7 @@ class SessionControl
         }
 
         $shown = self::shown($name, $detail);
+        $shown['record'] = self::record($shown, $detail);
         $limit = (int)($request['history'] ?? 0);
 
         if ($limit > 0) {
@@ -85,6 +87,29 @@ class SessionControl
         }
 
         return $shown;
+    }
+
+    /**
+     * The recorded session state, plus the fields derived from the live detail that are never stored.
+     *
+     * @param array<string, mixed> $shown
+     * @param array<string, mixed> $detail
+     * @return array<string, mixed>
+     */
+    private static function record(array $shown, array $detail): array
+    {
+        $conversation = (string)($shown['agent_session_id'] ?? '');
+        $question = $shown['blocked_reason'] ?? null;
+
+        return [
+            'headline' => (string)($shown['title'] ?? $shown['name']),
+            'needs_andres' => (string)$question === '' ? null : [
+                'question' => $question,
+                'context' => $shown['prompt_context'] ?? null,
+                'options' => array_column($shown['prompt_options'] ?? [], 'label'),
+            ],
+            'waiting_on' => \sessioneer_with_detail_hierarchy($detail, (string)$shown['name'])['waiting_on'] ?? [],
+        ] + ($conversation === '' ? [] : SessionStateStore::read($conversation));
     }
 
     /**

@@ -421,7 +421,8 @@ The **Install hooks** button adds Sessioneer's observer to
 `~/.codex/hooks.json` for `SessionStart`, `UserPromptSubmit`,
 `PreToolUse(request_user_input)`, `PermissionRequest`, `PostToolUse`, `Stop`,
 `Interrupt`, and `SessionEnd`. These hooks are intentionally passive: they
-only update Sessioneer's status database and always return a neutral response.
+update Sessioneer's status and [session records](docs/cli.md#session-record)
+and always return a neutral response.
 Codex requires new or changed non-managed hooks to be reviewed and trusted in
 `/hooks`; changing a hook definition changes its trust hash. Reopen or resume
 sessions that were already open when the hook configuration changed. See the

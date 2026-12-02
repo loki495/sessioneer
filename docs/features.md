@@ -75,8 +75,10 @@ Sessioneer installs these entries in `~/.claude/settings.json`:
   context.
 - `Stop`: mark idle and retain last-response/error data.
 
-The hooks are scoped at runtime by `SESSIONEER_SESSION_NAME`; a manually
-started Claude process does not accidentally become a tracked session.
+Status writes are scoped by `SESSIONEER_SESSION_NAME`; Stop also records the
+[session record](cli.md#session-record) for tracked tmux and headless sessions
+through `SESSIONEER_SELF`. A manually started process without either variable
+does not become tracked.
 Sessioneer answers through the tmux TUI. Initial folder trust and the visible
 tab of `AskUserQuestion` are read from the pane because Claude's hook payload
 cannot represent those states completely. Multi-question calls retain the
@@ -147,7 +149,9 @@ conversation id, so scripts and other sessions can spawn a continuation that
 shows up in the dashboard. `--agent ollama` launches a local chat model.
 `--list` shows headless sessions and `--kill` stops
 one (refusing a working or blocked session without `--force`). `--show` prints a
-session with the prompt it is blocked on and `--answer` answers it, `--interrupt`
+session with the prompt it is blocked on and its [session record](cli.md#session-record)
+(goal, task, status line, last commit and test; written by the Claude and Codex hooks).
+`--answer` answers it, `--interrupt`
 stops its turn, `--wake TARGET --at TIME [prompt]` schedules an `at` job that sends the prompt (default `continue`) to the session later, `--bare` lists Claude processes running in a terminal Sessioneer
 did not start and `--take-over` continues one as a headless session. `--usage` prints
 the last known usage stats for every agent and Claude account as JSON. `--wait [--timeout N]` blocks until the launched session is idle and
@@ -389,8 +393,8 @@ transfers ownership.
 Sessioneer installs one neutral observer command for eight Codex hook events:
 `SessionStart`, `UserPromptSubmit`, `PreToolUse` matched to
 `request_user_input`, `PermissionRequest`, wildcard `PostToolUse`, `Stop`,
-`Interrupt`, and `SessionEnd`. The observer only updates the local status
-store. In particular, `PostToolUse` clears an external block after an approved
+`Interrupt`, and `SessionEnd`. The observer updates the local status store and
+the [session record](cli.md#session-record). In particular, `PostToolUse` clears an external block after an approved
 tool finishes. It always returns `{}` and never approves, denies, answers, or
 blocks Codex itself.
 
