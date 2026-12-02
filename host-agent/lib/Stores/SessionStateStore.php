@@ -46,8 +46,12 @@ class SessionStateStore
         $oldTimeout = (int)$db->query('PRAGMA busy_timeout')->fetchColumn();
         $db->exec('PRAGMA busy_timeout=500');
 
+        $started = false;
         try {
-            $db->beginTransaction();
+            // SQLite may roll back a transaction itself (for example, RAISE(ROLLBACK)).
+            // Explicit SQL avoids stale PDO transaction bookkeeping on PHP 8.3.
+            $db->exec('BEGIN IMMEDIATE');
+            $started = true;
             $delete = $db->prepare('DELETE FROM session_state WHERE conversation_id = ? AND field = ?');
             $upsert = $db->prepare(
                 'INSERT INTO session_state (conversation_id, field, value_json, at) VALUES (?, ?, ?, ?)
@@ -62,10 +66,15 @@ class SessionStateStore
                     $upsert->execute([$conversationId, $field, json_encode($value, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $at ?? time()]);
                 }
             }
-            $db->commit();
+            $db->exec('COMMIT');
+            $started = false;
         } catch (\Throwable $e) {
-            if ($db->inTransaction()) {
-                $db->rollBack();
+            if ($started) {
+                try {
+                    $db->exec('ROLLBACK');
+                } catch (\PDOException $ignored) {
+                    // SQLite may already have rolled back; preserve the original error.
+                }
             }
             throw $e;
         } finally {
