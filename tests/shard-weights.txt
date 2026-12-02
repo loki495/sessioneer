@@ -145,3 +145,8 @@ test_session_links.php 1
 test_json_cache_store.php 1
 test_parent_notify.php 20
 test_cli_child_report.php 6
+test_session_state_claude_hook.php 4
+test_session_state_codex_hook.php 2
+test_session_state_show.php 1
+test_session_state_store.php 1
+test_session_state_review_regressions.php 3

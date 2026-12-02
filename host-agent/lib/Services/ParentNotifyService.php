@@ -29,7 +29,7 @@ class ParentNotifyService
     private const MAX_HOPS = 10;
     private const MAX_DETAIL = 300;
     private const PREFIX = 'Automatic notice from Sessioneer (not written by the child): ';
-    private const STATUS_LINE = '/Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres|other work):|All planned work is done\./';
+    public const STATUS_LINE = '/Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres|other work):|All planned work is done\./';
 
     public static function enabled(): bool
     {

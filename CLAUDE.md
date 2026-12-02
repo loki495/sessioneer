@@ -198,8 +198,9 @@ Docker-spawned, makes that impossible by construction — not by convention.
    (`runtime = headless`) is the truth: a session with no process is
    "dormant" and the next message respawns it with `--resume`. The manager
    is the sole writer of `session_status` for these sessions - its children
-   get no `SESSIONEER_SESSION_NAME`, so the hooks below stay silent for
-   them. A write that throws (SQLITE_BUSY under WAL contention is the known
+   get no `SESSIONEER_SESSION_NAME`, so the hooks below do not write their
+   status; Stop records the separate session record through `SESSIONEER_SELF`.
+   A write that throws (SQLITE_BUSY under WAL contention is the known
    case) is queued and retried every housekeeping tick rather than
    silently lost (`ClaudeHeadlessManager::persist_status()`); the session
    page's own `session_detail` call also cross-checks the manager's live
@@ -416,9 +417,20 @@ in both places.
   outright, not left around unused — see CONTRIBUTING.md for the full
   reasoning. All three are pure-observe, same as PreToolUse.
 
-All five are no-ops for a plain `claude` session started by hand outside
-this app (they key off a `SESSIONEER_SESSION_NAME` tmux pane environment variable
-that only `create_agent_session()`-spawned sessions have).
+Status writes require `SESSIONEER_SESSION_NAME`; the separate Stop session
+record requires `SESSIONEER_SELF`, which tracked tmux and headless sessions
+carry. A plain `claude` session started by hand without either variable is
+a no-op.
+
+`SessionStateService` extracts work lines, final status/Now lines, decisions,
+commit output and test outcomes without model calls. `SessionStateStore`
+keeps one row per conversation field in `session_state`, with a timestamp
+that changes only when the value changes. Hook record writes merge in one
+transaction with a 500 ms busy timeout. Claude Stop records after its tmux
+idle status write; Codex Stop/PostToolUse record after their status writes.
+`sessioneer --show` and `--show --json` expose the record, adding the headline,
+pending prompt and waiting-on sessions at read time. See docs/cli.md,
+"Session record", for extraction limits and field shapes.
 
 ## Conventions worth knowing before editing
 

@@ -43,7 +43,7 @@ All three are now fed by hook sequence:
 
 - `host-agent/hooks/user_prompt_submit.php` (Claude Code's `UserPromptSubmit` hook, fires whenever a message is actually submitted) marks the session `working` and clears any previously-recorded blocked state.
 - `host-agent/hooks/permission_request.php` (Claude Code's `PermissionRequest` hook, fires when a permission prompt is shown) records the blocked state: `permission_mode` from Claude Code's status line, and `blocked_since` timestamp. This is what triggers "⚠️ blocked on input" on the dashboard.
-- `host-agent/hooks/stop.php` (Claude Code's `Stop` hook, fires once Claude finishes responding, not while it's blocked on a permission prompt) marks the session idle and clears any blocked state.
+- `host-agent/hooks/stop.php` (Claude Code's `Stop` hook, fires once Claude finishes responding, not while it's blocked on a permission prompt) marks the tmux session idle and clears any blocked state, then records its [session record](cli.md#session-record). Headless sessions also record this separate state when `SESSIONEER_SELF` is set.
 
 Together, these three hooks own the full `blocked` / `working` / `idle` state machine without any pane scraping. If Claude Code's rendered state glyph ever changes, nothing breaks — Sessioneer uses the hooks, not the glyphs.
 
@@ -51,14 +51,14 @@ Together, these three hooks own the full `blocked` / `working` / `idle` state ma
 
 The dashboard's **Install hooks** action merges Sessioneer's five entries into each configured Claude account's `settings.json` (`~/.claude/settings.json` for the default account), leaving every other entry alone and refusing to overwrite malformed JSON. The health box shows, per account, which of the five are present.
 
-Hook scope: a plain `claude` session started by hand (no `SESSIONEER_SESSION_NAME` env var) has the hooks installed but is a no-op for all of them. Only Sessioneer-tracked tmux sessions participate.
+Status writes require `SESSIONEER_SESSION_NAME`; the separate Stop session record requires `SESSIONEER_SELF`, which tracked tmux and headless sessions carry. A plain `claude` session started by hand without either variable is a no-op.
 
-## Headless Sessions Do Not Use These Hooks
+## Headless Session Status and Records
 
-A headless Claude session (see [features](features.md#headless-runtime)) has no pane and no `SESSIONEER_SESSION_NAME`: the manager starts its process without that variable, so all five hooks exit immediately for it even though Claude runs them. This is deliberate. The manager is the single writer of that session's status, derived from the process's own structured events, so two writers never race over one row:
+A headless Claude session (see [features](features.md#headless-runtime)) has no pane and no `SESSIONEER_SESSION_NAME`: the manager starts its process without that variable, so the hooks do not write its status. Stop still writes the separate session record through `SESSIONEER_SELF`. The manager is the single writer of that session's status, derived from the process's own structured events:
 
 - a message written to the process is `working`; its `result` event is `idle` (with the error text when the turn failed)
 - a `can_use_tool` request is a blocked prompt with the exact, untruncated tool input (the job `PreToolUse` and `PermissionRequest` do for tmux sessions)
 - the session id is taken from each `init` event, so a `/clear` or fork is followed without `SessionStart`
 
-The hooks stay installed and fully in use for tmux and hand-started sessions.
+The same installed hooks provide status for tracked tmux sessions and session records for tracked tmux and headless sessions.

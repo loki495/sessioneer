@@ -51,7 +51,7 @@ class SqliteDb
      * milliseconds apart is exactly the case this whole migration exists
      * to handle correctly rather than racily.
      */
-    public static function connect(string $path, string $schemaSql): \PDO
+    public static function connect(string $path, string $schemaSql, int $busyTimeout = 5000): \PDO
     {
         if (isset(self::$connections[$path])) {
             return self::$connections[$path];
@@ -65,9 +65,12 @@ class SqliteDb
 
         $pdo = new \PDO('sqlite:' . $path);
         $pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_EXCEPTION);
+        $pdo->exec('PRAGMA busy_timeout=' . $busyTimeout);
         $pdo->exec('PRAGMA journal_mode=WAL');
-        $pdo->exec('PRAGMA busy_timeout=5000');
         $pdo->exec($schemaSql);
+        if ($busyTimeout !== 5000) {
+            $pdo->exec('PRAGMA busy_timeout=5000');
+        }
 
         self::$connections[$path] = $pdo;
 
@@ -135,6 +138,13 @@ class SqliteDb
                 tool_name TEXT,
                 tool_input_json TEXT,
                 written_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS session_state (
+                conversation_id TEXT NOT NULL,
+                field TEXT NOT NULL,
+                value_json TEXT NOT NULL,
+                at INTEGER NOT NULL,
+                PRIMARY KEY (conversation_id, field)
             );
             CREATE TABLE IF NOT EXISTS session_offers (
                 session_name TEXT PRIMARY KEY,

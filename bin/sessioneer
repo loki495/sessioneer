@@ -271,6 +271,8 @@ function show_text(array $s): string
         $out .= 'Error: ' . $s['last_turn_error'] . "\n";
     }
 
+    $out .= record_text($s['record'] ?? []);
+
     $options = $s['prompt_options'] ?? [];
     $questions = $s['prompt_questions'] ?? [];
 
@@ -310,6 +312,42 @@ function show_text(array $s): string
 
     foreach ($s['history'] ?? [] as $entry) {
         $out .= "\n[" . (string)($entry['role'] ?? '?') . '] ' . transcript_text($entry) . "\n";
+    }
+
+    return $out;
+}
+
+/** @param  array<string, mixed>  $record */
+function record_text(array $record): string
+{
+    $out = (string)($record['headline'] ?? '') !== '' ? 'Headline: ' . $record['headline'] . "\n" : '';
+
+    foreach (['goal' => 'Goal', 'task' => 'Task', 'state' => 'State', 'now' => 'Now'] as $field => $label) {
+        if (isset($record[$field]['value'])) {
+            $out .= $label . ': ' . $record[$field]['value'] . "\n";
+        }
+    }
+
+    $needs = $record['needs_andres'] ?? null;
+
+    if (is_array($needs)) {
+        $out .= 'Needs Andres: ' . $needs['question'] . ($needs['options'] !== [] ? ' [' . implode(' / ', $needs['options']) . ']' : '') . "\n";
+    }
+
+    if (!empty($record['waiting_on'])) {
+        $out .= 'Waiting on: ' . implode(', ', array_column($record['waiting_on'], 'name')) . "\n";
+    }
+
+    if (isset($record['last_commit']['value'])) {
+        $out .= 'Last commit: ' . $record['last_commit']['value']['sha'] . ' ' . $record['last_commit']['value']['subject'] . "\n";
+    }
+
+    if (isset($record['last_test']['value'])) {
+        $out .= 'Last test: ' . ($record['last_test']['value']['ok'] ? 'ok' : 'failed') . ' - ' . $record['last_test']['value']['command'] . "\n";
+    }
+
+    foreach ($record['decided']['value'] ?? [] as $line) {
+        $out .= $line . "\n";
     }
 
     return $out;

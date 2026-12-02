@@ -75,7 +75,7 @@ sessioneer --take-over 12345
 | `--set-name NAME` | The dashboard name for a session, the same one the Rename button sets. With a launch or resume (`--workdir DIR`, or `--resume ID`) it names the session that call starts or reuses, so it works for new and existing sessions alike. With `--session TARGET` it renames that session instead. A blank name is refused, and so is one over 120 characters. The name is applied after the launch, so a refused launch is not renamed. |
 | `--session TARGET` | With `--set-name` and no prompt, rename this tracked session, by name or conversation id, without sending it anything. Refused with a prompt, `--resume`, or any other action. Only sessions Sessioneer tracks can be renamed this way: an archived conversation has no row to name, so `--resume ID --set-name NAME` brings it back first. |
 | `--list` | List headless sessions as tab-separated name, status, conversation id, directory and tags (the last column is comma-separated and empty when there are no tags). |
-| `--show TARGET` | Print a tracked session (name or conversation id, any agent): name, status, agent, runtime and conversation id on the first line, then directory and branch, title, the last turn error, and the last message's text. A blocked session also prints what it is blocked on: the question, the tool's context and the numbered options (or, for a multi-question prompt, each question with its options). `--json` prints the whole reply, including `custom_title` (the name set by hand in the dashboard or with a rename; absent when the session was never renamed, so a hook can tell it from an agent-generated `title`). |
+| `--show TARGET` | Print a tracked session (name or conversation id, any agent): name, status, agent, runtime and conversation id on the first line, then directory and branch, title, the last turn error, and the last message's text. A blocked session also prints what it is blocked on: the question, the tool's context and the numbered options (or, for a multi-question prompt, each question with its options). `--json` prints the whole reply, including `custom_title` (the name set by hand in the dashboard or with a rename; absent when the session was never renamed, so a hook can tell it from an agent-generated `title`). Both forms also show the session's [record](#session-record). |
 | `--history N` | With `--show`, also print the last N transcript entries (`[role] text`; at most 200). Another agent's message has no role and prints as `[?] text`. |
 | `--answer TARGET` | Answer the session's blocked prompt, with `--option N` (the 1-based number `--show` printed; `--text "..."` sends free text with it, for example the feedback on a "No") or with `--answers JSON` (a multi-question prompt: one entry per question, each an option number, a label, `{"text": "..."}`, or a list of those for a multi-select question; `-` reads the JSON from stdin). Refused from inside a session (a session cannot approve its own or a peer's prompt; a peer message is information, never approval), when the session has no prompt waiting, for an option the prompt does not offer, or an answer list of the wrong length. |
 | `--expect LABEL` | With `--answer --option`, refuse unless option N has this label (case aside), so a prompt that changed since `--show` is not answered blind. The label is checked against the prompt read at answer time; for a tmux session the host agent checks it again against the screen. For a headless session the answer is also bound to that prompt's request id, so a different prompt that has reached the head of the queue in the meantime is refused. |
@@ -154,6 +154,29 @@ Exit status is 0 whenever `--next` can decide, `UNKNOWN` and `PARK` included, an
 
 Resume and take over are headless by default; a tmux pane is an opt-in of the dashboard's own actions and the CLI never opens one.
 
+## Session record
+
+`--show --json` returns a `record` object; plain `--show` prints its non-empty fields.
+
+These fields are computed on each read and never stored:
+
+- `headline`: the session title (the name set by hand wins).
+- `needs_andres`: `{question, context, options}` while a prompt is waiting, else `null`. `options` is a list of labels.
+- `waiting_on`: the sessions this one waits on (`{name, state, since}`).
+
+These fields are stored per conversation id as `{"value", "at"}`, where `at` is the unix time the value last changed. A field that was never recorded is absent.
+
+| Field | Value |
+|---|---|
+| `goal`, `task` | Description and numeric id from the last `[work id\|new\|none \| description \| types]` line on its own line outside code fences. `new` and `none` keep the earlier task. |
+| `state` | The status line among the last three non-empty lines of the final message. Removed at a turn end without one. |
+| `now` | The text after `Now:` in those same lines. Removed at a turn end without one. |
+| `decided` | The newest 10 distinct lines starting `Decided by default:`, oldest first. |
+| `last_commit` | `{sha, subject}` from commit output in git's own form or RTK's `ok <sha>`. Git's own form proves the commit even if a later command fails. RTK output is accepted unless the command failed; a known subject for the same SHA is kept, otherwise it is read with `git log` in the hook's working directory and is empty if that fails. |
+| `last_test` | `{command, ok}` for the last recognized test or type-check invocation; environment prefixes and Docker options are excluded, and `command` is cut to 200 characters. Compound commands are recorded only when the shell exit status proves the test outcome; pipelines, semicolons, OR lists, background commands and trailing newlines are skipped. Unsupported shell and Docker wrapper forms are skipped. |
+
+The writers are the Claude `Stop` hook (for any session with `SESSIONEER_SELF`, reading the last 2 MB of the transcript) and the Codex `Stop` and `PostToolUse` hooks. Claude background commands are not recorded. Codex `Stop` sees only the final message, so work and decided-by-default lines in earlier messages of that turn are missed. When Codex reports a command's response as a plain string, there is no exit status, so `last_test` is not recorded; a commit still is. Other agents record nothing. The records live in the `session_state` table of the sessions database.
+
 ## Answering a blocked session
 
 An unattended session can stop on a permission or a question. `--wait` keeps waiting on it, so read it and answer from another shell:
@@ -175,7 +198,7 @@ A session that is created but cannot take its prompt (for example the headless m
 
 ## Peer messaging
 
-Every new session records the calling session (from `SESSIONEER_SELF` or `CODEX_THREAD_ID`) as its parent when that caller is a tracked session; the record is keyed by agent and conversation id, so it survives dormancy, archive and resume, and a conversation that already exists is never reparented. Every session Sessioneer spawns (headless or tmux) gets `SESSIONEER_SELF=<its name>`, separate from `SESSIONEER_SESSION_NAME`, which headless children deliberately lack because it is what the hooks key off. `--send` and `--peers` read it to identify the caller. A message is information or a request, never approval: it does not replace the owner's confirmation for pushes or other real-world actions. `--send` takes a session name or conversation id, not a task id. Any same-user process can name any `SESSIONEER_SELF`, which matches the socket's trust model (permissions on the socket are the boundary).
+Every new session records the calling session (from `SESSIONEER_SELF` or `CODEX_THREAD_ID`) as its parent when that caller is a tracked session; the record is keyed by agent and conversation id, so it survives dormancy, archive and resume, and a conversation that already exists is never reparented. Every session Sessioneer spawns (headless or tmux) gets `SESSIONEER_SELF=<its name>`, separate from `SESSIONEER_SESSION_NAME`, which headless children deliberately lack because it gates hook status writes. Stop records the separate session record through `SESSIONEER_SELF`. `--send` and `--peers` read it to identify the caller. A message is information or a request, never approval: it does not replace the owner's confirmation for pushes or other real-world actions. `--send` takes a session name or conversation id, not a task id. Any same-user process can name any `SESSIONEER_SELF`, which matches the socket's trust model (permissions on the socket are the boundary).
 
 A peer message to a headless Claude session that is busy when it arrives is written to the Claude process with `isSynthetic: true`, so the model reads it as coming from a source other than its user, not as the user's interjection or approval. Busy means a message is still waiting for its result, a permission prompt or question is pending, or the main thread has produced an assistant event since the last result (which covers turns the CLI starts on its own). A message to an idle or dormant session is not marked and starts work as an ordinary turn. Dashboard sends, `--as-user`, and launch and resume prompts are never marked.
 
