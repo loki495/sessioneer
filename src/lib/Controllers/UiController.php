@@ -31,6 +31,9 @@ class UiController extends Controller
     public function index(): void
     {
         AuthService::start_app_session();
+        // The page embeds the live session list: a plain navigation must not be served the copy from a minute ago
+        // (the session cookie's private, max-age=60). no-cache, unlike no-store, still lets the browser keep the page for back navigation.
+        header('Cache-Control: private, no-cache');
 
         $listResult = AgentClient::agent_call(['action' => 'list']);
         $agentReachable = (bool)($listResult['ok'] ?? false);
@@ -41,14 +44,16 @@ class UiController extends Controller
         $csrfToken = AuthService::csrf_token();
         $sessions = $agentReachable ? ($listResult['sessions'] ?? []) : [];
         $bare = $agentReachable ? ($listResult['bare'] ?? []) : [];
+        $inboxConfig = UiView::inbox_config($listResult);
 
         echo UiView::dashboard_page([
             'agentReachable' => $agentReachable,
             'agentMessage' => (string)($listResult['message'] ?? 'Unknown error'),
             'csrfToken' => $csrfToken,
-            'counts' => UiView::counts($sessions),
+            'counts' => UiView::counts($sessions, $inboxConfig['interactive_limit']),
+            'inboxConfig' => $inboxConfig,
             'sessions' => $sessions,
-            'sessionsHtml' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions)),
+            'sessionsHtml' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template']),
             'bareHtml' => UiView::bare_html($bare, $csrfToken),
             'hooksMissing' => $agentReachable && (bool)($hookResult['ok'] ?? false) && !($hookResult['installed'] ?? false),
             'pushTimerSeconds' => (bool)($pushTimerResult['ok'] ?? false) ? (int)($pushTimerResult['interval_seconds'] ?? 0) : null,
@@ -223,11 +228,12 @@ class UiController extends Controller
         }
 
         $sessions = $listResult['sessions'] ?? [];
+        $inboxConfig = UiView::inbox_config($listResult);
 
         echo json_encode([
             'ok' => true,
-            'counts' => UiView::counts($sessions),
-            'sessions_html' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions)),
+            'counts' => UiView::counts($sessions, $inboxConfig['interactive_limit']),
+            'sessions_html' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template']),
             'bare_html' => UiView::bare_html($listResult['bare'] ?? [], $csrfToken),
         ]);
     }
@@ -366,6 +372,8 @@ class UiController extends Controller
                 'session' => (string)($_POST['session'] ?? ''),
                 'runtime' => (string)($_POST['runtime'] ?? ''),
             ]),
+            'mark_all_seen' => AgentClient::agent_call(['action' => 'mark_all_seen']),
+            'ask_context' => AgentClient::agent_call(['action' => 'ask_context', 'session' => is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '']),
             'wake' => $this->agent_plain([
                 'action' => 'launch_wake',
                 'target' => (string)($_POST['session'] ?? ''),

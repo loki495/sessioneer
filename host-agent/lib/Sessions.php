@@ -45,6 +45,7 @@ use HostAgent\Runtimes\OpenCodeServeClient;
 use HostAgent\Agents\AgentRegistry;
 use HostAgent\Launch\LaunchService;
 use HostAgent\Launch\SessionControl;
+use HostAgent\Services\InboxService;
 
 /**
  * @return array
@@ -129,6 +130,7 @@ function dispatch_action(array $request): array
 
     if ($action === 'list') {
         $result = sessioneer_with_flow(sessioneer_with_stars(sessioneer_with_hierarchy($result)));
+        $result = sessioneer_with_inbox($result, ($request['tag_filter'] ?? []) === []);
     }
 
     if ($action === 'session_detail') {
@@ -136,9 +138,29 @@ function dispatch_action(array $request): array
         $result = sessioneer_with_detail_hierarchy($result, (string)($request['session'] ?? ''));
         $result = sessioneer_with_detail_extras($result, (string)($request['session'] ?? ''));
         $result = sessioneer_with_flow($result);
+        $result = InboxService::annotate_detail($result, (string)($request['session'] ?? ''));
     }
 
     return in_array($action, ['list', 'session_detail'], true) ? sessioneer_with_custom_titles($result, (string)($request['session'] ?? '')) : $result;
+}
+
+/**
+ * Adds record, seen and inbox to every list row, and the Inbox config the dashboard needs. A narrowed listing
+ * ($observe false) must not touch the stored prompt wait times of the sessions it left out.
+ *
+ * @param array<string, mixed> $result
+ * @return array<string, mixed>
+ */
+function sessioneer_with_inbox(array $result, bool $observe): array
+{
+    if (($result['ok'] ?? false) !== true || !is_array($result['sessions'] ?? null)) {
+        return $result;
+    }
+
+    $result['sessions'] = InboxService::annotate($result['sessions'], time(), $observe);
+    $result['inbox_config'] = InboxService::config();
+
+    return $result;
 }
 
 const SESSIONEER_WAITING_EXPIRY_SECONDS = 86400;
@@ -423,6 +445,18 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'quick_prompt_dispose':
             return (new \HostAgent\Services\QuickPromptService())->dispose($request);
+
+        case 'mark_seen':
+            return \HostAgent\Services\InboxActionService::mark_seen($request);
+
+        case 'mark_all_seen':
+            return \HostAgent\Services\InboxActionService::mark_all_seen();
+
+        case 'ask_context':
+            return \HostAgent\Services\InboxActionService::ask_context($request);
+
+        case 'session_summary':
+            return \HostAgent\Services\InboxActionService::session_summary($request);
 
         case 'list':
             $list = ['ok' => true] + SessionService::list_all_sessions();

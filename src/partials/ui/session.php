@@ -230,6 +230,7 @@ $bootstrap = json_encode([
   <pre id="sess-fullscreen-text" class="sess-fullscreen-text"></pre>
 </div>
 
+<?php if (!$archived): ?><?= $this->insert('ui/context-dialog') ?><?php endif ?>
 <div class="ui-toast" id="ui-toast" role="status" hidden></div>
 
 <script>window.UiSession = <?= $bootstrap ?>;</script>
@@ -243,6 +244,7 @@ $bootstrap = json_encode([
 <script src="<?= \App\Assets::versioned_url('/js/ui-voice.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-quota.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-flow.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-inbox.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-wakes.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session-sheets.js') ?>"></script>

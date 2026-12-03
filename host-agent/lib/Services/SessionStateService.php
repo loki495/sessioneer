@@ -160,7 +160,7 @@ class SessionStateService
         $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $final) ?: []), static fn (string $l): bool => $l !== ''));
 
         foreach (array_slice($lines, -3) as $line) {
-            if (preg_match(ParentNotifyService::STATUS_LINE, $line) === 1) {
+            if (preg_match(StatusLine::pattern(), $line) === 1) {
                 $fields['state'] = $line;
             }
 

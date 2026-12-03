@@ -460,6 +460,17 @@ deliberately narrow.
 - UI: the mobile-first web UI (`/`, `/session`, `/archived-session`; details, coverage and what is
   deferred in `docs/ui.md`). The old classic UI is gone (its URLs answer 404); the old `/v2` page
   URLs redirect to the plain ones.
+- Dashboard Inbox: the Sessions tab opens on an Inbox that sorts every session by what you have to do with
+  it (Needs you, Running, Problems, Waiting, Ready for you, Idle), with Projects (one color-coded lane per
+  project) and List views one tap away and a project focus that narrows all three. Cards show the recorded
+  goal, now line, task, last commit and last test, how long a prompt has waited, how many sessions it blocks,
+  and what changed since you last looked. Read state is stored on the server and shared by your devices;
+  **Mark read** and **Mark all read** clear it. A banner warns when more than three interactive sessions are
+  active. **Answer round** walks through every waiting session in turn, answering prompts and status-line
+  waits in place. **More context** shows the recorded facts at once, an on-demand model summary labelled as a
+  summary, and, for a safe status-line wait, one message asking the session to explain itself. No model runs
+  without a tap. Details in `docs/ui.md`; settings (`INBOX_*`, `TASK_URL_TEMPLATE`) in
+  `host-agent/.env.example`.
 - Starring: the star on a session card (dashboard and session page) stores a `starred` flag in the
   session's sidecar. The list orders starred sessions first, then blocked, working and idle, each
   newest activity first. "Hide idle unstarred" (dashboard, kept in localStorage) hides

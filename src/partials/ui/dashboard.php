@@ -1,5 +1,5 @@
 <?php $this->layout('ui/layout', ['title' => 'Sessioneer']) ?>
-<div id="ui-app" data-csrf="<?= $this->e($csrfToken) ?>">
+<div id="ui-app" data-csrf="<?= $this->e($csrfToken) ?>" data-interactive-limit="<?= (int)$inboxConfig['interactive_limit'] ?>" data-summary-enabled="<?= $inboxConfig['summary_enabled'] ? 1 : 0 ?>"<?= $inboxConfig['task_url_template'] !== null ? ' data-task-url="' . $this->e($inboxConfig['task_url_template']) . '"' : '' ?> data-counts="<?= $this->e(json_encode($counts)) ?>">
 
 <header class="ui-appbar">
   <div class="ui-appbar-title">
@@ -9,7 +9,7 @@
   <button type="button" class="ui-icon-btn" id="ui-open-settings" aria-label="Settings">&#9881;</button>
 </header>
 
-<main class="ui-main">
+<main class="ui-main ui-main-wide">
   <div id="ui-banners">
     <?php if (!$agentReachable): ?>
       <div class="ui-banner ui-banner-bad" role="alert">
@@ -28,6 +28,20 @@
   </div>
 
   <section class="ui-panel" id="ui-panel-sessions" data-panel="sessions">
+    <div class="ui-toolbar" id="ui-toolbar">
+      <div class="ui-views" role="group" aria-label="View">
+        <button type="button" class="ui-view-btn is-on" data-view="inbox" aria-pressed="true">Inbox</button>
+        <button type="button" class="ui-view-btn" data-view="projects" aria-pressed="false">Projects</button>
+        <button type="button" class="ui-view-btn" data-view="list" aria-pressed="false">List</button>
+      </div>
+      <button type="button" class="ui-btn ui-btn-quiet" data-act="mark-all-read" id="ui-mark-all">Mark all read</button>
+    </div>
+    <div id="ui-interactive-warning" class="ui-banner ui-banner-warn" role="status" hidden></div>
+    <div class="ui-focusbar">
+      <span class="ui-chip ui-focus-chip" data-focus-chip hidden>Focus: <span data-focus-label></span> <button type="button" class="ui-focus-clear" data-act="focus-clear" aria-label="Clear focus">&times;</button></span>
+      <select id="ui-focus-select" aria-label="Focus on a project"><option value="">All projects</option></select>
+      <button type="button" class="ui-btn ui-btn-warn" id="ui-round-open" data-count="0" hidden>Answer round (0)</button>
+    </div>
     <div class="ui-filters" role="tablist" aria-label="Filter sessions">
       <button type="button" class="ui-filter is-on" data-filter="all">All <b id="ui-n-all"><?= (int)$counts['total'] ?></b></button>
       <button type="button" class="ui-filter" data-filter="blocked">Needs input <b id="ui-n-blocked"><?= (int)$counts['blocked'] ?></b></button>
@@ -40,7 +54,12 @@
       <select id="ui-agent-filter" aria-label="Filter by agent"><option value="">All agents</option></select>
       <select id="ui-profile-filter" aria-label="Filter by profile"><option value="">All profiles</option></select>
     </div>
-    <div id="ui-sessions" class="ui-stack"><?= $sessionsHtml ?></div>
+    <div id="ui-cards">
+      <div id="ui-sessions" class="ui-stack"><?= $sessionsHtml ?></div>
+      <div id="ui-inbox" class="ui-groups" hidden></div>
+      <div id="ui-lanes" class="ui-lanes" hidden></div>
+      <div id="ui-pool" hidden></div>
+    </div>
     <p id="ui-filter-empty" class="ui-muted ui-center" hidden>Nothing matches this filter.</p>
     <div id="ui-bare"><?= $bareHtml ?></div>
     <details id="ui-wakes" class="ui-card ui-card-flat ui-col ui-fold" hidden><summary class="ui-section-title">Scheduled wake-ups (<span id="ui-wakes-n">0</span>)</summary><div id="ui-wakes-body" class="ui-stack"></div></details>
@@ -124,6 +143,7 @@
 <dialog id="ui-new-dialog" class="ui-sheet">
   <form method="dialog" id="ui-new-form" class="ui-sheet-body">
     <div class="ui-sheet-head"><h2>New session</h2><button type="button" class="ui-icon-btn" data-close aria-label="Close">&times;</button></div>
+    <div id="ui-new-interactive-warning" class="ui-banner ui-banner-warn" role="status" hidden></div>
 
     <label class="ui-field">Agent
       <select id="ui-new-agent" name="agent">
@@ -182,6 +202,9 @@
   </div>
 </dialog>
 
+<?= $this->insert('ui/round-dialog') ?>
+<?= $this->insert('ui/context-dialog') ?>
+
 <div id="ui-toast" class="ui-toast" role="status" aria-live="polite" hidden></div>
 </div>
 
@@ -190,4 +213,5 @@
 <script src="<?= \App\Assets::versioned_url('/js/ui-flow.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-wakes.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-voice.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-inbox.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui.js') ?>"></script>

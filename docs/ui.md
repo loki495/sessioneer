@@ -74,12 +74,12 @@ The page and its poll (`/fragment`, every 3s by default, paused while the tab
 is hidden) call the host agent's `list` action. The poll
 leaves the list alone while a card menu is open. Existing endpoints are reused
 as they are: `/session_star.php`, `/session_rename.php`, `/session_tags.php`, `/answer_prompt.php`,
-`/browse.php`, `/create_folder.php`, `/session_list_models.php`,
+`/session_seen.php` (`session`; marks the newest transcript line seen), `/session_summary.php` (`session`; the on-demand summary), `/browse.php`, `/create_folder.php`, `/session_list_models.php`,
 `/session_list_claude_profiles.php`, `/search_sessions.php`, `/quota.php`.
 
 `POST /action` is the JSON action endpoint. It takes
 `action` = `new`, `resume`, `switch_runtime`, `take_over`, `take_over_confirm`, `kill`, `kill_bare`, `cleanup`,
-`install_hook`, `set_push_timer_interval`, `flow_rotate`, `flow_rotate_request`, `flow_continuation`, `flow_continue_rotate`, `flow_judge`, `flow_offer_dismiss`, `wake` or `wake_cancel`, plus `csrf_token`, and answers `{ok, message, redirect?}`. `wake_cancel` (`job`) removes one scheduled wake-up through the host agent's `launch_wake_cancel`; `GET /wakes` lists them (`session`, `compact=1`) or, with `job`, returns one full prompt. `take_over` (a
+`install_hook`, `set_push_timer_interval`, `flow_rotate`, `flow_rotate_request`, `flow_continuation`, `flow_continue_rotate`, `flow_judge`, `flow_offer_dismiss`, `wake`, `wake_cancel`, `mark_all_seen` or `ask_context`, plus `csrf_token`, and answers `{ok, message, redirect?}`. `wake_cancel` (`job`) removes one scheduled wake-up through the host agent's `launch_wake_cancel`; `GET /wakes` lists them (`session`, `compact=1`) or, with `job`, returns one full prompt. `take_over` (a
 bare process) answers with a redirect to the new headless session, or
 `{needs_choice, pid, workdir, candidates, suggested_agent_session_id}` when the process
 could not be identified (nothing is stopped yet); the page then shows a picker and posts
@@ -145,9 +145,128 @@ tap. A failed action shows its message inside the band and removes the message a
 resumes; a started receiver opens its new session, and a dismissed offer takes its band away. The thresholds are
 in [cli.md](cli.md#context-quotas-and-rotation).
 
+## Dashboard views
+
+The Sessions tab has a three-way toggle: **Inbox** (the default), **Projects** and **List**. The device remembers
+the choice and each section's open or closed state. The tag, agent and account filters, **Show worker sessions**,
+**Hide idle unstarred** and the project focus apply to all three views. The host agent classifies every row (see the
+Inbox boundary in `CLAUDE.md`); the page only places the server-rendered cards, so the three views share one poll and
+one render path.
+
+**Inbox** has one section per non-empty bucket, titled `<label> (N)`, in this order:
+
+1. **Needs you**: a pending prompt, or an idle session whose status line starts with `Waiting on Andres:`. Oldest
+   wait first.
+2. **Running**: working sessions. Starts collapsed.
+3. **Problems**: a turn error or an exhausted quota.
+4. **Waiting**: a status line `Waiting on other work:`, a live waiting-on entry, a pending wake-up, or a flow decision
+   of `PARK` or `WAIT`.
+5. **Ready for you**: a status line that says the work is done, safe to archive or can continue in this or a different
+   session, or a flow decision of `ROTATE`.
+6. **Idle**: everything else. Starts collapsed.
+
+A session lands in the first bucket that matches, so a working session is **Running** even when its status line
+still says it waits on you. Every section except **Needs you** sorts newest activity first. Worker sessions are not
+nested under their parent in Inbox or Projects; a card shows a "spawned by" line instead. **Hide idle unstarred**
+hides only unstarred cards in the **Idle** bucket here.
+
+**Projects** has one lane per project, sorted by label without regard to case. Inside a lane, cards sort by bucket
+order, then as in the Inbox. The lane header shows `<label> (N)` and `N need you` when that count is not zero. A
+project is the text after `project ` in the session's first tag that starts with it (the tag `project breach check`
+gives `breach check`), otherwise the last segment of the working directory, otherwise `other`.
+
+**List** is the flat list with **All**, **Needs input**, **Working** and **Idle**. Its **Needs input** filter still
+means a pending prompt.
+
+Each project has one of eight fixed colors, chosen from a hash of its name, shown as a stripe on the card, on the
+project chip and on the lane header. The palette is readable in the light and dark themes.
+
+**Project focus.** Choosing a project from the focus menu, or tapping a card's project chip, shows only that
+project's cards in every view. A removable **Focus: <label>** chip shows the state. The device remembers it.
+
+**Width.** From 900 px up the dashboard uses the full width (capped at 2000 px). Each Inbox section lays its cards out
+in columns at least 340 px wide, and Projects lanes sit side by side in columns at least 300 px wide with horizontal
+scroll. Below 900 px everything is one column and lanes are collapsible sections.
+
+**Interactive warning.** When more than the limit (default 3, `INBOX_INTERACTIVE_LIMIT`) of non-worker sessions are
+in **Needs you**, **Running**, **Ready for you** or **Problems**, a banner reads "N interactive sessions. Past L is
+hard to keep in mind: finish or park one." The New Session sheet shows the same line. The tab badge, the page title
+prefix and the subtitle count **Needs you** sessions.
+
+### Card content
+
+On top of the usual card:
+
+- A project chip and color stripe. An unread card shows a dot before its bold title.
+- One state line: the recorded "now" when set, else the status line, else the usual preview.
+- Fact chips when the session recorded them: `task N` (a link that opens in a new tab when `TASK_URL_TEMPLATE` is set,
+  with `{id}` replaced), the last commit's short SHA (its subject is the tooltip) and the last test result.
+- "Since you looked: " followed by the names that changed (goal, status line, now, decisions, commit, tests) when you
+  have viewed the session before.
+- On **Needs you** cards: "waiting 2 h" and, when other sessions wait on this one, "blocks 2", plus a **More context**
+  button.
+- **Mark read** in the card menu, and **Mark all read** in the Sessions toolbar next to the view buttons (Inbox and
+  Projects only).
+
+Answer buttons, folder trust, multi-question prompts and read-only behavior on the card are unchanged.
+
+### Read state
+
+A card is unread when the newest transcript entry is not yours and either you have never viewed the session or its
+activity is newer than your last view. The server stores the read state, so every device shares it. **Mark read** and
+**Mark all read** record the newest transcript line the host sees on a fresh listing; the page never sends a line
+number. Rows older than 90 days are pruned when a mark is written.
+
+The wait time on a **Needs you** card is the time the host first saw that prompt (a prompt's request id, or a hash of
+its text and options when it has none). The host records it on every dashboard poll and every push-check timer tick,
+so with no dashboard open the time is accurate to the timer interval. A narrowed listing (a tag filter) records
+nothing.
+
+### Answer round
+
+**Answer round (N)** appears above the Inbox and Projects views when N visible **Needs you** cards exist (after
+filters and focus). It opens a full-screen sheet over a snapshot of those sessions in Inbox order and shows "k of N".
+
+Each step fetches that session's detail again before it draws. A session that no longer needs you shows "Already
+handled" and the round moves on after about 1.5 s. A step shows the headline, project, goal, now, decisions, last
+commit, last test, waiting time and blocks, then one of:
+
+- For a pending prompt with options in a writable headless session: one button per option, posted to
+  `/answer_prompt.php` with `expected_label` and, when the detail has one, `expected_request_id`. **Type something**
+  opens a text box answered through the same endpoint.
+- For folder trust, a multi-question prompt, a prompt with no options or a terminal session: **Open session to
+  answer**, a link to the session page.
+- For a status-line wait: the status line, the newest agent message (plain text, up to 2000 characters) and a reply
+  box sent through `/session_send.php` with **Send**.
+
+Every step has **Skip**, **More context**, **Open session** and **Close**. An answer or reply moves to the next step.
+A refused answer (the prompt changed or the request id no longer matches) shows the host's message and fetches the
+step again. After the last step the sheet shows "All caught up", closes and refreshes the dashboard.
+
+### More context
+
+**More context** opens a sheet with up to three separate parts, in this order. A part with nothing to show is not
+drawn.
+
+1. **Recorded facts**, shown at once with no model call: goal and task, now, status line, decisions, last commit, last
+   test and the waiting time, each with its relative time.
+2. **Summary**, labelled "Summary by <model>, may be wrong" with the time it was generated. Nothing runs until you tap
+   **Summarize**. The host reads the last 40 user and agent text entries (no tool output), redacts secret-shaped text,
+   adds the pending question and the recorded goal, and makes one model call on your own login with no tools, no MCP
+   servers and no API key. The result is plain text of at most five lines. It is cached per conversation, transcript
+   length and prompt version, so a repeat tap on an unchanged transcript costs nothing. A failure shows the host's
+   reason (disabled, busy, unavailable, timeout, failed) and caches nothing. `INBOX_SUMMARY_ENABLED=0` hides the button.
+3. **Ask the session**, only for a **Needs you** status-line wait in a writable headless session. It sends one message
+   asking the session to explain its question in at most five lines and take no other action; the session spends a
+   turn of its own model. The host re-checks on a fresh listing that the session is idle with no pending prompt, and
+   sends nothing otherwise. It is not offered for a pending prompt, because typed text could select an option in a
+   terminal and would only queue behind the tool call in a headless session.
+
+No timer or poll ever starts a summary or a question.
+
 ## Dashboard coverage
 
-Covered: live session list with status/agent/account/runtime/worker/starred
+Covered: Inbox, Projects and List views with project focus, read state, the answer round and More context (see Dashboard views), live session list with status/agent/account/runtime/worker/starred
 state and ordering, needs-input / working / idle filters, an agent and an
 account select beside the tag filter, one-tap answers to
 single-question prompts, star, rename, kill, take over a terminal session as headless, new session (agent, account, model, starting mode, task
@@ -378,6 +497,12 @@ archived ones in the archived page).
 Reasoning text: the toggle re-fetches the transcript with `include_thinking`.
 Claude Code writes empty reasoning blocks for models that do not persist it, so
 the toggle shows nothing for them.
+
+### Read state and More context on the session page
+
+The page marks its session seen after its first render and again on a detail poll when the newest transcript line
+changed, at most once every 20 s and only while the page is visible. The archived page does not. A pending prompt
+shows a **More context** button that opens the same sheet as the dashboard.
 
 ### Session page coverage
 

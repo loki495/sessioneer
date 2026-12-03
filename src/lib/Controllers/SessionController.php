@@ -335,16 +335,44 @@ class SessionController extends Controller
         $option = (int)($_POST['option'] ?? 0);
         $expectedLabel = trim((string)($_POST['expected_label'] ?? ''));
         $text = trim((string)($_POST['text'] ?? ''));
+        $requestId = is_string($_POST['expected_request_id'] ?? null) ? trim($_POST['expected_request_id']) : '';
 
         // A free-text reply (the "Type something." option) needs the typed
         // text staged and submitted alongside the option - see
         // SessionService::answer_prompt_with_text() in host-agent/lib/.
         // Every other option just sends the bare numbered choice.
         if ($text !== '') {
-            echo json_encode(AgentClient::agent_call(['action' => 'answer_prompt_with_text', 'session' => $sessionName, 'option' => $option, 'text' => $text]));
+            $request = ['action' => 'answer_prompt_with_text', 'session' => $sessionName, 'option' => $option, 'text' => $text];
         } else {
-            echo json_encode(AgentClient::agent_call(['action' => 'answer_prompt', 'session' => $sessionName, 'option' => $option, 'expected_label' => $expectedLabel]));
+            $request = ['action' => 'answer_prompt', 'session' => $sessionName, 'option' => $option, 'expected_label' => $expectedLabel];
         }
+
+        if ($requestId !== '') {
+            $request['expected_request_id'] = $requestId;
+        }
+
+        echo json_encode(AgentClient::agent_call($request));
+    }
+
+    /** POST-only: the page names only the session; the host resolves the conversation and newest line itself. */
+    public function seen(): void
+    {
+        $this->require_post_json();
+
+        echo json_encode(AgentClient::agent_call(['action' => 'mark_seen', 'session' => $this->post_session()]));
+    }
+
+    /** POST-only: runs one model call on the host, so the host's own timeout (45 s) bounds it. */
+    public function summary(): void
+    {
+        $this->require_post_json();
+
+        echo json_encode(AgentClient::agent_call(['action' => 'session_summary', 'session' => $this->post_session()]));
+    }
+
+    private function post_session(): string
+    {
+        return is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '';
     }
 
     /**

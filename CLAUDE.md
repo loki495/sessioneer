@@ -325,6 +325,21 @@ Docker-spawned, makes that impossible by construction — not by convention.
    section (service, spawn guard, credential, version, capacity, quota
    freshness).
 
+   The dashboard Inbox is classified on the host, never in JS or by a model:
+   `InboxService::annotate()` adds `record`, `seen` and `inbox` to every `list` row
+   in the `dispatch_action` wrapper, after `sessioneer_with_flow`; `session_detail`
+   gets the same keys read-only (`annotate_detail`, no wait-time writes). Prompt wait
+   times are observed by `InboxWaitStore::observe()` from the unfiltered list (never a
+   `tag_filter` one) and by the push-check tick, whether or not Web Push is
+   configured. State lives in the `session_seen`, `inbox_waiting` and
+   `session_summary` tables of the sessions database. No model call happens
+   without a tap: the on-demand summary (`SessionSummaryService`) and
+   `ask_context` run only from a button. The summary runs through `OneShotModel`
+   (`claude -p`, `--setting-sources project`, tools and MCP off, API-key env
+   removed, redacted prompt on stdin, `timeout -k`), shared with `CloseCallJudge`.
+   Config keys `INBOX_*` and `TASK_URL_TEMPLATE` belong in `host-agent/.env.example`.
+   See docs/ui.md, "Dashboard views".
+
    `bin/sessioneer` (docs/cli.md) is a second socket client besides the web
    container: it sends the `launch`, `launch_kill`, `launch_list`, `launch_send`, `launch_peers`, `launch_show`, `launch_answer`, `launch_interrupt`, `launch_bare` and `launch_take_over` actions (the last five are `HostAgent\Launch\SessionControl`, agent-independent: they resolve a session name or conversation id and run the dashboard's own detail, answer, escape and `BareProcessService` code; peer messaging: the host agent stamps the sender from `SESSIONEER_SELF`, which every spawned session carries, or from `CODEX_THREAD_ID` in a Codex session), which `HostAgent\Launch\
    LaunchService` routes to a per-agent `SessionLauncher` (the interface
