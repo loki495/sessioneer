@@ -182,7 +182,34 @@ foreach (['API_KEY="hunter2hunter2"', 'Authorization: Bearer abc.def-ghi', 'http
     assert_true(str_contains($clean, 'before') && str_contains($clean, 'after') && !preg_match('/hunter2|pa55word|abc\.def/', $clean), 'redact removes: ' . $secret);
 }
 assert_equal('plain words stay', CloseCallJudge::redact('plain words stay'), 'redact leaves ordinary text');
+foreach (['Authorization: Basic dXNlcjpwYXNz' => 'dXNlcjpwYXNz', 'authorization: basic Zm9vOmJhcg==' => 'Zm9vOmJhcg==', 'Authorization: token abc123def' => 'abc123def', 'Authorization: Token ghs1x2y3z' => 'ghs1x2y3z'] as $header => $credential) {
+    $clean = CloseCallJudge::redact('before ' . $header . ' after');
+    assert_true(!str_contains($clean, $credential) && str_contains($clean, 'before') && str_contains($clean, 'after'), 'redact removes the credential, not only the keyword (Contract 14.3): ' . $header);
+}
 assert_true(is_callable([CloseCallJudge::class, 'run_process_runner']), 'run_process_runner is still the default runner');
+
+echo "CloseCallJudge::run_process_runner for claude: the shared one-shot runner (Contract 14.1, 14.2)\n";
+$bin = $dir . '/judge-bin';
+mkdir($bin, 0700, true);
+copy(__DIR__ . '/fixtures/fake_summary_claude', $bin . '/claude');
+chmod($bin . '/claude', 0700);
+putenv('CLAUDE_BIN=' . $bin . '/claude');
+$answer = CloseCallJudge::run_process_runner(['agent' => 'claude', 'profile' => null, 'model' => 'haiku'], 'JUDGEPROMPTMARKER');
+putenv('CLAUDE_BIN=/fake/claude');
+$made = array_values(array_filter(array_map(static fn (string $line): array => (array)json_decode($line, true), @file($bin . '/summary-calls.jsonl', FILE_IGNORE_NEW_LINES) ?: [])));
+assert_equal("Canned summary line one\nCanned summary line two\n", $answer, 'the binary\'s answer comes back');
+assert_equal(1, count($made), 'the binary ran once');
+$argv = $made[0]['argv'] ?? [];
+$at = array_search('--setting-sources', $argv, true);
+assert_true($at !== false && ($argv[(int)$at + 1] ?? null) === 'project', 'argv has --setting-sources project, so no user settings, hooks or apiKeyHelper load');
+assert_true(in_array('-p', $argv, true) && in_array('--strict-mcp-config', $argv, true) && in_array('--no-session-persistence', $argv, true), 'next to the existing one-shot flags');
+assert_contains('JUDGEPROMPTMARKER', (string)($made[0]['stdin'] ?? ''), 'the prompt arrives on stdin');
+assert_equal([], $made[0]['cwd_entries'] ?? 'x', 'it runs in an empty scratch directory');
+if (is_dir('/proc/self')) {
+    $parent = array_values((array)($made[0]['parent'] ?? []));
+    assert_equal(['timeout', '-k', '5'], array_slice($parent, 0, 3), 'the command starts timeout -k 5');
+    assert_true(isset($parent[3]) && ctype_digit((string)$parent[3]) && (int)$parent[3] > 0, 'followed by the time limit in seconds');
+}
 
 echo "ok\n";
 test_exit();

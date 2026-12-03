@@ -147,27 +147,81 @@ class UiView extends View
         return $choices;
     }
 
+    /** Bucket names that count as interactive (Contract 4): sessions Andres has to keep in mind. */
+    private const INTERACTIVE_BUCKETS = ['needs_you', 'running', 'your_move', 'problem'];
+
     /**
+     * `blocked`, `working` and `idle` keep their old status meaning (the List view's filters); `needs_you` and
+     * `interactive` come from the host's inbox classification, so a host that does not annotate rows keeps the
+     * old four keys.
+     *
      * @param array<int, array<string, mixed>> $sessions
-     * @return array{total:int, blocked:int, working:int, idle:int}
+     * @return array<string, int>
      */
-    public static function counts(array $sessions): array
+    public static function counts(array $sessions, int $limit = 3): array
     {
-        $counts = ['total' => count($sessions), 'blocked' => 0, 'working' => 0, 'idle' => 0];
+        $counts = ['total' => count($sessions), 'blocked' => 0, 'working' => 0, 'idle' => 0, 'needs_you' => 0, 'interactive' => 0];
 
         foreach ($sessions as $s) {
             $status = self::status_of($s);
             $counts[$status]++;
+            $bucket = self::bucket_of($s);
+
+            if ($bucket === 'needs_you') {
+                $counts['needs_you']++;
+            }
+
+            if (($s['kind'] ?? 'user') !== 'worker' && in_array($bucket, self::INTERACTIVE_BUCKETS, true)) {
+                $counts['interactive']++;
+            }
         }
 
-        return $counts;
+        if (!array_filter($sessions, static fn (array $s): bool => is_array($s['inbox'] ?? null))) {
+            return array_diff_key($counts, ['needs_you' => 1, 'interactive' => 1]);
+        }
+
+        return $counts + ['interactive_limit' => $limit];
+    }
+
+    /**
+     * A row from a host that does not annotate rows yet is classified by its status alone.
+     *
+     * @param array<string, mixed> $s
+     */
+    private static function bucket_of(array $s): string
+    {
+        $bucket = $s['inbox']['bucket'] ?? null;
+
+        return is_string($bucket) && $bucket !== '' ? $bucket : match (self::status_of($s)) {
+            'blocked' => 'needs_you',
+            'working' => 'running',
+            default => 'idle',
+        };
+    }
+
+    /**
+     * The host's `inbox_config` reply key as the page attributes need it.
+     *
+     * @param array<string, mixed> $listResult
+     * @return array{interactive_limit:int, summary_enabled:bool, task_url_template:?string}
+     */
+    public static function inbox_config(array $listResult): array
+    {
+        $config = is_array($listResult['inbox_config'] ?? null) ? $listResult['inbox_config'] : [];
+        $template = $config['task_url_template'] ?? null;
+
+        return [
+            'interactive_limit' => max(1, (int)($config['interactive_limit'] ?? 3)),
+            'summary_enabled' => ($config['summary_enabled'] ?? true) !== false,
+            'task_url_template' => is_string($template) && preg_match('#^https?://#i', $template) === 1 ? $template : null,
+        ];
     }
 
     /**
      * @param array<int, array<string, mixed>> $sessions
      * @param array<string, mixed> $resets
      */
-    public static function sessions_html(array $sessions, string $csrfToken, array $resets = []): string
+    public static function sessions_html(array $sessions, string $csrfToken, array $resets = [], ?string $taskUrl = null): string
     {
         if ($sessions === []) {
             return self::render('ui/empty', ['title' => 'No sessions yet', 'text' => 'Start one with the + button.']);
@@ -176,7 +230,7 @@ class UiView extends View
         $html = '';
 
         foreach (self::nested($sessions) as [$s, $depth]) {
-            $html .= self::card_html($s, $csrfToken, $resets, $depth);
+            $html .= self::card_html($s, $csrfToken, $resets, $depth, $taskUrl);
         }
 
         return $html;
@@ -345,7 +399,7 @@ class UiView extends View
      * @param array<string, mixed> $s
      * @param array<string, mixed> $resets
      */
-    public static function card_html(array $s, string $csrfToken, array $resets = [], int $depth = 0): string
+    public static function card_html(array $s, string $csrfToken, array $resets = [], int $depth = 0, ?string $taskUrl = null): string
     {
         $name = (string)$s['name'];
         $title = (string)($s['title'] ?? $name);
@@ -384,7 +438,73 @@ class UiView extends View
             'waiting' => self::waiting_of($s),
             'tags' => is_array($s['tags'] ?? null) ? $s['tags'] : [],
             'flowHtml' => self::flow_band_html($s, $csrfToken, 'card', $resets),
+            'inbox' => self::inbox_card($s, $taskUrl),
         ]);
+    }
+
+    /**
+     * What the card shows from the host's inbox annotation, or null for a row without one (an older host),
+     * which then renders exactly as before.
+     *
+     * @param array<string, mixed> $s
+     * @return array<string, mixed>|null
+     */
+    private static function inbox_card(array $s, ?string $taskUrl): ?array
+    {
+        if (!is_array($s['inbox'] ?? null)) {
+            return null;
+        }
+
+        $inbox = $s['inbox'];
+        $record = is_array($s['record'] ?? null) ? $s['record'] : [];
+        $value = static fn (string $field): mixed => is_array($record[$field] ?? null) ? ($record[$field]['value'] ?? null) : null;
+        $project = is_array($inbox['project'] ?? null) ? $inbox['project'] : [];
+        $key = (string)($project['key'] ?? 'other');
+        $bucket = (string)($inbox['bucket'] ?? 'idle');
+        $since = is_numeric($inbox['since'] ?? null) ? (int)$inbox['since'] : null;
+        $now = trim((string)($value('now') ?? ''));
+        $state = trim((string)($value('state') ?? ''));
+        $task = is_numeric($value('task')) ? (int)$value('task') : null;
+        $commit = is_array($value('last_commit')) ? $value('last_commit') : null;
+        $test = is_array($value('last_test')) ? $value('last_test') : null;
+        $names = ['goal' => 'goal', 'state' => 'status line', 'now' => 'now', 'decided' => 'decisions', 'last_commit' => 'commit', 'last_test' => 'tests'];
+        $changes = [];
+
+        foreach (is_array($inbox['changes'] ?? null) ? $inbox['changes'] : [] as $field) {
+            if (is_string($field) && isset($names[$field])) {
+                $changes[] = $names[$field];
+            }
+        }
+
+        return [
+            'bucket' => $bucket,
+            'since' => $since,
+            'activity' => (int)($s['activity'] ?? 0),
+            'projectKey' => $key,
+            'projectLabel' => (string)($project['label'] ?? $key),
+            'color' => crc32($key) % 8,
+            'unread' => !empty($inbox['unread']),
+            'changes' => $changes,
+            'stateLine' => $now !== '' ? $now : ($state !== '' ? $state : null),
+            'task' => $task,
+            'taskHref' => $task !== null && $taskUrl !== null ? str_replace('{id}', (string)$task, $taskUrl) : null,
+            'commitSha' => $commit !== null && is_string($commit['sha'] ?? null) ? substr($commit['sha'], 0, 7) : null,
+            'commitSubject' => $commit !== null && is_string($commit['subject'] ?? null) ? $commit['subject'] : '',
+            'testOk' => $test !== null ? !empty($test['ok']) : null,
+            'waiting' => $bucket === 'needs_you' && $since !== null ? self::duration(time() - $since) : null,
+            'blocks' => (int)($inbox['blocks'] ?? 0),
+        ];
+    }
+
+    /** "5 min", "2 h", "3 d": coarse on purpose, the card is polled and re-rendered anyway. */
+    private static function duration(int $seconds): string
+    {
+        return match (true) {
+            $seconds < 60 => 'under 1 min',
+            $seconds < 3600 => intdiv($seconds, 60) . ' min',
+            $seconds < 86400 => intdiv($seconds, 3600) . ' h',
+            default => intdiv($seconds, 86400) . ' d',
+        };
     }
 
     /**

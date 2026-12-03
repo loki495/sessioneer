@@ -158,6 +158,24 @@ class SqliteDb
                 dismissed_at INTEGER,
                 launched_at INTEGER
             );
+            CREATE TABLE IF NOT EXISTS session_seen (
+                conversation_id TEXT PRIMARY KEY,
+                seen_at INTEGER NOT NULL,
+                seen_line INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS inbox_waiting (
+                session_name TEXT PRIMARY KEY,
+                wait_key TEXT NOT NULL,
+                since INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS session_summary (
+                conversation_id TEXT PRIMARY KEY,
+                length INTEGER NOT NULL,
+                prompt_version INTEGER NOT NULL,
+                model TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                generated_at INTEGER NOT NULL
+            );
             SQL;
     }
 

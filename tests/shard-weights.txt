@@ -150,3 +150,12 @@ test_session_state_codex_hook.php 2
 test_session_state_show.php 1
 test_session_state_store.php 1
 test_session_state_review_regressions.php 3
+test_inbox_actions.php 6
+test_inbox_ask_context.php 25
+test_inbox_classify.php 2
+test_inbox_list.php 12
+test_inbox_stores.php 3
+test_inbox_web.php 12
+test_session_summary.php 3
+test_ui_inbox_browser.php 90
+test_ui_inbox_round_browser.php 120

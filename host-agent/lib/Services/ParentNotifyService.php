@@ -29,7 +29,6 @@ class ParentNotifyService
     private const MAX_HOPS = 10;
     private const MAX_DETAIL = 300;
     private const PREFIX = 'Automatic notice from Sessioneer (not written by the child): ';
-    public const STATUS_LINE = '/Safe to archive this session\.|Continue in this session:|Continue in a different session:|Waiting on (Andres|other work):|All planned work is done\./';
 
     public static function enabled(): bool
     {
@@ -367,7 +366,7 @@ class ParentNotifyService
         }
         $lines = array_values(array_filter(preg_split('/\r?\n/', implode("\n", $texts)) ?: [], static fn (string $l): bool => trim($l) !== ''));
         foreach (array_reverse(array_slice($lines, -3)) as $line) {
-            if (preg_match(self::STATUS_LINE, $line) === 1) {
+            if (preg_match(StatusLine::pattern(), $line) === 1) {
                 return trim($line);
             }
         }

@@ -9,6 +9,9 @@
 
   var csrf = app.getAttribute('data-csrf');
   var sessionsEl = document.getElementById('ui-sessions');
+  var inboxEl = document.getElementById('ui-inbox');
+  var lanesEl = document.getElementById('ui-lanes');
+  var poolEl = document.getElementById('ui-pool');
   var bareEl = document.getElementById('ui-bare');
 
   // ---- storage (a private-mode Safari throws on access) ----
@@ -25,8 +28,15 @@
     pollMs: parseInt(load('v2-poll', '3000'), 10) || 3000,
     showWorkers: load('v2-show-workers', '0') === '1',
     hideIdle: load('v2-hide-idle', '0') === '1',
+    view: load('v2-inbox-view', 'inbox'),
+    focus: readJson(load('v2-inbox-focus', ''), null),
+    open: readJson(load('v2-inbox-open', ''), {}),
     counts: null
   };
+
+  function readJson(text, fallback) {
+    try { var v = JSON.parse(text); return v && typeof v === 'object' ? v : fallback; } catch (e) { return fallback; }
+  }
 
   // ---- helpers ----
   function $(sel, root) { return (root || document).querySelector(sel); }
@@ -88,6 +98,7 @@
     $all('.ui-tab').forEach(function (t) { t.classList.toggle('is-on', t.getAttribute('data-tab') === name); });
     var fab = document.getElementById('ui-new');
     if (fab) { fab.hidden = name !== 'sessions'; }
+    $('.ui-main').classList.toggle('ui-main-wide', name === 'sessions');
     window.scrollTo(0, 0);
     if (name === 'archived' && !archivedState.loaded) { loadArchivedPage(true); }
     if (name === 'status') { loadQuota(); loadHealth(); }
@@ -144,32 +155,220 @@
   filterGroups.archived.agent.setAttribute('data-key', FILTER_AGENT_KEY);
   filterGroups.archived.profile.setAttribute('data-key', FILTER_PROFILE_KEY);
 
+  // ---- the three views of the Sessions tab ----
+  // The server renders every card in List order into #ui-sessions; the Inbox and Projects views are the same card
+  // nodes moved into groups built here, so one render path serves all three and nothing is classified in JS.
+  var BUCKETS = [
+    { key: 'needs_you', label: 'Needs you', open: true },
+    { key: 'running', label: 'Running', open: false },
+    { key: 'problem', label: 'Problems', open: true },
+    { key: 'waiting', label: 'Waiting', open: true },
+    { key: 'your_move', label: 'Ready for you', open: true },
+    { key: 'idle', label: 'Idle', open: false }
+  ];
+
+  function allCards() { return $all('#ui-cards .ui-card[data-session]'); }
+  function numAttr(card, name) { var v = parseInt(card.getAttribute(name), 10); return isNaN(v) ? 0 : v; }
+  function bucketRank(card) {
+    for (var i = 0; i < BUCKETS.length; i++) { if (BUCKETS[i].key === card.getAttribute('data-bucket')) { return i; } }
+    return BUCKETS.length;
+  }
+  function annotated() { return !!$('#ui-cards .ui-card[data-bucket]'); }
+  function currentView() { return annotated() && ['inbox', 'projects', 'list'].indexOf(state.view) !== -1 ? state.view : 'list'; }
+
+  // Needs-you cards: longest wait first. Everything else: newest activity first. Ties keep the server order.
+  function inboxOrder(a, b) {
+    var rank = bucketRank(a) - bucketRank(b);
+    if (rank) { return rank; }
+    var diff;
+    if (a.getAttribute('data-bucket') === 'needs_you') {
+      diff = (numAttr(a, 'data-since') || numAttr(a, 'data-activity')) - (numAttr(b, 'data-since') || numAttr(b, 'data-activity'));
+    } else {
+      diff = numAttr(b, 'data-activity') - numAttr(a, 'data-activity');
+    }
+    return diff || a._ord - b._ord;
+  }
+
+  function isOpen(key, fallback) { return state.open.hasOwnProperty(key) ? !!state.open[key] : fallback; }
+
+  function groupHead(title, extra) {
+    var head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'ui-group-head';
+    head.setAttribute('data-toggle', '');
+    var t = document.createElement('span');
+    t.className = 'ui-group-title';
+    t.textContent = title;
+    head.appendChild(t);
+    if (extra) {
+      head.appendChild(document.createTextNode(' '));
+      var x = document.createElement('span');
+      x.className = 'ui-lane-needs';
+      x.textContent = extra;
+      head.appendChild(x);
+    }
+    return head;
+  }
+
+  function buildGroup(cls, head, cards, open, key) {
+    var group = document.createElement('section');
+    group.className = cls;
+    group.setAttribute('data-open-key', key);
+    group.appendChild(head);
+    var body = document.createElement('div');
+    body.className = 'ui-group-body';
+    body.hidden = !open;
+    cards.forEach(function (c) { body.appendChild(c); });
+    group.appendChild(body);
+    head.setAttribute('aria-expanded', open ? 'true' : 'false');
+    return group;
+  }
+
+  function buildInbox(cards) {
+    inboxEl.textContent = '';
+    BUCKETS.forEach(function (b) {
+      var list = cards.filter(function (c) { return c.getAttribute('data-bucket') === b.key; }).sort(inboxOrder);
+      if (!list.length) { return; }
+      var group = buildGroup('ui-group', groupHead(b.label + ' (' + list.length + ')'), list, isOpen('s:' + b.key, b.open), 's:' + b.key);
+      group.setAttribute('data-inbox-section', b.key);
+      group.setAttribute('data-count', String(list.length));
+      inboxEl.appendChild(group);
+    });
+  }
+
+  function buildLanes(cards) {
+    lanesEl.textContent = '';
+    var byKey = {};
+    var keys = [];
+    cards.forEach(function (c) {
+      var k = c.getAttribute('data-project');
+      if (!byKey[k]) { byKey[k] = []; keys.push(k); }
+      byKey[k].push(c);
+    });
+    keys.sort(function (a, b) {
+      var la = byKey[a][0].getAttribute('data-project-label').toLowerCase();
+      var lb = byKey[b][0].getAttribute('data-project-label').toLowerCase();
+      return la < lb ? -1 : (la > lb ? 1 : 0);
+    });
+    keys.forEach(function (k) {
+      var list = byKey[k].sort(inboxOrder);
+      var needs = list.filter(function (c) { return c.getAttribute('data-bucket') === 'needs_you'; }).length;
+      var label = list[0].getAttribute('data-project-label');
+      var group = buildGroup('ui-lane', groupHead(label + ' (' + list.length + ')', needs ? needs + ' need you' : ''), list, isOpen('l:' + k, true), 'l:' + k);
+      group.setAttribute('data-lane', k);
+      group.setAttribute('data-count', String(list.length));
+      group.setAttribute('data-needs', String(needs));
+      group.setAttribute('data-color', list[0].getAttribute('data-color'));
+      lanesEl.appendChild(group);
+    });
+  }
+
+  function placeInOrder(container, nodes) {
+    nodes.forEach(function (node, i) {
+      if (container.children[i] !== node) { container.insertBefore(node, container.children[i] || null); }
+    });
+  }
+
+  // Draws the active view from the cards' current hidden flags.
+  function layout() {
+    var view = currentView();
+    var cards = allCards().sort(function (a, b) { return a._ord - b._ord; });
+    var shown = cards.filter(function (c) { return !c.hidden; });
+    var hasDepth = annotated();
+    // Only the Inbox and Projects views flatten the hierarchy; a host without annotations keeps the server's classes.
+    if (hasDepth) {
+      cards.forEach(function (c) {
+        var depth = numAttr(c, 'data-depth');
+        [1, 2, 3].forEach(function (n) { c.classList.toggle('ui-depth-' + n, view === 'list' && depth === n); });
+        c.classList.toggle('ui-card-child', view === 'list' && depth > 0);
+      });
+    }
+    sessionsEl.hidden = view !== 'list';
+    inboxEl.hidden = view !== 'inbox';
+    lanesEl.hidden = view !== 'projects';
+    if (view === 'list') {
+      inboxEl.textContent = '';
+      lanesEl.textContent = '';
+      placeInOrder(sessionsEl, cards);
+    } else {
+      cards.filter(function (c) { return c.hidden; }).forEach(function (c) { poolEl.appendChild(c); });
+      if (view === 'inbox') { lanesEl.textContent = ''; buildInbox(shown); } else { inboxEl.textContent = ''; buildLanes(shown); }
+    }
+    syncChrome(view, cards);
+  }
+
+  function needsCards() {
+    return allCards().filter(function (c) { return !c.hidden && c.getAttribute('data-bucket') === 'needs_you'; }).sort(inboxOrder);
+  }
+
+  function syncChrome(view, cards) {
+    var on = annotated();
+    document.getElementById('ui-toolbar').hidden = !on;
+    $all('[data-view]').forEach(function (b) {
+      var is = b.getAttribute('data-view') === view;
+      b.classList.toggle('is-on', is);
+      b.setAttribute('aria-pressed', is ? 'true' : 'false');
+    });
+    document.getElementById('ui-mark-all').hidden = view === 'list';
+    $('.ui-filters').hidden = view !== 'list';
+    var n = needsCards().length;
+    var round = document.getElementById('ui-round-open');
+    round.setAttribute('data-count', String(n));
+    round.textContent = 'Answer round (' + n + ')';
+    round.hidden = view === 'list' || n === 0;
+    var chip = $('[data-focus-chip]');
+    chip.hidden = !state.focus;
+    if (state.focus) { $('[data-focus-label]', chip).textContent = state.focus.label; }
+    var select = document.getElementById('ui-focus-select');
+    var projects = {};
+    cards.forEach(function (c) { projects[c.getAttribute('data-project')] = c.getAttribute('data-project-label'); });
+    var sig = Object.keys(projects).sort().join('|');
+    if (select.getAttribute('data-options') !== sig) {
+      select.textContent = '';
+      select.appendChild(new Option('All projects', ''));
+      Object.keys(projects).sort().forEach(function (k) { select.appendChild(new Option(projects[k], k)); });
+      select.setAttribute('data-options', sig);
+    }
+    select.value = state.focus ? state.focus.key : '';
+    select.hidden = !on;
+  }
+
+  function setFocus(focus) {
+    state.focus = focus;
+    save('v2-inbox-focus', focus ? JSON.stringify(focus) : '');
+    applyFilters();
+  }
+
   function applyFilters() {
     var visible = 0;
     var agentChoice = filterGroups.dashboard.agent.value;
     var profileChoice = filterGroups.dashboard.profile.value;
-    $all('.ui-card', sessionsEl).forEach(function (card) {
+    var view = currentView();
+    $all('#ui-cards .ui-card[data-session]').forEach(function (card) {
       var status = card.getAttribute('data-status');
       var selectedTag = document.getElementById('ui-tag-filter').value;
+      var idle = view === 'list' ? status === 'idle' : card.getAttribute('data-bucket') === 'idle';
       var hide = (selectedTag && (card.getAttribute('data-tags') || '').split(',').indexOf(selectedTag) === -1)
-        || (state.filter !== 'all' && status !== state.filter)
+        || (view === 'list' && state.filter !== 'all' && status !== state.filter)
         || (agentChoice && (card.getAttribute('data-agent') || '') !== agentChoice)
         || (profileChoice && (card.getAttribute('data-profile') || '') !== profileChoice)
+        || (state.focus && card.getAttribute('data-project') !== state.focus.key)
         || (!state.showWorkers && card.getAttribute('data-kind') === 'worker')
-        || (state.hideIdle && status === 'idle' && card.getAttribute('data-starred') !== '1');
-      card.hidden = hide;
+        || (state.hideIdle && idle && card.getAttribute('data-starred') !== '1');
+      card.hidden = !!hide;
       if (!hide) { visible++; }
     });
-    var hasCards = sessionsEl.querySelector('.ui-card') !== null;
+    var hasCards = !!$('#ui-cards .ui-card[data-session]');
     document.getElementById('ui-filter-empty').hidden = !hasCards || visible > 0;
     $all('.ui-filter').forEach(function (b) { b.classList.toggle('is-on', b.getAttribute('data-filter') === state.filter); });
+    layout();
   }
 
   function refreshTags() {
     var select = document.getElementById('ui-tag-filter');
     var chosen = select.value;
     var tags = [];
-    $all('.ui-card[data-tags]', sessionsEl).forEach(function (card) {
+    allCards().forEach(function (card) {
       (card.getAttribute('data-tags') || '').split(',').forEach(function (tag) {
         if (tag && tags.indexOf(tag) === -1) { tags.push(tag); }
       });
@@ -185,12 +384,12 @@
   document.getElementById('ui-tag-filter').addEventListener('change', applyFilters);
 
   function refreshFilterOptions() {
-    syncFilterGroup(filterGroups.dashboard, filterValues($all('.ui-card', sessionsEl)));
+    syncFilterGroup(filterGroups.dashboard, filterValues(allCards()));
   }
 
   function onFilterChange(key, value) {
     saveFilterChoice(key, value);
-    syncFilterGroup(filterGroups.dashboard, filterValues($all('.ui-card', sessionsEl)));
+    syncFilterGroup(filterGroups.dashboard, filterValues(allCards()));
     applyFilters();
     syncFilterGroup(filterGroups.archived, archivedFacets);
     if (archivedState.loaded) { loadArchivedPage(true); }
@@ -200,19 +399,31 @@
   filterGroups.archived.agent.addEventListener('change', function () { onFilterChange(FILTER_AGENT_KEY, this.value); });
   filterGroups.archived.profile.addEventListener('change', function () { onFilterChange(FILTER_PROFILE_KEY, this.value); });
 
+  function interactiveWarning(c) {
+    if (!(c.interactive > c.interactive_limit)) { return ''; }
+    return c.interactive + ' interactive sessions. Past ' + c.interactive_limit + ' is hard to keep in mind: finish or park one.';
+  }
+
   function applyCounts(c) {
     state.counts = c;
     ['all:total', 'blocked:blocked', 'working:working', 'idle:idle'].forEach(function (pair) {
       var p = pair.split(':');
       document.getElementById('ui-n-' + p[0]).textContent = c[p[1]];
     });
+    var needs = typeof c.needs_you === 'number' ? c.needs_you : c.blocked;
     var badge = document.getElementById('ui-tab-badge');
-    badge.hidden = c.blocked === 0;
-    badge.textContent = c.blocked;
+    badge.hidden = needs === 0;
+    badge.textContent = needs;
     var sub = c.total + (c.total === 1 ? ' session' : ' sessions');
-    if (c.blocked) { sub += ' · ' + c.blocked + ' need' + (c.blocked === 1 ? 's' : '') + ' input'; }
+    if (needs) { sub += ' · ' + needs + ' need' + (needs === 1 ? 's' : '') + ' input'; }
     document.getElementById('ui-subtitle').textContent = sub;
-    document.title = (c.blocked ? '(' + c.blocked + ') ' : '') + 'Sessioneer';
+    document.title = (needs ? '(' + needs + ') ' : '') + 'Sessioneer';
+    var warning = interactiveWarning(c);
+    ['ui-interactive-warning', 'ui-new-interactive-warning'].forEach(function (id) {
+      var el = document.getElementById(id);
+      el.textContent = warning;
+      el.hidden = warning === '';
+    });
   }
 
   // ---- polling ----
@@ -232,9 +443,14 @@
         // An open menu, a band with a request in flight, or a band error still being read would be
         // destroyed by the swap (ui-flow.js removes its error after a few seconds, so the list resumes).
         var key = data.sessions_html + '\u0000' + data.bare_html;
-        if (key === lastHtml || sessionsEl.querySelector('.ui-menu[open], .ui-flow-error, [data-flow-host][data-busy]')) { return; }
+        if (key === lastHtml || $('#ui-cards .ui-menu[open], #ui-cards .ui-flow-error, #ui-cards [data-flow-host][data-busy], #ui-round-dialog[open], #ui-context-dialog[open]')) { return; }
         lastHtml = key;
+        // The previous render's cards may sit in Inbox groups or the pool: clear them all, then re-place.
+        inboxEl.textContent = '';
+        lanesEl.textContent = '';
+        poolEl.textContent = '';
         sessionsEl.innerHTML = data.sessions_html;
+        $all('.ui-card[data-session]', sessionsEl).forEach(function (c, i) { c._ord = i; });
         bareEl.innerHTML = data.bare_html;
         refreshTags();
         refreshFilterOptions();
@@ -301,11 +517,46 @@
       applyFilters();
       return;
     }
+    var viewBtn = closest(e.target, '[data-view]');
+    if (viewBtn) {
+      state.view = viewBtn.getAttribute('data-view');
+      save('v2-inbox-view', state.view);
+      applyFilters();
+      return;
+    }
+    var head = closest(e.target, '.ui-group-head');
+    if (head) {
+      var group = head.parentNode;
+      var key = group.getAttribute('data-open-key');
+      var opened = group.querySelector('.ui-group-body').hidden;
+      state.open[key] = opened;
+      save('v2-inbox-open', JSON.stringify(state.open));
+      group.querySelector('.ui-group-body').hidden = !opened;
+      head.setAttribute('aria-expanded', opened ? 'true' : 'false');
+      return;
+    }
     if (closest(e.target, '[data-tab]')) { showTab(closest(e.target, '[data-tab]').getAttribute('data-tab')); return; }
     if (closest(e.target, '[data-close]')) { closest(e.target, 'dialog').close(); return; }
     if (!el) { return; }
 
     switch (el.getAttribute('data-act')) {
+      case 'focus':
+        setFocus({ key: el.getAttribute('data-project'), label: card.getAttribute('data-project-label') });
+        break;
+      case 'focus-clear':
+        setFocus(null);
+        break;
+      case 'mark-read':
+        var menu = closest(el, '.ui-menu');
+        if (menu) { menu.removeAttribute('open'); }
+        window.UiInbox.markSeen(name).then(function (res) {
+          toast(res.ok ? 'Marked read' : (res.message || 'Could not mark read'), !res.ok);
+          if (res.ok) { lastHtml = ''; poll(); }
+        });
+        break;
+      case 'mark-all-read':
+        runAction({ action: 'mark_all_seen' }, 'Marked all read');
+        break;
       case 'star':
         var on = card.getAttribute('data-starred') !== '1';
         postJson('/session_star.php', { session: name, starred: on ? '1' : '0' }).then(function (res) {
@@ -812,7 +1063,21 @@
     window.UiVoice.watch({ field: document.getElementById('ui-new-prompt'), before: document.getElementById('ui-new-mic') });
   }
 
+  document.getElementById('ui-focus-select').addEventListener('change', function () {
+    var opt = this.options[this.selectedIndex];
+    setFocus(this.value ? { key: this.value, label: opt.textContent } : null);
+  });
+
+  window.UiInbox.attach({
+    csrf: csrf,
+    toast: toast,
+    refresh: function () { lastHtml = ''; poll(); },
+    summaryEnabled: function () { return app.getAttribute('data-summary-enabled') !== '0'; },
+    needsNames: function () { return needsCards().map(function (c) { return c.getAttribute('data-session'); }); }
+  });
+
   // ---- boot ----
+  $all('.ui-card[data-session]', sessionsEl).forEach(function (c, i) { c._ord = i; });
   var bootPrefill = readNewPrefill();
   if (bootPrefill) { openNewDialog(bootPrefill); }
   // A browser-restored page (iOS PWA resume) can be hours old.
@@ -820,7 +1085,7 @@
   refreshFilterOptions();
   applyFilters();
   function chipCount(id) { return parseInt(document.getElementById('ui-n-' + id).textContent, 10) || 0; }
-  applyCounts({ total: chipCount('all'), blocked: chipCount('blocked'), working: chipCount('working'), idle: chipCount('idle') });
+  applyCounts(readJson(app.getAttribute('data-counts'), { total: chipCount('all'), blocked: chipCount('blocked'), working: chipCount('working'), idle: chipCount('idle') }));
   showTab('sessions');
   startPolling();
   poll();

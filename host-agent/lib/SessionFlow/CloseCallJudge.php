@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace HostAgent\SessionFlow;
 
-use HostAgent\Agents\ClaudeCodeAdapter;
 use HostAgent\Services\Config;
+use HostAgent\Services\OneShotModel;
 use HostAgent\Services\ProcessRunner;
 
 /**
@@ -50,34 +50,32 @@ final class CloseCallJudge
     }
 
     /**
-     * The default runner: one non-interactive turn on the user's own login. Claude runs with no tools and no MCP.
-     * Codex has no tool-off switch: it runs read-only, with no network, in an empty scratch directory, so
+     * The default runner: one non-interactive turn on the user's own login. Claude runs through OneShotModel (no tools,
+     * no MCP). Codex has no tool-off switch: it runs read-only, with no network, in an empty scratch directory, so
      * the only way out for anything it reads is its answer, which is cut to one capped line.
      *
      * @param array{agent:string,profile:?string,model:string} $candidate
      */
     public static function run_process_runner(array $candidate, string $prompt): ?string
     {
-        $bin = ['claude' => Config::claude_bin($candidate['profile']), 'codex' => Config::codex_bin()][$candidate['agent']] ?? '';
+        if ($candidate['agent'] === 'claude') {
+            try {
+                return OneShotModel::claude($candidate['model'], $candidate['profile'], $prompt, self::TIMEOUT_SECONDS);
+            } catch (\RuntimeException) {
+                return null;
+            }
+        }
+
+        $bin = $candidate['agent'] === 'codex' ? Config::codex_bin() : '';
         if ($bin === '') {
             return null;
         }
-        // An empty scratch directory: the model reads untrusted transcript text and must find nothing else to read.
         $cwd = sys_get_temp_dir() . '/sessioneer-judge-' . bin2hex(random_bytes(6));
         if (!mkdir($cwd, 0700)) {
             return null;
         }
-        $argv = match ($candidate['agent']) {
-            // env -u: an API key in the environment would bill pay-as-you-go; the config-dir rule matches ClaudeCodeAdapter::account_env().
-            'claude' => array_merge(
-                ['env', '-C', $cwd, '-u', 'ANTHROPIC_API_KEY', '-u', 'ANTHROPIC_AUTH_TOKEN'],
-                ($dir = ClaudeCodeAdapter::account_env($candidate['profile'])['CLAUDE_CONFIG_DIR']) === null ? ['-u', 'CLAUDE_CONFIG_DIR'] : ['CLAUDE_CONFIG_DIR=' . $dir],
-                [$bin, '-p', '--model', $candidate['model'], '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--disable-slash-commands'],
-            ),
-            'codex' => [$bin, 'exec', '--cd', $cwd, '--model', $candidate['model'], '-c', 'model_reasoning_effort=low', '-c', 'approval_policy="never"', '-c', 'mcp_servers={}', '--sandbox', 'read-only', '--skip-git-repo-check', '-'],
-            default => [],
-        };
-        $result = $argv === [] ? ['exit' => 1, 'stdout' => ''] : ProcessRunner::run_process(['timeout', (string) self::TIMEOUT_SECONDS, ...$argv], $prompt);
+        $argv = [$bin, 'exec', '--cd', $cwd, '--model', $candidate['model'], '-c', 'model_reasoning_effort=low', '-c', 'approval_policy="never"', '-c', 'mcp_servers={}', '--sandbox', 'read-only', '--skip-git-repo-check', '-'];
+        $result = ProcessRunner::run_process(['timeout', (string) self::TIMEOUT_SECONDS, ...$argv], $prompt);
         rmdir($cwd);
         return $result['exit'] === 0 ? $result['stdout'] : null;
     }
@@ -120,19 +118,9 @@ final class CloseCallJudge
         return self::redact(substr($text, -self::TAIL_CHARS));
     }
 
-    /** Secret-shaped text must not leave the box inside a model prompt. Broader than QuickPromptService::scrub (which is private and truncates). */
     public static function redact(string $text): string
     {
-        $rules = [
-            '/-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/s' => '[redacted key]',
-            '#://[^\s/@]+@#' => '://[redacted]@',
-            '/(?<![A-Za-z0-9])(?:token|secret|password|passwd|api[_-]?key|authorization|bearer)(?![A-Za-z0-9])["\']?\s*[=:]?\s*["\']?(?:bearer\s+)?[^\s"\']+/i' => '[redacted]',
-            '/(?<![A-Za-z0-9])[A-Za-z0-9_\-+\/.=]{24,}(?![A-Za-z0-9])/' => '[redacted]',
-        ];
-        foreach ($rules as $pattern => $replacement) {
-            $text = preg_replace($pattern, $replacement, $text) ?? '';
-        }
-        return $text;
+        return OneShotModel::redact($text);
     }
 
 }

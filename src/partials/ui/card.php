@@ -5,17 +5,20 @@
   foreach ($promptOptions as $opt) {
     if (stripos((string)$opt['label'], 'type something') !== false) { $hasFreeText = true; }
   }
+  $ib = $inbox ?? null;
 ?>
 <?php /* Whole-card tap target: the title link stretches over the card (.ui-link-cover::after); anything interactive sits above it. */ ?>
-<article class="ui-card ui-status-<?= $this->e($status) ?><?= $depth > 0 ? ' ui-card-child ui-depth-' . (int)$depth : '' ?><?= $quotaOut ? ' ui-quota-out' : '' ?>" data-tags="<?= $this->e(implode(',', $tags)) ?>" data-session="<?= $this->e($name) ?>" data-agent="<?= $this->e(strtolower($agentId)) ?>" data-agent-label="<?= $this->e($agentLabel) ?>"<?= $profile !== null ? ' data-profile="' . $this->e(strtolower($profile)) . '" data-profile-label="' . $this->e($profile) . '"' : '' ?><?= $launchedBy !== null ? ' data-parent="' . $this->e($launchedBy) . '"' : '' ?> data-status="<?= $this->e($status) ?>" data-kind="<?= $this->e($kind) ?>" data-starred="<?= $starred ? 1 : 0 ?>"<?= $quotaOut ? ' data-quota="out"' : '' ?>>
+<article class="ui-card ui-status-<?= $this->e($status) ?><?= $depth > 0 ? ' ui-card-child ui-depth-' . (int)$depth : '' ?><?= $quotaOut ? ' ui-quota-out' : '' ?>" data-tags="<?= $this->e(implode(',', $tags)) ?>" data-session="<?= $this->e($name) ?>" data-agent="<?= $this->e(strtolower($agentId)) ?>" data-agent-label="<?= $this->e($agentLabel) ?>"<?= $profile !== null ? ' data-profile="' . $this->e(strtolower($profile)) . '" data-profile-label="' . $this->e($profile) . '"' : '' ?><?= $launchedBy !== null ? ' data-parent="' . $this->e($launchedBy) . '"' : '' ?> data-status="<?= $this->e($status) ?>" data-kind="<?= $this->e($kind) ?>" data-starred="<?= $starred ? 1 : 0 ?>"<?= $quotaOut ? ' data-quota="out"' : '' ?><?php if ($ib !== null): ?> data-bucket="<?= $this->e($ib['bucket']) ?>" data-since="<?= $ib['since'] !== null ? (int)$ib['since'] : '' ?>" data-activity="<?= (int)$ib['activity'] ?>" data-project="<?= $this->e($ib['projectKey']) ?>" data-project-label="<?= $this->e($ib['projectLabel']) ?>" data-color="<?= (int)$ib['color'] ?>" data-unread="<?= $ib['unread'] ? 1 : 0 ?>" data-depth="<?= (int)$depth ?>"<?php endif ?>>
   <div class="ui-card-main">
     <div class="ui-card-head">
       <span class="ui-dot ui-dot-<?= $this->e($status) ?>" role="img" aria-label="<?= $this->e($status === 'blocked' ? 'needs input' : $status) ?>"></span>
+      <?php if ($ib !== null && $ib['unread']): ?><span class="ui-unread-dot" role="img" aria-label="unread"></span><?php endif ?>
       <a class="ui-title ui-link-cover" href="/session?session=<?= urlencode($name) ?>" data-title><?= $this->e($title) ?></a>
       <button type="button" class="ui-icon-btn ui-star<?= $starred ? ' is-on' : '' ?>" data-act="star" aria-pressed="<?= $starred ? 'true' : 'false' ?>" aria-label="<?= $starred ? 'Unstar' : 'Star' ?> session"><?= $starred ? '&#9733;' : '&#9734;' ?></button>
       <details class="ui-menu">
         <summary class="ui-icon-btn" aria-label="Session actions">&#8943;</summary>
         <div class="ui-menu-list">
+          <?php if ($ib !== null): ?><button type="button" data-act="mark-read">Mark read</button><?php endif ?>
           <button type="button" data-act="rename" data-title="<?= $this->e($title) ?>">Rename</button>
           <?php if ($readOnly && $agentId === 'claude'): ?>
             <button type="button" data-act="switch" data-runtime="headless">Take over</button>
@@ -26,6 +29,7 @@
     </div>
 
     <div class="ui-chips">
+      <?php if ($ib !== null): ?><button type="button" class="ui-chip ui-chip-project" data-act="focus" data-project="<?= $this->e($ib['projectKey']) ?>" title="Show only this project"><?= $this->e($ib['projectLabel']) ?></button><?php endif ?>
       <?php foreach ($tags as $tag): ?><span class="ui-chip ui-chip-tag"><?= $this->e($tag) ?></span><?php endforeach ?>
       <span class="ui-chip ui-agent-<?= $this->e($agentId) ?>"><?= $this->e($agentPill ?? $agentLabel) ?></span>
       <?php if ($profile !== null): ?><span class="ui-chip ui-chip-profile<?= $profile === 'Work' ? ' ui-chip-work' : '' ?>"><?= $this->e($profile) ?></span><?php endif ?>
@@ -47,6 +51,13 @@
       <?php if ($contextPct !== null): ?><span class="<?= $contextPct >= 80 ? 'ui-warn' : '' ?>">ctx <?= $contextPct ?>%</span><?php endif ?>
       <?php if ($worktree !== null): ?><span class="ui-ellipsis"><?= $this->e((string)$worktree) ?></span><?php endif ?>
     </div>
+
+    <?php if ($ib !== null && $ib['bucket'] === 'needs_you'): ?>
+      <div class="ui-meta ui-wait-line">
+        <?php if ($ib['waiting'] !== null): ?><span class="ui-warn">waiting <?= $this->e($ib['waiting']) ?></span><?php endif ?>
+        <?php if ($ib['blocks'] > 0): ?><span>blocks <?= (int)$ib['blocks'] ?></span><?php endif ?>
+      </div>
+    <?php endif ?>
 
     <?php if ($status === 'working'): ?>
       <div class="ui-thinking" aria-label="Thinking"><i></i><i></i><i></i></div>
@@ -75,8 +86,22 @@
           </div>
         <?php endif ?>
       </div>
+    <?php elseif ($ib !== null && $ib['stateLine'] !== null): ?>
+      <p class="ui-preview ui-state-line"><?= $this->e($ib['stateLine']) ?></p>
     <?php elseif ($preview !== ''): ?>
       <p class="ui-preview"><span class="ui-muted"><?= $this->e($previewRole === 'user' ? 'You' : 'Agent') ?>:</span> <?= $this->e($preview) ?></p>
+    <?php endif ?>
+
+    <?php if ($ib !== null): ?>
+      <?php if ($ib['task'] !== null || $ib['commitSha'] !== null || $ib['testOk'] !== null): ?>
+        <div class="ui-chips ui-facts">
+          <?php if ($ib['task'] !== null): ?><?php if ($ib['taskHref'] !== null): ?><a class="ui-chip ui-chip-fact" href="<?= $this->e($ib['taskHref']) ?>" target="_blank" rel="noopener noreferrer">task <?= (int)$ib['task'] ?></a><?php else: ?><span class="ui-chip ui-chip-fact">task <?= (int)$ib['task'] ?></span><?php endif ?><?php endif ?>
+          <?php if ($ib['commitSha'] !== null): ?><span class="ui-chip ui-chip-fact ui-chip-id" title="<?= $this->e($ib['commitSubject']) ?>"><?= $this->e($ib['commitSha']) ?></span><?php endif ?>
+          <?php if ($ib['testOk'] !== null): ?><span class="ui-chip <?= $ib['testOk'] ? 'ui-chip-ok' : 'ui-chip-warn' ?>">tests <?= $ib['testOk'] ? 'passed' : 'failed' ?></span><?php endif ?>
+        </div>
+      <?php endif ?>
+      <?php if ($ib['changes'] !== []): ?><p class="ui-small ui-muted ui-changes">Since you looked: <?= $this->e(implode(', ', $ib['changes'])) ?></p><?php endif ?>
+      <?php if ($ib['bucket'] === 'needs_you'): ?><div class="ui-card-foot"><button type="button" class="ui-btn ui-btn-quiet" data-act="more-context">More context</button></div><?php endif ?>
     <?php endif ?>
   </div>
 </article>

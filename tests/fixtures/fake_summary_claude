@@ -1,0 +1,32 @@
+#!/usr/bin/env php
+<?php
+declare(strict_types=1);
+
+/**
+ * Stand-in for the `claude` binary the Inbox summary runner calls (CLAUDE_BIN). A test copies this file next to a
+ * private directory first: every call appends one JSON line (argv, the ANTHROPIC_* variables it can see, stdin) to
+ * `summary-calls.jsonl` beside the copy, then prints a canned answer. `parent` is the argv of its parent process (the
+ * `timeout` wrapper the runner starts it under, read from /proc; null where /proc is not available), `cwd` its working
+ * directory and `cwd_entries` what that directory held. No model, no network, nothing outside that directory.
+ */
+
+$stdin = (string)stream_get_contents(STDIN);
+$env = [];
+
+foreach (['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'] as $name) {
+    $env[$name] = getenv($name) === false ? null : getenv($name);
+}
+
+$parent = null;
+$status = @file_get_contents('/proc/self/status');
+
+if (is_string($status) && preg_match('/^PPid:\s*(\d+)/m', $status, $m) === 1) {
+    $raw = @file_get_contents('/proc/' . $m[1] . '/cmdline');
+    $parent = is_string($raw) ? explode("\0", rtrim($raw, "\0")) : null;
+}
+
+$cwd = getcwd();
+$entries = $cwd === false ? null : array_values(array_diff((array)scandir($cwd), ['.', '..']));
+
+file_put_contents(__DIR__ . '/summary-calls.jsonl', json_encode(['argv' => array_slice($argv, 1), 'env' => $env, 'stdin' => $stdin, 'parent' => $parent, 'cwd' => $cwd, 'cwd_entries' => $entries]) . "\n", FILE_APPEND | LOCK_EX);
+echo "Canned summary line one\nCanned summary line two\n";

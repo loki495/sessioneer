@@ -48,13 +48,23 @@ use HostAgent\Services\Config;
 use HostAgent\Services\ParentNotifyService;
 use HostAgent\Services\PushDeliveryService;
 use HostAgent\Services\QuotaService;
+use HostAgent\Stores\InboxWaitStore;
 
 $sessions = null;
+
+// Independent of push and parent notices: the Inbox times pending prompts by when a tick or a list first saw them.
+try {
+    $sessions = sessioneer_sessions_for_push();
+
+    InboxWaitStore::observe($sessions, time());
+} catch (\Throwable $e) {
+    error_log('sessioneer-push-check: inbox wait pass crashed - ' . $e->getMessage());
+}
 
 // Independent of push: the notices go to parent sessions, not to a phone.
 if (ParentNotifyService::enabled()) {
     try {
-        $sessions = sessioneer_sessions_for_push();
+        $sessions ??= sessioneer_sessions_for_push();
 
         ParentNotifyService::tick($sessions, ParentNotifyService::live());
     } catch (\Throwable $e) {

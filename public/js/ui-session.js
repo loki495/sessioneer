@@ -757,6 +757,7 @@
     if (d.prompt_context) { html += codeBlock(d.prompt_context, d.prompt_tool_name ? 'Awaiting approval: ' + d.prompt_tool_name : 'Awaiting approval'); }
     if (d.prompt_is_folder_trust) { html += '<p class="ui-small">This is a folder-trust prompt: trusting lets the agent run code from this folder.</p>'; }
     if (d.prompt_options && d.prompt_options.length) { html += optionButtons(withDescriptions(d.prompt_options, d.prompt_tool_input)); }
+    html += '<button type="button" class="ui-btn ui-btn-quiet" data-act="more-context">More context</button>';
 
     return html;
   }
@@ -812,7 +813,7 @@
     showReply();
     // A terminal session's prompt is shown, not answerable.
     if (d.runtime !== 'headless') {
-      Array.prototype.forEach.call(promptEl.querySelectorAll('button, input, textarea'), function (c) { c.disabled = true; });
+      Array.prototype.forEach.call(promptEl.querySelectorAll('button:not([data-act="more-context"]), input, textarea'), function (c) { c.disabled = true; });
     }
 
     return true;
@@ -1111,6 +1112,21 @@
     renderFooter(d);
     UiSession.api.onDetail(d);
     if (changed && near) { toBottom(); }
+    markSeen(d);
+  }
+
+  // The dashboard's unread markers: the newest line the page has shown. Posted after the first render and
+  // again when the line moved, at most every 20 s, and never from a hidden tab.
+  var SEEN_EVERY_MS = 20000;
+  var seen = { at: 0, line: null };
+  function markSeen(d) {
+    if (document.hidden || !window.UiInbox) { return; }
+    var line = d.last_message && typeof d.last_message.line === 'number' ? d.last_message.line : null;
+    var now = Date.now();
+    if (seen.at && (line === seen.line || now - seen.at < SEEN_EVERY_MS)) { return; }
+    seen.at = now;
+    seen.line = line;
+    UiInbox.markSeen(session);
   }
 
   // ======================================================================
@@ -1539,6 +1555,7 @@
     var notice = sessionStorage.getItem('v2-notice');
     if (notice) { sessionStorage.removeItem('v2-notice'); toast(notice, true); }
   } catch (e) {}
+  if (window.UiInbox) { UiInbox.attach({ csrf: csrf, toast: toast, session: session }); }
   textEl.value = load(DRAFT_KEY, '');
   document.body.classList.toggle('sess-hide-reasoning', !prefs.reasoning);
   document.body.classList.toggle('sess-hide-subagent', !prefs.subagent);

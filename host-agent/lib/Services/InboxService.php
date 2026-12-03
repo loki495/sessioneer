@@ -1,0 +1,243 @@
+<?php
+
+declare(strict_types=1);
+
+namespace HostAgent\Services;
+
+use HostAgent\Stores\InboxWaitStore;
+use HostAgent\Stores\SessionSeenStore;
+use HostAgent\Stores\SessionStateStore;
+use HostAgent\Stores\SidecarStore;
+
+/**
+ * Sorts each listed session into the Inbox bucket that says what Andres has to do with it. Pure signal rules, no model call.
+ *
+ * @phpstan-type Record array<string, array{value: mixed, at: int}>
+ */
+final class InboxService
+{
+    private const INTERACTIVE_BUCKETS = ['needs_you', 'running', 'your_move', 'problem'];
+    private const CHANGE_FIELDS = ['goal', 'state', 'now', 'decided', 'last_commit', 'last_test'];
+
+    /**
+     * @param array<string, mixed> $row a `list` row
+     * @param array<string, array{value: mixed, at: int}> $record
+     * @param array{at: int, line: ?int}|null $seen
+     * @return array{bucket: string, since: ?int, blocks: int, project: array{key: string, label: string}, unread: bool, changes: list<string>}
+     */
+    public static function classify(array $row, array $record, ?array $seen, ?int $waitSince, int $blocks): array
+    {
+        $state = is_string($record['state']['value'] ?? null) ? $record['state']['value'] : '';
+        $activity = is_int($row['activity'] ?? null) ? $row['activity'] : null;
+        $pending = is_string($row['blocked_reason'] ?? null) && $row['blocked_reason'] !== '';
+        $working = ($row['working'] ?? false) === true;
+        $decision = $row['flow'] ?? $row['offer']['decision'] ?? null;
+        $flow = is_array($decision) ? ($decision['state'] ?? null) : $decision;
+        $since = $activity;
+
+        if ($pending || (!$working && StatusLine::is_waiting_on_andres($state))) {
+            $bucket = 'needs_you';
+            $since = $pending ? ($waitSince ?? $activity) : ($record['state']['at'] ?? $activity);
+        } elseif ($working) {
+            $bucket = 'running';
+        } elseif ((is_string($row['last_turn_error'] ?? null) && $row['last_turn_error'] !== '') || ($row['quota_exhausted'] ?? null) === true) {
+            $bucket = 'problem';
+        } elseif (StatusLine::is_waiting_on_other($state) || self::has_live_wait($row) || !empty($row['pending_wake']) || in_array($flow, ['PARK', 'WAIT'], true)) {
+            $bucket = 'waiting';
+        } elseif (StatusLine::is_ready($state) || $flow === 'ROTATE') {
+            $bucket = 'your_move';
+        } else {
+            $bucket = 'idle';
+        }
+
+        return [
+            'bucket' => $bucket,
+            'since' => $since,
+            'blocks' => $blocks,
+            'project' => self::project_of($row),
+            'unread' => self::is_unread($row, $seen, $activity),
+            'changes' => self::changes($record, $seen),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{key: string, label: string}
+     */
+    public static function project_of(array $row): array
+    {
+        foreach (is_array($row['tags'] ?? null) ? $row['tags'] : [] as $tag) {
+            if (is_string($tag) && str_starts_with($tag, 'project ') && trim(substr($tag, 8)) !== '') {
+                $label = trim(substr($tag, 8));
+
+                return ['key' => mb_strtolower($label), 'label' => $label];
+            }
+        }
+
+        $label = is_string($row['workdir'] ?? null) ? basename(rtrim($row['workdir'], '/')) : '';
+        $label = $label === '' ? 'other' : $label;
+
+        return ['key' => mb_strtolower($label), 'label' => $label];
+    }
+
+    /**
+     * Adds `record`, `seen` and `inbox` to every row, reading each table once. $observe false leaves the stored
+     * wait times alone (a narrowed listing must not delete the other sessions' entries).
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    public static function annotate(array $rows, int $now, bool $observe = true): array
+    {
+        $ids = [];
+
+        foreach ($rows as $row) {
+            if (is_string($row['agent_session_id'] ?? null) && $row['agent_session_id'] !== '') {
+                $ids[] = $row['agent_session_id'];
+            }
+        }
+
+        $records = self::guarded(static fn (): array => SessionStateStore::read_many($ids));
+        $seen = self::guarded(static fn (): array => SessionSeenStore::read_many($ids));
+        $waits = self::guarded(static fn (): array => $observe ? InboxWaitStore::observe($rows, $now) : InboxWaitStore::peek_many($rows));
+        $blocks = [];
+
+        foreach ($rows as $row) {
+            foreach (is_array($row['waiting_on'] ?? null) ? $row['waiting_on'] : [] as $entry) {
+                if (is_array($entry) && ($entry['state'] ?? null) === 'live' && is_string($entry['name'] ?? null)) {
+                    $blocks[$entry['name']] = ($blocks[$entry['name']] ?? 0) + 1;
+                }
+            }
+        }
+
+        foreach ($rows as &$row) {
+            $id = is_string($row['agent_session_id'] ?? null) ? $row['agent_session_id'] : '';
+            $name = is_string($row['name'] ?? null) ? $row['name'] : '';
+            $row['record'] = $records[$id] ?? [];
+            $row['seen'] = $seen[$id] ?? null;
+            $row['inbox'] = self::classify($row, $row['record'], $row['seen'], $waits[$name] ?? null, $blocks[$name] ?? 0);
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Adds record, seen and inbox to a session detail. Read-only: it never writes or deletes a wait time.
+     *
+     * @param array<string, mixed> $detail
+     * @return array<string, mixed>
+     */
+    public static function annotate_detail(array $detail, string $session): array
+    {
+        if (($detail['ok'] ?? false) !== true) {
+            return $detail;
+        }
+
+        $row = self::annotate([$detail + ['name' => $session]], time(), false)[0];
+        $waiters = 0;
+
+        foreach (SidecarStore::hierarchy() as $name => $info) {
+            if ($name !== $session && in_array($session, array_column($info['waiting_on'], 'name'), true)) {
+                $waiters++;
+            }
+        }
+
+        $row['inbox']['blocks'] = $waiters;
+
+        return $detail + ['record' => $row['record'], 'seen' => $row['seen'], 'inbox' => $row['inbox']];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $annotatedRows
+     */
+    public static function interactive_count(array $annotatedRows): int
+    {
+        return count(array_filter($annotatedRows, static fn (array $row): bool => ($row['kind'] ?? null) !== 'worker' && in_array($row['inbox']['bucket'] ?? null, self::INTERACTIVE_BUCKETS, true)));
+    }
+
+    public static function interactive_limit(): int
+    {
+        $limit = (int)Config::sessioneer_config('INBOX_INTERACTIVE_LIMIT', '3');
+
+        return $limit > 0 ? $limit : 3;
+    }
+
+    /**
+     * What the dashboard needs from host config.
+     *
+     * @return array<string, int|bool|string|null>
+     */
+    public static function config(): array
+    {
+        $template = Config::sessioneer_config('TASK_URL_TEMPLATE', '');
+
+        return [
+            'interactive_limit' => self::interactive_limit(),
+            'summary_enabled' => SessionSummaryService::enabled(),
+            'task_url_template' => $template === '' ? null : $template,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    private static function has_live_wait(array $row): bool
+    {
+        foreach (is_array($row['waiting_on'] ?? null) ? $row['waiting_on'] : [] as $entry) {
+            if (is_array($entry) && ($entry['state'] ?? null) === 'live') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array{at: int, line: ?int}|null $seen
+     */
+    private static function is_unread(array $row, ?array $seen, ?int $activity): bool
+    {
+        $message = $row['last_message'] ?? null;
+
+        if (!is_string($row['agent_session_id'] ?? null) || $row['agent_session_id'] === '' || !is_array($message) || ($message['role'] ?? null) === 'user') {
+            return false;
+        }
+
+        return $seen === null || ($activity !== null && $activity > $seen['at']);
+    }
+
+    /**
+     * @param array<string, array{value: mixed, at: int}> $record
+     * @param array{at: int, line: ?int}|null $seen
+     * @return list<string>
+     */
+    private static function changes(array $record, ?array $seen): array
+    {
+        if ($seen === null) {
+            return [];
+        }
+
+        return array_values(array_filter(self::CHANGE_FIELDS, static fn (string $field): bool => ($record[$field]['at'] ?? 0) > $seen['at']));
+    }
+
+    /**
+     * A read failure degrades to "nothing stored" and is logged; debug mode rethrows it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function guarded(callable $read): array
+    {
+        try {
+            return $read();
+        } catch (\Throwable $e) {
+            error_log('Inbox: ' . $e::class . ': ' . $e->getMessage());
+
+            if (Config::debug()) {
+                throw $e;
+            }
+
+            return [];
+        }
+    }
+}

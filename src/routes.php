@@ -96,6 +96,11 @@ $router->post('/answer_prompt.php', [SessionController::class, 'answerPrompt']);
 $router->get('/answer_multi_question.php', [SessionController::class, 'answerMultiQuestion']);
 $router->post('/answer_multi_question.php', [SessionController::class, 'answerMultiQuestion']);
 
+$router->get('/session_seen.php', [SessionController::class, 'seen']);
+$router->post('/session_seen.php', [SessionController::class, 'seen']);
+$router->get('/session_summary.php', [SessionController::class, 'summary']);
+$router->post('/session_summary.php', [SessionController::class, 'summary']);
+
 $router->get('/browse.php', [BrowseController::class, 'browse']);
 $router->get('/create_folder.php', [BrowseController::class, 'mkdir']);
 $router->post('/create_folder.php', [BrowseController::class, 'mkdir']);

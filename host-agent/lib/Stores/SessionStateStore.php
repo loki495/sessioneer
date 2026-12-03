@@ -36,6 +36,29 @@ class SessionStateStore
     }
 
     /**
+     * One query per 500 ids; an id with nothing stored is absent from the result.
+     *
+     * @param list<string> $conversationIds
+     * @return array<string, array<string, array{value: mixed, at: int}>>
+     */
+    public static function read_many(array $conversationIds): array
+    {
+        $db = self::db();
+        $out = [];
+
+        foreach (array_chunk(array_values(array_unique($conversationIds)), 500) as $chunk) {
+            $stmt = $db->prepare('SELECT conversation_id, field, value_json, at FROM session_state WHERE conversation_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+            $stmt->execute($chunk);
+
+            foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+                $out[(string)$row['conversation_id']][(string)$row['field']] = ['value' => json_decode((string)$row['value_json'], true), 'at' => (int)$row['at']];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * A null value removes the field; an unchanged value keeps its old `at`.
      *
      * @param array<string, mixed> $fields
