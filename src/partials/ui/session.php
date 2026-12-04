@@ -237,6 +237,7 @@ $bootstrap = json_encode([
 <script src="<?= \App\Assets::versioned_url('/js/markdown.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-sheets.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session-list.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-prompt.js') ?>"></script>
 <?php if ($archived): ?>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-archived.js') ?>"></script>

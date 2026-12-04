@@ -23,7 +23,7 @@ details sheet.
 | Session page styling | `public/css/ui-session.css` (uses the same tokens) |
 | Dashboard behaviour (tabs, filters, polling, actions) | `public/js/ui.js` (plain ES5) |
 | Session-flow band (rotation and wait decisions) | `public/js/ui-flow.js` (plain ES5, mounts on `[data-flow-host]`) |
-| Session page behaviour | `public/js/ui-session.js` (transcript, polling, prompts, footer) and `public/js/ui-session-sheets.js` (controls, details, files, search, viewers) |
+| Session page behaviour | `public/js/ui-session.js` (transcript, polling, prompts, footer; `public/js/ui-prompt.js` draws prompts and collects their answers, shared with the answer round) and `public/js/ui-session-sheets.js` (controls, details, files, search, viewers) |
 | Sessions popup shared by the live and archived session pages | `public/js/ui-session-list.js` |
 
 There is no framework and no build step. Browser push is subscribed from a
@@ -231,11 +231,16 @@ Each step fetches that session's detail again before it draws. A session that no
 handled" and the round moves on after about 1.5 s. A step shows the headline, project, goal, now, decisions, last
 commit, last test, waiting time and blocks, then one of:
 
-- For a pending prompt with options in a writable headless session: one button per option, posted to
-  `/answer_prompt.php` with `expected_label` and, when the detail has one, `expected_request_id`. **Type something**
-  opens a text box answered through the same endpoint.
-- For folder trust, a multi-question prompt, a prompt with no options or a terminal session: **Open session to
-  answer**, a link to the session page.
+- For a pending prompt: the prompt as the session page shows it. That is the title, the tool context headed
+  `Awaiting approval: <tool>`, the folder-trust note, and every option as `<number>. <label>` with its description
+  (from the AskUserQuestion tool input when the labels match). A multi-question prompt shows its full form: each
+  question with its header, options, single or multi select and its free-text choice. It is answered in place,
+  for terminal sessions too. An option, a folder-trust option or **Type something** posts to `/answer_prompt.php`
+  with `expected_label` and, when the detail has one, `expected_request_id` (`text` for a typed answer). **Send
+  answers** posts the session page's `answers` JSON to `/answer_multi_question.php`; while a question is unanswered
+  or a chosen free-text answer is empty nothing is sent and the step says "Answer every question before sending."
+- For a prompt answered outside Sessioneer (Codex Remote, with a note), a prompt with neither options nor
+  questions, or a read-only session: **Open session to answer**, a link to the session page.
 - For a status-line wait: the status line, the newest agent message (plain text, up to 2000 characters) and a reply
   box sent through `/session_send.php` with **Send**.
 

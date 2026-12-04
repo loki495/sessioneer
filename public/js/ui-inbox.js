@@ -289,40 +289,42 @@
     body.appendChild(facts);
   }
 
+  function openLink(body, name) {
+    var link = make('a', 'ui-btn ui-btn-warn', 'Open session to answer');
+    link.href = '/session?session=' + encodeURIComponent(name);
+    body.appendChild(link);
+  }
+
+  // The same prompt the session page shows, answered in place; only what the session page cannot answer
+  // either (a Codex prompt answered elsewhere, no options and no questions, a read-only session) opens the session.
   function drawPrompt(body, d, name) {
-    body.appendChild(make('p', 'ui-prompt-title', d.blocked_reason));
-    if (d.prompt_context) { body.appendChild(make('pre', 'ui-prompt-context', d.prompt_context)); }
     var options = Array.isArray(d.prompt_options) ? d.prompt_options : [];
-    var openOnly = !writable(d) || d.prompt_is_folder_trust || d.prompt_multi_question || d.prompt_external || (d.prompt_questions && d.prompt_questions.length) || !options.length;
-    if (openOnly) {
-      var link = make('a', 'ui-btn ui-btn-warn', 'Open session to answer');
-      link.href = '/session?session=' + encodeURIComponent(name);
-      body.appendChild(link);
+    var questions = Array.isArray(d.prompt_questions) ? d.prompt_questions : [];
+    var external = !!d.prompt_external;
+    if (!questions.length || external) { body.appendChild(make('p', 'ui-prompt-title', d.blocked_reason)); }
+    if (external) {
+      body.appendChild(make('p', 'ui-small', UiPrompt.EXTERNAL_NOTE));
+      openLink(body, name);
       return;
     }
-    var list = make('div', 'ui-options');
-    var free = null;
-    options.forEach(function (opt) {
-      var isFree = /type something/i.test(String(opt.label));
-      var b = make('button', 'ui-btn ' + (isFree ? 'ui-btn-quiet' : 'ui-btn-warn'), opt.number + '. ' + opt.label);
-      b.type = 'button';
-      b.setAttribute('data-act', isFree ? 'round-free' : 'round-answer');
-      b.setAttribute('data-number', String(opt.number));
-      b.setAttribute('data-label', String(opt.label));
-      if (isFree) { free = opt; }
-      list.appendChild(b);
-    });
-    body.appendChild(list);
-    if (free) {
-      var box = compose('Send');
-      box.hidden = true;
-      box.setAttribute('data-round-free-box', String(free.number));
-      body.appendChild(box);
+    if (d.prompt_context) {
+      body.appendChild(make('p', 'ui-small ui-muted', UiPrompt.contextTag(d)));
+      body.appendChild(make('pre', 'ui-prompt-context', d.prompt_context));
     }
+    if (d.prompt_is_folder_trust) { body.appendChild(make('p', 'ui-small', UiPrompt.FOLDER_TRUST_NOTE)); }
+    if (d.writable === false || (!options.length && !questions.length)) {
+      openLink(body, name);
+      return;
+    }
+    var form = make('div', 'ui-col');
+    form.innerHTML = questions.length
+      ? UiPrompt.multiForm(questions, 'round', d)
+      : UiPrompt.optionButtons(UiPrompt.withDescriptions(options, d.prompt_tool_input), 'round');
+    body.appendChild(form);
   }
 
   function roundBusy(on) {
-    Array.prototype.forEach.call(roundDialog.querySelectorAll('[data-round-body] button'), function (b) { b.disabled = on; });
+    Array.prototype.forEach.call(roundDialog.querySelectorAll('[data-round-body] button, [data-round-body] input, [data-round-body] textarea'), function (b) { b.disabled = on; });
   }
 
   function roundAnswer(params) {
@@ -337,6 +339,24 @@
       if (res && res.ok) { showStep(round.index + 1); return; }
       showStep(round.index, (res && res.message) || 'The answer was not accepted');
     });
+  }
+
+  function roundMultiSend(button) {
+    var collected = UiPrompt.collect(closest(button, '[data-round-multi]'));
+    if (collected === null) { roundNotice('Answer every question before sending.'); return; }
+    var token = round.token;
+    roundBusy(true);
+    post('/answer_multi_question.php', { session: round.names[round.index], answers: JSON.stringify(collected.answers) }).then(function (res) {
+      if (token !== round.token) { return; }
+      if (res && res.ok) { showStep(round.index + 1); return; }
+      showStep(round.index, (res && res.message) || 'The answers were not accepted');
+    });
+  }
+
+  function roundNotice(text) {
+    var message = $('[data-round-message]', roundDialog);
+    message.textContent = text;
+    message.hidden = false;
   }
 
   function roundSend(button) {
@@ -395,6 +415,7 @@
         if (box) { box.hidden = false; $('textarea', box).focus(); }
         break;
       case 'round-send': roundSend(el); break;
+      case 'round-multi-send': roundMultiSend(el); break;
     }
   });
 

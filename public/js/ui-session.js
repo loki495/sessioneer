@@ -609,62 +609,6 @@
   // blocked prompts (single, free-text, multi-question; also an in-transcript question block)
   // ======================================================================
 
-  function optionButtons(options, session) {
-    var html = '<div class="sess-opts" data-prompt-options>';
-    var hasFree = false;
-    options.forEach(function (o) {
-      var label = String(o.label);
-      if (label.toLowerCase().indexOf('type something') !== -1) {
-        hasFree = true;
-        html += '<button type="button" class="ui-btn ui-btn-quiet" data-act="reveal-free" data-option="' + o.number + '">' + o.number + '. ' + esc(label) + '</button>';
-      } else {
-        html += '<button type="button" class="ui-btn ui-btn-warn" data-act="answer" data-option="' + o.number + '" data-label="' + esc(label) + '"><span class="sess-optbox"><span>' + o.number + '. ' + esc(label) + '</span>'
-          + (o.description ? '<small>' + esc(o.description) + '</small>' : '') + '</span></button>';
-      }
-    });
-    html += '</div>';
-    if (hasFree) {
-      html += '<div class="sess-free" hidden><textarea rows="3" placeholder="Type your reply" aria-label="Free-text reply"></textarea>'
-        + '<button type="button" class="ui-btn ui-btn-primary sess-qinline" data-act="send-free">Send reply</button></div>';
-    }
-
-    return html;
-  }
-
-  // A typed answer next to a multi-select question's checkboxes is only wired for headless Claude; the
-  // terminal (tmux) key driver cannot combine the two, and OpenCode has its own answer shape.
-  function customOnMulti() {
-    return detail.agent === 'claude' && detail.runtime === 'headless';
-  }
-
-  function optionLabel(o) {
-    return '<span class="sess-optbox"><span class="sess-lab">' + esc(o.label || '') + '</span>'
-      + (o.description ? '<small>' + esc(o.description) + '</small>' : '') + '</span>';
-  }
-
-  function multiForm(questions) {
-    var html = '<div class="sess-multi" data-multi>';
-    questions.forEach(function (q, qi) {
-      var opts = q.options || [];
-      var multi = q.multiSelect === true || q.multiple === true;
-      var allowCustom = q.custom !== false && (!multi || customOnMulti());
-      html += '<div class="sess-q" data-q="' + qi + '" data-multi-select="' + (multi ? 1 : 0) + '">'
-        + (q.header ? '<span class="sess-label">' + esc(q.header) + '</span>' : '') + '<p>' + esc(q.question || '') + '</p>';
-      opts.forEach(function (o, oi) {
-        html += '<label class="ui-check"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="q' + qi + '" value="' + (oi + 1) + '">' + optionLabel(o) + '</label>';
-      });
-      if (allowCustom) {
-        html += '<label class="ui-check"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="q' + qi + '" value="' + (opts.length + 1) + '" data-free="1">'
-          + '<span class="sess-optbox"><span class="sess-lab">Type something…</span></span></label>'
-          + '<textarea rows="2" placeholder="Your answer" aria-label="Your answer to: ' + esc(q.question || '') + '" hidden></textarea>';
-      }
-      html += '</div>';
-    });
-    html += '<button type="button" class="ui-btn ui-btn-primary" data-act="send-multi">Send answers</button></div>';
-
-    return html;
-  }
-
   function pendingQuestionText(block) {
     var first = block.questions && block.questions[0];
     return block.question || (first && first.question) || '';
@@ -725,8 +669,8 @@
     if (block.header) { html += '<span class="sess-label">' + esc(block.header) + '</span>'; }
     if (!isMulti) { html += '<p class="sess-desc">' + esc(title) + '</p>'; }
     if (live && pendingPromptMatches(block)) { html += pendingStaticHtml(isMulti, questions); }
-    else if (block.pending && isMulti) { html += multiForm(questions); }
-    else if (block.pending && block.options && block.options.length) { html += optionButtons(block.options); }
+    else if (block.pending && isMulti) { html += UiPrompt.multiForm(questions, 'page', detail); }
+    else if (block.pending && block.options && block.options.length) { html += UiPrompt.optionButtons(block.options, 'page'); }
     else if (block.options && block.options.length) {
       html += '<ul class="sess-answered">' + block.options.map(function (o) { return '<li>' + o.number + '. ' + esc(o.label) + '</li>'; }).join('') + '</ul>';
     }
@@ -747,31 +691,19 @@
   function promptHtml(d) {
     var html = REPLY_SLOT;
     if (d.prompt_external) {
-      return html + '<p class="ui-small">Open Codex Remote to answer this prompt and continue.</p>';
+      return html + '<p class="ui-small">' + UiPrompt.EXTERNAL_NOTE + '</p>';
     }
     // A question form already shows its questions; repeating the first one as a heading only confuses (several questions).
     if (d.prompt_questions && d.prompt_questions.length) {
-      return html + multiForm(d.prompt_questions);
+      return html + UiPrompt.multiForm(d.prompt_questions, 'page', d);
     }
     if (d.blocked_reason) { html += '<h3>' + esc(d.blocked_reason) + '</h3>'; }
-    if (d.prompt_context) { html += codeBlock(d.prompt_context, d.prompt_tool_name ? 'Awaiting approval: ' + d.prompt_tool_name : 'Awaiting approval'); }
-    if (d.prompt_is_folder_trust) { html += '<p class="ui-small">This is a folder-trust prompt: trusting lets the agent run code from this folder.</p>'; }
-    if (d.prompt_options && d.prompt_options.length) { html += optionButtons(withDescriptions(d.prompt_options, d.prompt_tool_input)); }
+    if (d.prompt_context) { html += codeBlock(d.prompt_context, UiPrompt.contextTag(d)); }
+    if (d.prompt_is_folder_trust) { html += '<p class="ui-small">' + UiPrompt.FOLDER_TRUST_NOTE + '</p>'; }
+    if (d.prompt_options && d.prompt_options.length) { html += UiPrompt.optionButtons(UiPrompt.withDescriptions(d.prompt_options, d.prompt_tool_input), 'page'); }
     html += '<button type="button" class="ui-btn ui-btn-quiet" data-act="more-context">More context</button>';
 
     return html;
-  }
-
-  // A one-question AskUserQuestion on a terminal session arrives as numbered options; the explanation
-  // of each choice only exists in the tool input.
-  function withDescriptions(options, toolInput) {
-    var first = toolInput && Array.isArray(toolInput.questions) ? toolInput.questions[0] : null;
-    var known = first && Array.isArray(first.options) ? first.options : [];
-
-    return options.map(function (o) {
-      var match = known.filter(function (k) { return k && k.label === o.label && k.description; })[0];
-      return match ? { number: o.number, label: o.label, description: match.description } : o;
-    });
   }
 
   // The latest assistant text of the current turn (nothing after it from the user), from what is on screen.
@@ -875,55 +807,9 @@
       .catch(function () { afterAnswer(null, card, opt, 'Network error: reply not sent'); });
   }
 
-  // Mirrors the classic collectMultiQuestionAnswers(): null means a question was left unanswered.
-  function labelOf(input) {
-    return closest(input, 'label').querySelector('.sess-lab').textContent;
-  }
-
-  // Mirrors the classic collectMultiQuestionAnswers(): null means a question was left unanswered.
-  // A raw newline in a typed answer would be read as an early Enter by the terminal UI, so it never reaches the wire.
-  function collectMulti(wrap) {
-    var answers = [];
-    var parts = [];
-    var pairs = [];
-    var qs2 = wrap.querySelectorAll('[data-q]');
-    for (var i = 0; i < qs2.length; i++) {
-      var q = qs2[i];
-      var label = q.querySelector('p').textContent;
-      var multi = q.getAttribute('data-multi-select') === '1';
-      var chosen = Array.prototype.slice.call(q.querySelectorAll('input:checked'));
-      var free = chosen.filter(function (c) { return c.getAttribute('data-free') === '1'; })[0];
-      var real = chosen.filter(function (c) { return c !== free; });
-      var typed = free ? q.querySelector('textarea').value.replace(/\r?\n/g, ' ').trim() : '';
-
-      if (free && !typed) { return null; }
-
-      if (multi) {
-        if (!real.length && !free) { return null; }
-        var picks = real.map(function (c) { return parseInt(c.value, 10); });
-        if (free) { picks.push({ text: typed }); }
-        answers.push(picks);
-        parts.push(label + ': ' + real.map(labelOf).concat(free ? [typed] : []).join(', '));
-        pairs.push({ q: label, a: real.map(labelOf).concat(free ? [typed] : []).join(', ') });
-      } else if (free) {
-        answers.push({ text: typed });
-        parts.push(label + ': ' + typed);
-        pairs.push({ q: label, a: typed });
-      } else if (real.length) {
-        answers.push(parseInt(real[0].value, 10));
-        parts.push(label + ': ' + labelOf(real[0]));
-        pairs.push({ q: label, a: labelOf(real[0]) });
-      } else {
-        return null;
-      }
-    }
-
-    return { answers: answers, summary: parts.join('\n'), pairs: pairs };
-  }
-
   function answerMulti(btn) {
     var wrap = closest(btn, '[data-multi]');
-    var collected = collectMulti(wrap);
+    var collected = UiPrompt.collect(wrap);
     if (collected === null) { toast('Please answer every question before sending.', true); return; }
     var card = closest(btn, '.sess-prompt, .sess-qblock');
     markPending(card, true);
@@ -1392,17 +1278,6 @@
       // The file was uploaded for this message only; leaving it behind would orphan it in the project.
       if (removed) { post('/delete_uploaded_file.php', { session: session, filename: removed.filename }).then(UiSession.api.refreshFiles); }
     }
-  });
-
-  // A question's "Type something" choice reveals its own textarea (radio or checkbox).
-  document.addEventListener('change', function (e) {
-    var input = closest(e.target, '.sess-q input');
-    if (!input) { return; }
-    var ta = closest(input, '.sess-q').querySelector('textarea');
-    if (!ta) { return; }
-    var free = closest(input, '.sess-q').querySelector('input[data-free]');
-    ta.hidden = !free.checked;
-    if (!ta.hidden) { ta.focus(); }
   });
 
   $('sess-load-older').addEventListener('click', function () { loadOlder(false); });
