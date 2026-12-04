@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HostAgent\Services;
 
+use HostAgent\Stores\AwayStore;
 use HostAgent\Stores\InboxWaitStore;
 use HostAgent\Stores\SessionSeenStore;
 use HostAgent\Stores\SessionStateStore;
@@ -165,16 +166,18 @@ final class InboxService
     /**
      * What the dashboard needs from host config.
      *
-     * @return array<string, int|bool|string|null>
+     * @return array<string, mixed>
      */
     public static function config(): array
     {
         $template = Config::sessioneer_config('TASK_URL_TEMPLATE', '');
+        $away = self::guarded(static fn (): array => AwayStore::get() ?? []);
 
         return [
             'interactive_limit' => self::interactive_limit(),
             'summary_enabled' => SessionSummaryService::enabled(),
             'task_url_template' => $template === '' ? null : $template,
+            'away' => $away === [] ? null : ['since' => $away['since'], 'until' => $away['until'], 'note' => $away['note']],
         ];
     }
 
