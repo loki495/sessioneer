@@ -219,6 +219,7 @@
 <script src="<?= \App\Assets::versioned_url('/js/ui-flow.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-wakes.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-voice.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-prompt.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-inbox.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-away.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui.js') ?>"></script>

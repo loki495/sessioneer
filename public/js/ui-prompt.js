@@ -1,0 +1,180 @@
+/* Sessioneer blocked-prompt rendering and answer collection, shared by the session page (ui-session.js)
+   and the answer round (ui-inbox.js) so both show and answer a prompt the same way. Plain ES5 on purpose
+   (see CLAUDE.md). It draws markup and reads answers back; posting, toasts and messages stay with the
+   caller, which is why collect() returns null instead of complaining about an unanswered question. */
+(function () {
+  'use strict';
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function closest(el, sel) {
+    while (el && el.nodeType === 1) { if (el.matches(sel)) { return el; } el = el.parentNode; }
+    return null;
+  }
+
+  // The two surfaces differ in class names and in the data-act values their own click handlers listen for.
+  var FLAVORS = {
+    page: {
+      list: 'sess-opts', listAttr: ' data-prompt-options', number: 'data-option', answer: 'answer', free: 'reveal-free',
+      box: 'sess-optbox', lab: 'sess-lab', headLabel: 'sess-label',
+      multi: 'sess-multi', multiAttr: ' data-multi', q: 'sess-q', qAttr: '', send: 'send-multi',
+      freeBox: function () {
+        return '<div class="sess-free" hidden><textarea rows="3" placeholder="Type your reply" aria-label="Free-text reply"></textarea>'
+          + '<button type="button" class="ui-btn ui-btn-primary sess-qinline" data-act="send-free">Send reply</button></div>';
+      }
+    },
+    round: {
+      list: 'ui-options', listAttr: '', number: 'data-number', answer: 'round-answer', free: 'round-free',
+      box: 'ui-optbox', lab: 'ui-lab', headLabel: 'ui-qhead',
+      multi: 'ui-col ui-multi', multiAttr: ' data-multi data-round-multi', q: 'ui-q', qAttr: ' data-round-q', send: 'round-multi-send',
+      freeBox: function (number) {
+        return '<div class="ui-col ui-round-compose" data-round-free-box="' + esc(number) + '" hidden><textarea rows="3" data-round-reply aria-label="Your reply"></textarea>'
+          + '<button type="button" class="ui-btn ui-btn-primary" data-act="round-send">Send</button></div>';
+      }
+    }
+  };
+
+  var FOLDER_TRUST_NOTE = 'This is a folder-trust prompt: trusting lets the agent run code from this folder.';
+  var EXTERNAL_NOTE = 'Open Codex Remote to answer this prompt and continue.';
+
+  function contextTag(d) {
+    return d.prompt_tool_name ? 'Awaiting approval: ' + d.prompt_tool_name : 'Awaiting approval';
+  }
+
+  // A one-question AskUserQuestion on a terminal session arrives as numbered options; the explanation
+  // of each choice only exists in the tool input.
+  function withDescriptions(options, toolInput) {
+    var first = toolInput && Array.isArray(toolInput.questions) ? toolInput.questions[0] : null;
+    var known = first && Array.isArray(first.options) ? first.options : [];
+
+    return options.map(function (o) {
+      var match = known.filter(function (k) { return k && k.label === o.label && k.description; })[0];
+      return match ? { number: o.number, label: o.label, description: match.description } : o;
+    });
+  }
+
+  function optionButtons(options, flavorName) {
+    var f = FLAVORS[flavorName];
+    var html = '<div class="' + f.list + '"' + f.listAttr + '>';
+    var freeNumber = null;
+    options.forEach(function (o) {
+      var label = String(o.label);
+      if (label.toLowerCase().indexOf('type something') !== -1) {
+        freeNumber = o.number;
+        html += '<button type="button" class="ui-btn ui-btn-quiet" data-act="' + f.free + '" ' + f.number + '="' + o.number + '" data-label="' + esc(label) + '">' + o.number + '. ' + esc(label) + '</button>';
+      } else {
+        html += '<button type="button" class="ui-btn ui-btn-warn" data-act="' + f.answer + '" ' + f.number + '="' + o.number + '" data-label="' + esc(label) + '"><span class="' + f.box + '"><span>' + o.number + '. ' + esc(label) + '</span>'
+          + (o.description ? '<small data-option-desc>' + esc(o.description) + '</small>' : '') + '</span></button>';
+      }
+    });
+    html += '</div>';
+
+    return freeNumber === null ? html : html + f.freeBox(freeNumber);
+  }
+
+  // A typed answer next to a multi-select question's checkboxes is only wired for headless Claude; the
+  // terminal (tmux) key driver cannot combine the two, and OpenCode has its own answer shape.
+  function customOnMulti(d) {
+    return !!d && d.agent === 'claude' && d.runtime === 'headless';
+  }
+
+  function optionLabel(o, f) {
+    return '<span class="' + f.box + '"><span class="' + f.lab + '" data-lab>' + esc(o.label || '') + '</span>'
+      + (o.description ? '<small data-option-desc>' + esc(o.description) + '</small>' : '') + '</span>';
+  }
+
+  function multiForm(questions, flavorName, d) {
+    var f = FLAVORS[flavorName];
+    var html = '<div class="' + f.multi + '"' + f.multiAttr + '>';
+    questions.forEach(function (q, qi) {
+      var opts = q.options || [];
+      var multi = q.multiSelect === true || q.multiple === true;
+      var allowCustom = q.custom !== false && (!multi || customOnMulti(d));
+      html += '<div class="' + f.q + '" data-q="' + qi + '"' + f.qAttr + ' data-multi-select="' + (multi ? 1 : 0) + '">'
+        + (q.header ? '<span class="' + f.headLabel + '">' + esc(q.header) + '</span>' : '') + '<p>' + esc(q.question || '') + '</p>';
+      opts.forEach(function (o, oi) {
+        html += '<label class="ui-check"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="q' + qi + '" value="' + (oi + 1) + '">' + optionLabel(o, f) + '</label>';
+      });
+      if (allowCustom) {
+        html += '<label class="ui-check"><input type="' + (multi ? 'checkbox' : 'radio') + '" name="q' + qi + '" value="' + (opts.length + 1) + '" data-free="1">'
+          + '<span class="' + f.box + '"><span class="' + f.lab + '" data-lab>Type something…</span></span></label>'
+          + '<textarea rows="2" placeholder="Your answer" aria-label="Your answer to: ' + esc(q.question || '') + '" hidden></textarea>';
+      }
+      html += '</div>';
+    });
+    html += '<button type="button" class="ui-btn ui-btn-primary" data-act="' + f.send + '">Send answers</button></div>';
+
+    return html;
+  }
+
+  function labelOf(input) {
+    return closest(input, 'label').querySelector('[data-lab]').textContent;
+  }
+
+  // Mirrors the classic collectMultiQuestionAnswers(): null means a question was left unanswered or a chosen
+  // free-text answer is empty. A raw newline in a typed answer would be read as an early Enter by the terminal
+  // UI, so it never reaches the wire.
+  function collect(wrap) {
+    var answers = [];
+    var parts = [];
+    var pairs = [];
+    var qs = wrap.querySelectorAll('[data-q]');
+    for (var i = 0; i < qs.length; i++) {
+      var q = qs[i];
+      var label = q.querySelector('p').textContent;
+      var multi = q.getAttribute('data-multi-select') === '1';
+      var chosen = Array.prototype.slice.call(q.querySelectorAll('input:checked'));
+      var free = chosen.filter(function (c) { return c.getAttribute('data-free') === '1'; })[0];
+      var real = chosen.filter(function (c) { return c !== free; });
+      var typed = free ? q.querySelector('textarea').value.replace(/\r?\n/g, ' ').trim() : '';
+
+      if (free && !typed) { return null; }
+
+      if (multi) {
+        if (!real.length && !free) { return null; }
+        var picks = real.map(function (c) { return parseInt(c.value, 10); });
+        if (free) { picks.push({ text: typed }); }
+        answers.push(picks);
+        parts.push(label + ': ' + real.map(labelOf).concat(free ? [typed] : []).join(', '));
+        pairs.push({ q: label, a: real.map(labelOf).concat(free ? [typed] : []).join(', ') });
+      } else if (free) {
+        answers.push({ text: typed });
+        parts.push(label + ': ' + typed);
+        pairs.push({ q: label, a: typed });
+      } else if (real.length) {
+        answers.push(parseInt(real[0].value, 10));
+        parts.push(label + ': ' + labelOf(real[0]));
+        pairs.push({ q: label, a: labelOf(real[0]) });
+      } else {
+        return null;
+      }
+    }
+
+    return { answers: answers, summary: parts.join('\n'), pairs: pairs };
+  }
+
+  // A question's "Type something" choice reveals its own textarea (radio or checkbox).
+  document.addEventListener('change', function (e) {
+    var input = closest(e.target, '[data-q] input');
+    if (!input) { return; }
+    var question = closest(input, '[data-q]');
+    var ta = question.querySelector('textarea');
+    var free = question.querySelector('input[data-free]');
+    if (!ta || !free) { return; }
+    ta.hidden = !free.checked;
+    if (!ta.hidden) { ta.focus(); }
+  });
+
+  window.UiPrompt = {
+    FOLDER_TRUST_NOTE: FOLDER_TRUST_NOTE,
+    EXTERNAL_NOTE: EXTERNAL_NOTE,
+    contextTag: contextTag,
+    withDescriptions: withDescriptions,
+    optionButtons: optionButtons,
+    customOnMulti: customOnMulti,
+    multiForm: multiForm,
+    collect: collect,
+    esc: esc
+  };
+}());
