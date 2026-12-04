@@ -85,11 +85,17 @@ final class InboxService
      * Adds `record`, `seen` and `inbox` to every row, reading each table once. $observe false leaves the stored
      * wait times alone (a narrowed listing must not delete the other sessions' entries).
      *
+     * A failed record, seen or wait-time read degrades to "nothing stored" and sets $degraded: the rows are then
+     * incomplete (a status-line wait has no record), which a caller that acts on absence (the push alert pass,
+     * which clears the alerts of rows that left needs_you) must not trust. The rows themselves are unchanged.
+     *
      * @param list<array<string, mixed>> $rows
+     * @param bool|null $degraded set to whether any read failed; callers that ignore it pass nothing
      * @return list<array<string, mixed>>
      */
-    public static function annotate(array $rows, int $now, bool $observe = true): array
+    public static function annotate(array $rows, int $now, bool $observe = true, ?bool &$degraded = null): array
     {
+        $degraded = false;
         $ids = [];
 
         foreach ($rows as $row) {
@@ -98,9 +104,9 @@ final class InboxService
             }
         }
 
-        $records = self::guarded(static fn (): array => SessionStateStore::read_many($ids));
-        $seen = self::guarded(static fn (): array => SessionSeenStore::read_many($ids));
-        $waits = self::guarded(static fn (): array => $observe ? InboxWaitStore::observe($rows, $now) : InboxWaitStore::peek_many($rows));
+        $records = self::guarded(static fn (): array => SessionStateStore::read_many($ids), $degraded);
+        $seen = self::guarded(static fn (): array => SessionSeenStore::read_many($ids), $degraded);
+        $waits = self::guarded(static fn (): array => $observe ? InboxWaitStore::observe($rows, $now) : InboxWaitStore::peek_many($rows), $degraded);
         $blocks = [];
 
         foreach ($rows as $row) {
@@ -225,15 +231,17 @@ final class InboxService
     }
 
     /**
-     * A read failure degrades to "nothing stored" and is logged; debug mode rethrows it.
+     * A read failure degrades to "nothing stored" and is logged; debug mode rethrows it. $degraded is set when it
+     * degraded.
      *
      * @return array<string, mixed>
      */
-    private static function guarded(callable $read): array
+    private static function guarded(callable $read, ?bool &$degraded = null): array
     {
         try {
             return $read();
         } catch (\Throwable $e) {
+            $degraded = true;
             error_log('Inbox: ' . $e::class . ': ' . $e->getMessage());
 
             if (Config::debug()) {
