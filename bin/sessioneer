@@ -56,6 +56,8 @@ function usage(): string
       Run to the end:    sessioneer --wait [--timeout N] --workdir DIR "do the thing"
       Waiting on others: sessioneer --waiting-on SESSION[,SESSION] | none [--session TARGET] [--json]
       Replace a session: sessioneer --replaces SOURCE [--session RECEIVER] [--json]
+      Away and back:     sessioneer --away [NOTE] [--for DURATION | --until TIME] [--json]  |  sessioneer --back [--json]
+      Digest:            sessioneer --digest [--since TIME] [--json]
       Tell the parent:   sessioneer --child-report blocked|turn_end [--detail TEXT]
       Name a session:    sessioneer --session NAME_OR_CONVERSATION_ID --set-name "Name"
       New, named:        sessioneer --workdir DIR --set-name "Name" "do the thing"
@@ -232,6 +234,41 @@ function fail(string $message): never
 }
 
 /**
+ * `--for` as seconds: Nd, Nh, Nm or any combination in that order, at least one minute. Null when it is not one.
+ */
+function away_duration_seconds(string $text): ?int
+{
+    if ($text === '' || preg_match('/^(?:(\d{1,5})d)?(?:(\d{1,5})h)?(?:(\d{1,5})m)?$/D', $text, $m) !== 1) {
+        return null;
+    }
+
+    $seconds = (int)($m[1] ?? 0) * 86400 + (int)($m[2] ?? 0) * 3600 + (int)($m[3] ?? 0) * 60;
+
+    return $seconds >= 60 ? $seconds : null;
+}
+
+/** A bad duration or time: exit 2, so a script can tell it from a host refusal (1). */
+function away_bad_input(string $message): never
+{
+    fwrite(STDERR, "sessioneer: {$message}\n");
+    exit(2);
+}
+
+/**
+ * The text form of a digest reply, in the system time zone the caller already set.
+ *
+ * @param  array<string, mixed>  $reply
+ */
+function away_print_digest(array $reply): void
+{
+    if (!is_array($reply['digest'] ?? null)) {
+        fail('the host sent no digest');
+    }
+
+    echo rtrim(\HostAgent\Services\DigestService::render_text($reply['digest'])), "\n";
+}
+
+/**
  * One machine-readable object for `--wait`, so a program never has to read
  * prose: the answer, the session the call created, and what went wrong.
  *
@@ -373,7 +410,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -385,8 +422,8 @@ foreach ($argv as $arg) {
     }
 }
 
-// getopt stops at the first operand, but a flow command takes its TARGET before its options.
-if (array_intersect(['--next', '--rotate', '--offer'], $argv) !== []) {
+// getopt stops at the first operand, but a flow command takes its TARGET before its options, and --away its NOTE.
+if (array_intersect(['--next', '--rotate', '--offer', '--away'], $argv) !== []) {
     $valued = array_map(static fn (string $o): string => '--' . rtrim($o, ':'), array_filter($longOptions, static fn (string $o): bool => str_ends_with($o, ':')));
     $options = [];
     $operands = [];
@@ -509,6 +546,114 @@ if (isset($opts['tag'])) {
         if (isset($opts[$other])) fail('--tag cannot be combined with --' . $other);
     }
     if (!isset($opts['list']) && !isset($opts['peers']) && !isset($opts['spawned']) && count($tagValues) > \HostAgent\Services\TagService::MAX_TAGS) fail('A session may have at most ' . \HostAgent\Services\TagService::MAX_TAGS . ' tags');
+}
+
+$awayActions = array_values(array_filter(['away', 'back', 'digest'], static fn (string $c): bool => isset($opts[$c])));
+
+foreach (['for' => 'away', 'until' => 'away', 'since' => 'digest'] as $modifier => $owner) {
+    if (isset($opts[$modifier]) && !isset($opts[$owner])) {
+        fail("--{$modifier} only applies to --{$owner}");
+    }
+}
+
+if ($awayActions !== []) {
+    $command = $awayActions[0];
+
+    if (count($awayActions) > 1) {
+        fail('--away, --back and --digest cannot be combined');
+    }
+
+    $allowed = ['away' => ['away', 'for', 'until', 'json'], 'back' => ['back', 'json'], 'digest' => ['digest', 'since', 'json']][$command];
+
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, $allowed, true)) {
+            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap', 'whoami', 'wake', 'wait', 'resume', 'waiting-on', 'replaces', 'tag', 'tag-add', 'tag-remove', 'tag-set', 'child-report'], true)
+                ? "--{$command} cannot be combined with --{$given}"
+                : "--{$given} does not apply to --{$command}");
+        }
+    }
+
+    if (isset($opts['for'], $opts['until'])) {
+        fail('--for and --until cannot be combined');
+    }
+
+    if ($command !== 'away' && $prompt !== '') {
+        fail("--{$command} takes no text");
+    }
+
+    // PHP defaults to UTC; times typed here and times printed here are the machine's clock, as for --at.
+    date_default_timezone_set(\HostAgent\Services\SessionWakeService::system_timezone());
+    $request = ['action' => 'away_' . ($command === 'back' ? 'clear' : 'set')];
+
+    if ($command === 'away') {
+        $until = null;
+
+        if (isset($opts['for'])) {
+            $seconds = is_string($opts['for']) ? away_duration_seconds($opts['for']) : null;
+            $seconds !== null || away_bad_input('--for takes a duration such as 45m, 2h, 1h30m or 1d (at least one minute)');
+            $until = time() + $seconds;
+        } elseif (isset($opts['until'])) {
+            $untilText = is_string($opts['until']) ? $opts['until'] : '';
+            $parsed = trim($untilText) === '' ? false : strtotime($untilText);
+            $parsed !== false || away_bad_input("--until '{$untilText}' is not a time I can read");
+            $until = $parsed;
+        }
+
+        $request = ['action' => 'away_set', 'until' => $until, 'note' => trim($prompt) === '' ? null : $prompt];
+    } elseif ($command === 'digest') {
+        $request = ['action' => 'digest'];
+
+        if (isset($opts['since'])) {
+            $sinceText = is_string($opts['since']) ? $opts['since'] : '';
+            $parsed = trim($sinceText) === '' ? false : strtotime($sinceText);
+            $parsed !== false || away_bad_input("--since '{$sinceText}' is not a time I can read");
+            $request['since'] = $parsed;
+        }
+    }
+
+    $reply = AgentClient::agent_call($request);
+    $done = ($reply['ok'] ?? false) === true;
+    $json = static fn (array $r) => print json_encode($r, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n";
+
+    if ($command === 'back' && !$done && ($reply['message'] ?? null) === 'Not away') {
+        // Not away is still worth a digest: the host picks the last away's start, else 24 hours back.
+        $fallback = AgentClient::agent_call(['action' => 'digest']);
+
+        if (($fallback['ok'] ?? false) === true) {
+            isset($opts['json']) ? $json($reply + ['digest' => $fallback['digest'] ?? null]) : away_print_digest($fallback);
+        } elseif (isset($opts['json'])) {
+            $json($reply);
+        }
+
+        fail('Not away');
+    }
+
+    if (isset($opts['json'])) {
+        $json($reply);
+        exit($done ? 0 : 1);
+    }
+
+    if (!$done) {
+        fail((string)($reply['message'] ?? "{$command} failed"));
+    }
+
+    if ($command === 'away') {
+        $away = $reply['away'] ?? null;
+
+        if (!is_array($away) || !is_int($away['since'] ?? null)) {
+            fail('the host sent no away record');
+        }
+
+        echo 'Away since ', date('H:i', $away['since']), is_int($away['until'] ?? null) ? ' until ' . date('H:i', $away['until']) : '', "\n";
+
+        if (is_string($away['note'] ?? null) && $away['note'] !== '') {
+            echo $away['note'], "\n";
+        }
+    } else {
+        away_print_digest($reply);
+    }
+
+    exit(0);
 }
 
 if (isset($opts['detail']) && !isset($opts['child-report'])) {
