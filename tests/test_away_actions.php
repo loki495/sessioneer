@@ -15,7 +15,8 @@ declare(strict_types=1);
  *  - away_status and inbox_config.away: the record (with the snapshot for the first, without it for the list), null when not away;
  *  - away_clear: ends the away, returns it as last_away with back_at and the digest since its start; "Not away" otherwise;
  *  - digest: since resolution (request, away, last_away, 24 h), the groups from one unfiltered listing, no wait-time
- *    observation, unlisted conversations from session_state, sessions that vanished during the away named in problems.
+ *    observation, unlisted conversations from session_state, sessions that vanished during the away named in problems, except
+ *    one that has any session_state row, even a row older than the away (Contract 22).
  */
 
 require __DIR__ . '/lib/session_state.php';
@@ -279,6 +280,32 @@ inbox_group('digest: the question and options of a waiting row come from the lis
     $item = array_column($digest['groups']['needs_you'] ?? [], null, 'name')[AA_S2] ?? [];
     assert_equal('Do you want to proceed?', $item['question'] ?? null, 'the question is the prompt text of the row');
     assert_equal(['Yes', 'No'], $item['options'] ?? null, 'and the options are the labels of its prompt options');
+});
+
+inbox_group('digest: a vanished snapshot session counts as having state when it has any session_state row, also an unchanged one (Contract 22)', static function () use ($root): void {
+    aa_action('away_clear');
+    $oldConv = 'cccccccc-1111-4111-8111-cccccccccccc';
+    $oldName = 'claude-headless-1700000240';
+    $noneConv = 'cccccccc-2222-4222-8222-cccccccccccc';
+    $noneName = 'claude-headless-1700000241';
+    inbox_make_session($root, $oldName, $oldConv, [['user', 'Go'], ['assistant', 'Working']], ['status' => 'working']);
+    inbox_make_session($root, $noneName, $noneConv, [['user', 'Go'], ['assistant', 'Working']], ['status' => 'working']);
+    SessionStateStore::merge($oldConv, ['state' => 'Continue in this session: finish the import', 'goal' => 'Import job'], time() - 90000);
+    $set = aa_action('away_set', ['note' => 'unchanged state']);
+    $snapshot = aa_snapshot($set['away'] ?? null);
+    assert_equal(['running', 'running'], [$snapshot[$oldName]['bucket'] ?? null, $snapshot[$noneName]['bucket'] ?? null], 'sanity: both sessions were running when the away began');
+
+    foreach ([$oldName, $noneName] as $name) {
+        SidecarStore::delete_sidecar($name);
+        SessionStatusStore::delete_status($name);
+    }
+
+    $digest = (array)aa_action('digest')['digest'];
+    $all = array_merge(...array_values((array)$digest['groups']));
+    $ids = array_column($all, 'conversation_id');
+    assert_true(!in_array($oldConv, $ids, true), 'the vanished session whose session_state row is older than the away is not reported as ended: it has a row, just nothing changed since');
+    assert_true(in_array($noneConv, array_column($digest['groups']['problems'] ?? [], 'conversation_id'), true), 'control: the vanished session with no session_state row at all is still a problem with ended true');
+    aa_action('away_clear');
 });
 
 test_exit();

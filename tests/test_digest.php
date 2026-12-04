@@ -24,6 +24,7 @@ declare(strict_types=1);
  *    and the labels of prompt_options, and for a multi-question prompt from the first question's text and option labels in
  *    prompt_questions; rows carry no needs_andres key;
  *  - the away snapshot is matched to a listed row by conversation id when both have one, else by name (Contract 11.11);
+ *  - url values are URL-encoded, in every item kind (Contract 22);
  *  - the first line while still away (Contract 11.10) and the default time zone (Contract 11.8).
  * Assumptions where the Contract is silent: `$unlistedRecords` is the {conversation_id: {field: {value, at}}} map of
  * SessionStateStore::changed_since(); with a return time and a note the " Back around HH:MM." text follows the note.
@@ -361,6 +362,30 @@ inbox_group('build: a snapshot entry matches a listed row by conversation id whe
     $running = array_map(static fn (array $i): string => (string)$i['name'], $digest['groups']['running']);
     sort($running);
     assert_equal(['name-only', 'new-name', 'no-conv', 'reused'], $running, 'the listed rows are not added twice');
+});
+
+inbox_group('build: url values are URL-encoded (Contract 22)', static function (): void {
+    $name = 'odd name&x=1#frag?q/é';
+    $conversation = 'id with&amp=1#hash';
+    $byName = dg_row($name, 'running', ['agent_session_id' => null]);
+    $byConversation = dg_row('plain-name', 'running', ['agent_session_id' => $conversation]);
+    $unlisted = ['unl id&x=1 #y' => ['state' => ['value' => 'All planned work is done.', 'at' => DG_SINCE + 5]]];
+    $away = ['since' => DG_SINCE, 'until' => null, 'note' => null, 'snapshot' => [['name' => 'snap name&z=1#f', 'conversation_id' => null, 'bucket' => 'running']]];
+    $digest = DigestService::build([$byName, $byConversation], $unlisted, $away, DG_SINCE, DG_NOW);
+    $check = static function (?array $item, string $param, string $expected, string $label): void {
+        $url = (string)($item['url'] ?? '');
+        assert_true($url !== '' && !preg_match('/[\s#]/', $url) && substr_count($url, '&') === 0 && substr_count($url, '?') === 1, "{$label}: the url has no raw space, #, & or extra ? (got {$url})");
+        $parts = parse_url($url);
+        parse_str((string)($parts['query'] ?? ''), $query);
+        assert_equal([$param => $expected], $query, "{$label}: the query decodes to exactly the one value");
+        assert_equal('/session', $parts['path'] ?? null, "{$label}: on /session");
+    };
+    $check(dg_find($digest, 'running', $name), 'session', $name, 'a session name');
+    $check(array_column($digest['groups']['running'], null, 'name')['plain-name'] ?? null, 'agent_session_id', $conversation, 'a conversation id');
+    $check($digest['groups']['done'][0] ?? null, 'agent_session_id', 'unl id&x=1 #y', 'an unlisted conversation');
+    $snap = array_values(array_filter($digest['groups']['problems'], static fn (array $i): bool => $i['conversation_id'] === null))[0] ?? null;
+    $check($snap, 'session', 'snap name&z=1#f', 'a snapshot entry with no conversation id');
+    assert_equal('/session?session=h-none', DigestService::build([dg_row('h-none', 'running', ['agent_session_id' => null])], [], null, DG_SINCE, DG_NOW)['groups']['running'][0]['url'] ?? null, 'a plain name is unchanged');
 });
 
 inbox_group('render_text: an away that ended, the Contract example', static function (): void {

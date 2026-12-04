@@ -20,6 +20,9 @@ declare(strict_types=1);
  *  - needs_you level digest: nothing is pushed;
  *  - an unknown level value means the default;
  *  - no subscriptions: the bookkeeping (alerts, notified) is the same, no request is made.
+ *  - failed send (Contract 20): with subscriptions, an item none of whose sends was accepted or reported expired keeps its
+ *    prior alert (none, here) so the next tick retries; after 3 failed attempts for the same (session, key) it is stored as
+ *    sent; one accepted send, or an expired endpoint, settles it at once. The failing endpoint is the stand-in's /fail (500).
  * Assumptions where the Contract is silent: the rows handed in are annotated (the timer annotates them); the alert pass
  * returns `notified` as the number of sessions a push was made for, independent of subscriptions; the sessions it pushed
  * for are read from the alert table (entries that are new or changed) and the stand-in's request count; the finish pass
@@ -346,6 +349,66 @@ inbox_group('needs_you level digest: stored as sent, nothing is pushed, and a la
     $rows[] = inbox_ui_row('dg-3', 'needs_you', ['since' => $t + 40]);
     assert_equal(['dg-3'], pl_atick($rows, $t + 40 + 120), 'a new wait after the switch is pushed after the grace');
     putenv('PUSH_LEVEL_NEEDS_YOU');
+});
+
+inbox_group('a failed send is retried on the next ticks and stored as sent after 3 failed attempts per (session, key) (Contract 20)', static function () use ($subscription, $port): void {
+    $failing = ['endpoint' => "http://127.0.0.1:{$port}/fail", 'keys' => $subscription['keys']];
+    PushSubscriptionStore::remove_push_subscription($subscription['endpoint']);
+    PushSubscriptionStore::add_push_subscription($failing);
+    $t = PL_T + 60000;
+    $a = static fn (string $request = 'req-fs-a'): array => inbox_ui_row('fs-a', 'needs_you', ['since' => $t - 900, 'prompt_request_id' => $request]);
+    $b = inbox_ui_row('fs-b', 'needs_you', ['since' => $t - 900]);
+    $before = pl_requests();
+    pl_atick([$a()], $t, true);
+    assert_equal($before + 1, pl_requests(), 'attempt 1 of fs-a: one request, answered 500 (not an expiry)');
+    assert_true(!isset(PushAlertStore::read()['fs-a']), 'the send failed: no alert is stored, so the next tick retries');
+    pl_atick([$a(), $b], $t + 10, true);
+    assert_equal($before + 3, pl_requests(), 'tick 2 retries fs-a (attempt 2) and tries the new fs-b (its attempt 1): two requests');
+    assert_true(!isset(PushAlertStore::read()['fs-a']) && !isset(PushAlertStore::read()['fs-b']), 'still nothing is stored for either');
+    pl_atick([$a(), $b], $t + 20, true);
+    assert_equal($before + 5, pl_requests(), 'tick 3: fs-a attempt 3 and fs-b attempt 2');
+    assert_equal('r:req-fs-a', PushAlertStore::read()['fs-a']['key'] ?? null, 'after 3 failed attempts fs-a is stored as sent, so it stops being retried');
+    assert_true(!isset(PushAlertStore::read()['fs-b']), 'fs-b has failed twice only: attempts are counted per session, not per tick');
+    pl_atick([$a(), $b], $t + 30, true);
+    assert_equal($before + 6, pl_requests(), 'tick 4: only fs-b is tried (attempt 3), fs-a is not');
+    assert_equal('r:req-fs-b', PushAlertStore::read()['fs-b']['key'] ?? null, 'and fs-b is stored as sent now');
+    pl_atick([$a(), $b], $t + 40, true);
+    assert_equal($before + 6, pl_requests(), 'tick 5: nothing is sent any more');
+    $status = \HostAgent\Stores\GlobalStateStore::read(PushDeliveryService::push_check_status_key()) ?? [];
+    assert_true(($status['failed'] ?? 0) >= 1, 'the delivery status of the last tick that sent shows the failure (the health box): ' . json_encode($status));
+
+    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 100 - 900, 'prompt_request_id' => 'req-fs-c1'])], $t + 100, true);
+    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 110 - 900, 'prompt_request_id' => 'req-fs-c1'])], $t + 110, true);
+    $mid = pl_requests();
+    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 120 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 120, true);
+    assert_equal($mid + 1, pl_requests(), 'a new prompt of the same session is a new key: sent (attempt 1 of the new key) although the old key failed twice');
+    assert_true(!isset(PushAlertStore::read()['fs-c']), 'and the two earlier failures do not count towards it: nothing is stored yet');
+    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 130 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 130, true);
+    assert_true(!isset(PushAlertStore::read()['fs-c']), 'attempt 2 of the new key: still not stored');
+    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 140 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 140, true);
+    assert_equal('r:req-fs-c2', PushAlertStore::read()['fs-c']['key'] ?? null, 'attempt 3 of the new key stores it');
+
+    PushSubscriptionStore::remove_push_subscription($failing['endpoint']);
+    PushSubscriptionStore::add_push_subscription($subscription);
+});
+
+inbox_group('one ok result stores the alert at once; an expired endpoint counts as handled (Contract 20)', static function () use ($subscription, $port): void {
+    $failing = ['endpoint' => "http://127.0.0.1:{$port}/fail", 'keys' => $subscription['keys']];
+    $gone = ['endpoint' => "http://127.0.0.1:{$port}/gone", 'keys' => $subscription['keys']];
+    $t = PL_T + 70000;
+    PushSubscriptionStore::add_push_subscription($failing);
+    $before = pl_requests();
+    pl_atick([inbox_ui_row('ok-1', 'needs_you', ['since' => $t - 900])], $t, true);
+    assert_equal($before + 2, pl_requests(), 'two subscriptions, two requests (one fails, one is accepted)');
+    assert_equal('r:req-ok-1', PushAlertStore::read()['ok-1']['key'] ?? null, 'one accepted send is enough: stored on the first attempt');
+    PushSubscriptionStore::remove_push_subscription($failing['endpoint']);
+    PushSubscriptionStore::remove_push_subscription($subscription['endpoint']);
+    PushSubscriptionStore::add_push_subscription($gone);
+    pl_atick([inbox_ui_row('ok-2', 'needs_you', ['since' => $t + 10 - 900])], $t + 10, true);
+    assert_equal(1, pl_last()['pruned'] ?? null, 'the expired endpoint is pruned');
+    assert_equal('r:req-ok-2', PushAlertStore::read()['ok-2']['key'] ?? null, 'an expired result is a handled one: stored on the first attempt');
+    assert_equal([], PushSubscriptionStore::read_push_subscriptions(), 'and no subscription is left');
+    PushSubscriptionStore::add_push_subscription($subscription);
 });
 
 inbox_group('no subscriptions: the same bookkeeping, no request', static function () use ($subscription): void {

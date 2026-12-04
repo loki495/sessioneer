@@ -14,6 +14,12 @@ declare(strict_types=1);
  *  - an alert pass that throws is logged at once (stderr), exits 0, and the quota pass still delivers its push; the wait
  *    the failed pass could not announce is announced by the next healthy tick;
  *  - the same failure with SESSIONEER_DEBUG=1 is rethrown at the end of the tick (non-zero exit), after the quota pass ran.
+ *  - a tick whose tmux listing failed (Contract 18): a stand-in `tmux` on PATH answers "ok" (lists one terminal session) or
+ *    "fail" (exit 1, "server exited unexpectedly"); the failed tick counts as degraded, so every stored alert and wait start is
+ *    exactly as before and nothing is sent, and the next healthy tick replays nothing. Seam assumed: the listing's failure
+ *    is read from the exit status/message of the `tmux` command (as SessionService does with all_tmux_panes()), and an absent
+ *    server ("no server running", "error connecting ... No such file or directory", the state of every other group here)
+ *    is an empty box, not a failure.
  * The failure is injected with PHP's auto_prepend_file: a stand-in for HostAgent\Services\PushAlertService and
  * HostAgent\Stores\PushAlertStore whose every static method throws, so the test depends only on the Contract's two class
  * names, not on how the pass is wired inside check_and_send_alerts().
@@ -242,6 +248,84 @@ inbox_group('a degraded annotation changes no alert and sends nothing; the next 
     assert_equal(0, $after['exit'], 'the next healthy tick exits 0');
     assert_equal($before + 1, pt_requests(), 'and it pushes nothing again: the alert was never cleared, so there is nothing to replay');
     assert_equal($stored, PushAlertStore::read()[$name] ?? null, 'the alert is still the same one');
+});
+
+/**
+ * A stand-in `tmux` earlier on the tick's PATH, so no real tmux is ever asked. Mode "ok": the sessions listed in
+ * fakebin/sessions (one `name|activity|attached` per line) exist, each with one pane (an empty pane list would make the
+ * listing prune every tracked session). Mode "fail": every call exits 1 with a message
+ * that is not "no server running" / "error connecting ... (No such file or directory)" (a crashed or unreachable server,
+ * not an empty box), so the listing is incomplete.
+ */
+function pt_fake_tmux(string $mode, array $sessions = []): string
+{
+    global $root;
+
+    $dir = $root . '/fakebin';
+    @mkdir($dir, 0700, true);
+    file_put_contents($dir . '/mode', $mode);
+    file_put_contents($dir . '/sessions', $sessions === [] ? '' : implode("\n", $sessions) . "\n");
+    file_put_contents($dir . '/tmux', <<<'SH'
+#!/bin/sh
+dir=$(dirname "$0")
+if [ "$(cat "$dir/mode")" = "fail" ]; then
+  echo "server exited unexpectedly" >&2
+  exit 1
+fi
+case "$3" in
+  list-sessions) cat "$dir/sessions" ;;
+  list-panes) [ "$4" = "-a" ] && awk -F'|' 'NF { print $1 "|424242|pane" }' "$dir/sessions" ;;
+esac
+exit 0
+SH);
+    chmod($dir . '/tmux', 0700);
+
+    return $dir . ':' . (string)getenv('PATH');
+}
+
+/** @return list<array<string, mixed>> every stored wait time, by session name */
+function pt_waits(): array
+{
+    $pdo = new PDO('sqlite:' . Config::sessions_sqlite_path());
+
+    return $pdo->query('SELECT session_name, wait_key, since FROM inbox_waiting ORDER BY session_name')->fetchAll(PDO::FETCH_ASSOC);
+}
+
+inbox_group('a tick whose tmux listing failed is degraded: no alert is deleted and no wait start is forgotten (Contract 18)', static function () use ($root): void {
+    $name = 'cc-away-tick-18';
+    $conversation = 'eeeeeeee-1111-4111-8111-eeeeeeeeee18';
+    pt_quota(50);
+    inbox_make_session($root, $name, $conversation, [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-tmux-18')], ['runtime' => 'tmux']);
+    AwayStore::set(null, 'out', [], time() - 60);
+    SqliteDb_reset();
+    $path = pt_fake_tmux('ok', [$name . '|' . time() . '|0']);
+    $before = pt_requests();
+    $healthy = pt_tick(['PATH' => $path]);
+    assert_equal(0, $healthy['exit'], 'the healthy tick exits 0' . ($healthy['exit'] === 0 ? '' : ' - ' . $healthy['out']));
+    SqliteDb_reset();
+    $alerts = PushAlertStore::read();
+    $waits = pt_waits();
+    assert_true(isset($alerts[$name]), 'sanity: the terminal session\'s wait is announced and stored while away (the fake tmux lists it)' . (isset($alerts[$name]) ? '' : ' - got ' . json_encode($alerts)));
+    assert_true(in_array($name, array_column($waits, 'session_name'), true), 'sanity: and its wait start is stored');
+    assert_true(count($alerts) >= 2 && count($waits) >= 2, 'sanity: the headless sessions of the earlier groups are stored too');
+    $afterHealthy = pt_requests();
+    assert_true($afterHealthy > $before, 'sanity: the healthy tick pushed the new wait');
+
+    pt_fake_tmux('fail');
+    $failed = pt_tick(['PATH' => $path]);
+    assert_equal(0, $failed['exit'], 'the tick whose tmux listing fails still exits 0 (an incomplete listing is not a crash)');
+    SqliteDb_reset();
+    assert_equal($afterHealthy, pt_requests(), 'the degraded tick sent nothing');
+    assert_equal($alerts, PushAlertStore::read(), 'no stored alert changed: the terminal session missing from the listing is not read as gone');
+    assert_equal($waits, pt_waits(), 'no wait start changed either: wait times are not observed on an incomplete listing, so none of them is deleted');
+
+    pt_fake_tmux('ok', [$name . '|' . time() . '|0']);
+    $after = pt_tick(['PATH' => $path]);
+    assert_equal(0, $after['exit'], 'the next healthy tick exits 0');
+    SqliteDb_reset();
+    assert_equal($afterHealthy, pt_requests(), 'and it replays nothing: the alert was never cleared');
+    assert_equal($alerts, PushAlertStore::read(), 'the alerts are exactly the same');
+    assert_equal($waits, pt_waits(), 'and so are the wait starts (the wait did not restart from now)');
 });
 
 inbox_group('an alert delivery failure stays visible in the delivery status after the whole tick (Contract 17)', static function () use ($root, $okEndpoint, $subscriptionKeys): void {
