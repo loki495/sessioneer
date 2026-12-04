@@ -84,7 +84,7 @@ function tick_row(string $name, int $now): array
 }
 
 /**
- * One tick of the timer at the injected time: the alert pass (needs-you and problem, Contract 11.1) and then the finish pass,
+ * One tick of the timer at the injected time: the finish pass and then the alert pass (needs-you and problem, Contract 11.1 and 17),
  * on the same annotated row. `alerts` is the alert pass's notified count, `notified` the finish pass's list.
  *
  * @return array{alerts: int, notified: list<string>}
@@ -92,9 +92,10 @@ function tick_row(string $name, int $now): array
 function tick_both(string $name, int $now): array
 {
     $row = [tick_row($name, $now)];
+    $finish = PushDeliveryService::check_and_send_pushes($row, $now)['notified'];
     $alerts = method_exists(PushDeliveryService::class, 'check_and_send_alerts') ? PushDeliveryService::check_and_send_alerts($row, $now) : ['notified' => -1];
 
-    return ['alerts' => is_int($alerts['notified'] ?? null) ? $alerts['notified'] : -1, 'notified' => PushDeliveryService::check_and_send_pushes($row, $now)['notified']];
+    return ['alerts' => is_int($alerts['notified'] ?? null) ? $alerts['notified'] : -1, 'notified' => $finish];
 }
 
 echo "Headless Claude: working\n";
