@@ -113,15 +113,7 @@ function dispatch_action(array $request): array
 
     if (in_array($action, ['list', 'launch_list', 'launch_peers', 'launch_spawned'], true)) {
         $key = $action === 'launch_peers' ? 'peers' : 'sessions';
-        if (isset($result[$key]) && is_array($result[$key])) {
-            $tagsBySession = SidecarStore::tags_by_session();
-            foreach ($result[$key] as &$row) {
-                $row['tags'] = $tagsBySession[(string)($row['name'] ?? '')] ?? [];
-            }
-            unset($row);
-            $filter = is_array($request['tag_filter'] ?? null) ? $request['tag_filter'] : [];
-            $result[$key] = array_values(array_filter($result[$key], static fn ($row) => array_diff($filter, $row['tags']) === []));
-        }
+        $result = sessioneer_with_tags($result, $key, is_array($request['tag_filter'] ?? null) ? $request['tag_filter'] : []);
     }
     if ($action === 'session_detail' || $action === 'launch_show') {
         $name = $action === 'session_detail' ? (string)($request['session'] ?? '') : (string)($result['name'] ?? '');
@@ -142,6 +134,41 @@ function dispatch_action(array $request): array
     }
 
     return in_array($action, ['list', 'session_detail'], true) ? sessioneer_with_custom_titles($result, (string)($request['session'] ?? '')) : $result;
+}
+
+/**
+ * Adds each row's tags under $key and keeps only the rows that carry every tag of $filter.
+ *
+ * @param array<string, mixed> $result
+ * @param list<string> $filter
+ * @return array<string, mixed>
+ */
+function sessioneer_with_tags(array $result, string $key, array $filter): array
+{
+    if (isset($result[$key]) && is_array($result[$key])) {
+        $tagsBySession = SidecarStore::tags_by_session();
+        foreach ($result[$key] as &$row) {
+            $row['tags'] = $tagsBySession[(string)($row['name'] ?? '')] ?? [];
+        }
+        unset($row);
+        $result[$key] = array_values(array_filter($result[$key], static fn ($row) => array_diff($filter, $row['tags']) === []));
+    }
+
+    return $result;
+}
+
+/**
+ * The unfiltered `list` rows exactly as the dashboard builds them, before annotation: the digest and the Away
+ * snapshot annotate them without observing wait times.
+ *
+ * @return list<array<string, mixed>>
+ */
+function sessioneer_digest_listing(): array
+{
+    $result = sessioneer_with_tags(sessioneer_dispatch_action(['action' => 'list']), 'sessions', []);
+    $result = sessioneer_with_custom_titles(sessioneer_with_flow(sessioneer_with_stars(sessioneer_with_hierarchy($result))));
+
+    return is_array($result['sessions'] ?? null) ? array_values($result['sessions']) : [];
 }
 
 /**
@@ -445,6 +472,18 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'quick_prompt_dispose':
             return (new \HostAgent\Services\QuickPromptService())->dispose($request);
+
+        case 'away_set':
+            return \HostAgent\Services\AwayActionService::away_set($request);
+
+        case 'away_clear':
+            return \HostAgent\Services\AwayActionService::away_clear();
+
+        case 'away_status':
+            return \HostAgent\Services\AwayActionService::away_status();
+
+        case 'digest':
+            return \HostAgent\Services\AwayActionService::digest($request);
 
         case 'mark_seen':
             return \HostAgent\Services\InboxActionService::mark_seen($request);

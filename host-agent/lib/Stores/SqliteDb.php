@@ -176,6 +176,12 @@ class SqliteDb
                 summary TEXT NOT NULL,
                 generated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS push_alerts (
+                session_name TEXT PRIMARY KEY,
+                alert_key TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                sent_at INTEGER NOT NULL
+            );
             SQL;
     }
 

@@ -59,6 +59,31 @@ class SessionStateStore
     }
 
     /**
+     * Every field of each conversation with any field at or after $since, minus $excludeIds. The exclusion runs
+     * in PHP: a long list of listed sessions would otherwise hit SQLite's bound-variable limit.
+     *
+     * @param list<string> $excludeIds
+     * @return array<string, array<string, array{value: mixed, at: int}>>
+     */
+    public static function changed_since(int $since, array $excludeIds): array
+    {
+        $stmt = self::db()->prepare('SELECT conversation_id, field, value_json, at FROM session_state WHERE conversation_id IN (SELECT conversation_id FROM session_state WHERE at >= ?)');
+        $stmt->execute([$since]);
+        $excluded = array_flip($excludeIds);
+        $out = [];
+
+        foreach ($stmt->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $id = (string)$row['conversation_id'];
+
+            if (!isset($excluded[$id])) {
+                $out[$id][(string)$row['field']] = ['value' => json_decode((string)$row['value_json'], true), 'at' => (int)$row['at']];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * A null value removes the field; an unchanged value keeps its old `at`.
      *
      * @param array<string, mixed> $fields
