@@ -323,9 +323,12 @@ Docker-spawned, makes that impossible by construction — not by convention.
    written stores every current alert and pushes nothing. A send no subscription accepted keeps the prior alert and
    is retried, 3 attempts per session and key (`push_alert_attempts`), then stored as sent. Anything that drops rows
    from the tick's list must count as degraded: a failed record, seen or wait-time read, a thrown annotation, or a
-   failed tmux listing (`listing_ok` false). A degraded tick skips the alert pass and, for a failed listing,
-   observes no wait times, because a missing row would delete its stored alert or wait start and the next healthy
-   tick would push it again. A new source of list rows that can fail must set that flag.
+   failed tmux listing (`listing_ok` false). A degraded tick skips the alert pass. A failed listing also
+   observes no wait times (the dashboard `list` action neither, and strips `listing_ok` from its reply) and skips the
+   parent-notice and finish passes, leaving their stored state alone; the quota pass still runs. Only stderr
+   `no server running` or `error connecting to <socket> (No such file or directory | Connection refused)` counts as
+   an empty listing; any other tmux failure is a failed one. A missing row would otherwise delete its stored alert,
+   wait start or notice state and the next healthy tick would push it again. A new source of list rows that can fail must set that flag.
    A slash command sent to a headless session is an ordinary user message:
    local ones (`/context`, `/usage`) answer without a model call, TUI-only ones
    (`/add-dir`, `/theme`) reply "isn't available in this environment", and an

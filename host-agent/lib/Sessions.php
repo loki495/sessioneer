@@ -122,7 +122,9 @@ function dispatch_action(array $request): array
 
     if ($action === 'list') {
         $result = sessioneer_with_flow(sessioneer_with_stars(sessioneer_with_hierarchy($result)));
-        $result = sessioneer_with_inbox($result, ($request['tag_filter'] ?? []) === []);
+        // A failed tmux listing leaves terminal sessions out; observing then would delete their wait times.
+        $result = sessioneer_with_inbox($result, ($request['tag_filter'] ?? []) === [] && ($result['listing_ok'] ?? true) === true);
+        unset($result['listing_ok']);
     }
 
     if ($action === 'session_detail') {
@@ -499,7 +501,6 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'list':
             $list = ['ok' => true] + SessionService::list_all_sessions();
-            unset($list['listing_ok']);
             $list['sessions'] = sessioneer_merge_headless_sessions($list['sessions']);
             $pendingWakes = SessionWakeService::pending_by_conversation();
 
