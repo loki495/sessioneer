@@ -228,7 +228,7 @@ inbox_group('list action: inbox_config carries the host config', static function
     assert_true(is_array($config), 'the list reply has a top-level inbox_config');
     $config = (array)$config;
     assert_equal(['away', 'interactive_limit', 'summary_enabled', 'task_url_template'], inbox_sorted(array_keys($config)), 'with exactly the four documented keys (Phase 4 adds away)');
-    assert_equal(null, $config['away'] ?? 'missing', 'away is null while nobody is away');
+    assert_true(array_key_exists('away', $config) && $config['away'] === null, 'away is null while nobody is away');
     assert_equal(3, $config['interactive_limit'] ?? null, 'the interactive limit defaults to 3');
     assert_true(is_bool($config['summary_enabled'] ?? null), 'summary_enabled is a boolean');
     assert_true(array_key_exists('task_url_template', $config) && $config['task_url_template'] === null, 'the task url template is null when unset');
