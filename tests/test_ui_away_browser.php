@@ -396,7 +396,7 @@ try {
         assert_true(ibb_act($page, 'digest-round', UAB_DIGEST), 'it is tapped');
         assert_true(ibb_wait($page, "window.__ib.dialogOpen('" . UAB_ROUND . "')", 6.0), 'the Phase 3 round dialog opens');
         assert_true(ibb_wait($page, "(function () { var p = document.querySelector('#ui-round-dialog [data-round-progress]'); return !!p && /\\b1 of 2\\b/.test(window.__ib.norm(p.textContent)); }())", 6.0), 'at "1 of 2"');
-        assert_contains('q-old', ibb_text($page, UAB_ROUND), 'the session that has waited longest is first');
+        assert_contains('Importer fix', ibb_text($page, UAB_ROUND), 'the session that has waited longest (titled "Importer fix") is first');
         assert_true(ibb($page, 'window.__ib.clickRe("(^|\\\\. )Yes$", ' . json_encode(UAB_ROUND) . ')') === true, 'Yes is tapped');
         $answers = [];
         $deadline = microtime(true) + 4;
