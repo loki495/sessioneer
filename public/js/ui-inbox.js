@@ -389,7 +389,7 @@
   }
 
   document.addEventListener('close', function (e) {
-    if (e.target && e.target.id === 'ui-round-dialog') { stopRound(); }
+    if (e.target && /** @type {Element} */ (e.target).id === 'ui-round-dialog') { stopRound(); }
   }, true);
 
   document.addEventListener('click', function (e) {

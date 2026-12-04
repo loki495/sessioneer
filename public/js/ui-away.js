@@ -4,6 +4,7 @@
 (function () {
   'use strict';
 
+  /** @type {{toast: (message: string, isError?: boolean) => void, refresh: () => void}} */
   var cfg = { toast: function () {}, refresh: function () {} };
   var app = document.getElementById('ui-app');
   var csrf = app ? app.getAttribute('data-csrf') : '';

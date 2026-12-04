@@ -7,3 +7,8 @@ declare function escapeHtml(s: string): string;
 interface Document {
   getElementById(elementId: 'push-notify-btn'): HTMLButtonElement | null;
 }
+
+// Window globals each script publishes for the others (ui-prompt.js, ui-inbox.js, ui-away.js).
+declare var UiPrompt: any;
+declare var UiInbox: any;
+declare var UiAway: any;
