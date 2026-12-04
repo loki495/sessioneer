@@ -56,7 +56,7 @@ tmux, agent daemons, process tables, or user configuration directly.
 | Git worktree indicator | ◐ tmux runtime only | ✗ | ✗ | ✗ |
 | Multiple accounts (profiles) | ✓ | ✗ | ✗ | ✗ |
 | File upload / attachment send | ✓ | ✓ | ✓ | ✓ |
-| Web Push on blocked / finished state | ✓ | ✓ | ✓ | ✓, including observe-only Remote blocks |
+| Web Push on needs-you / problem / finished state | ✓ | ✓ | ✓ | ✓, including observe-only Remote blocks |
 
 ## Claude Code implementation
 
@@ -466,8 +466,8 @@ deliberately narrow.
   goal, now line, task, last commit and last test, how long a prompt has waited, how many sessions it blocks,
   and what changed since you last looked. Read state is stored on the server and shared by your devices;
   **Mark read** and **Mark all read** clear it. A banner warns when more than three interactive sessions are
-  active. **Answer round** walks through every waiting session in turn, answering prompts and status-line
-  waits in place. **More context** shows the recorded facts at once, an on-demand model summary labelled as a
+  active. **Answer round** walks through every waiting session in turn, answering prompts (options, folder trust
+  and multi-question forms included) and status-line waits in place. **More context** shows the recorded facts at once, an on-demand model summary labelled as a
   summary, and, for a safe status-line wait, one message asking the session to explain itself. No model runs
   without a tap. Details in `docs/ui.md`; settings (`INBOX_*`, `TASK_URL_TEMPLATE`) in
   `host-agent/.env.example`.
@@ -530,10 +530,19 @@ deliberately narrow.
   `claude -p` sessions never get an `ai-title`, so they show their first prompt.
 - Plan/handoff/todo files are read-only views; todo Markdown is rendered in the
   sidebar.
-- Web Push can notify on blocked and sufficiently long working-to-idle
-  transitions. For Codex Remote this includes an observe-only blocked notice
-  whose push body is the notice "Approval required in Codex Remote." (or
-  "Input required in Codex Remote."), directing the user back to the owning app.
+- Web Push has two levels per kind, `now` (a push) and `digest` (no push; the digest shows it), set with
+  `PUSH_LEVEL_NEEDS_YOU` (default `now`), `PUSH_LEVEL_FINISHED` and `PUSH_LEVEL_PROBLEM` (both default `digest`).
+  A session that needs you (a pending prompt or a "Waiting on Andres:" status line) pushes once per wait: at once
+  while you are away, and after `PUSH_PRESENT_GRACE_SECONDS` (default 120) unanswered while you are present. A
+  prompt push carries Approve and Deny actions where the prompt has them. A session that stopped on an error or an
+  exhausted quota pushes once per error. A long-enough working-to-idle transition pushes when finished is `now`. For
+  Codex Remote a needs-you push carries the notice "Approval required in Codex Remote." (or "Input required in Codex
+  Remote."), directing the user back to the owning app.
+- Away and digest: `sessioneer --away`, `--back` and `--digest` (docs/cli.md, "Away and digest"), the dashboard
+  **Away** button, away banner and digest sheet (docs/ui.md), and the `/away` and `/back` slash commands. Away
+  changes notifications and the digest only. The digest groups what waits on you, what finished, what still runs,
+  what failed or ended and what waits on other work, since the away began, with no model call. **Answer round**
+  from the digest answers every waiting prompt in place.
 - The health panel is split into Global, Claude Code, OpenCode, and Codex
   checks. Antigravity hook installation and its optional quota timer currently
   use the manual commands in the README.

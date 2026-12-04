@@ -6,7 +6,7 @@ Conversations live in each agent's own transcript files. Sessioneer itself keeps
 
 | File | Default location | Lifetime | Tables |
 | --- | --- | --- | --- |
-| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_state`, `session_offers`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends` |
+| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_state`, `session_offers`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends`, `push_alerts`, `push_alert_attempts`, `push_alert_seed` |
 | `push.sqlite` | `host-agent/state/push.sqlite` (`PUSH_SQLITE_FILE` overrides) | persistent (a phone's push subscription must survive a reboot) | `push_subscriptions`, `push_session_state`, `push_quota_state`, `global_state` |
 
 These stores used to be JSON files written read-merge-write, which lost updates when two hooks fired close together (`PreToolUse` and `PermissionRequest` for the same tool call), and quota notifications could fire twice the same way. SQLite serialises writers, so each update is one atomic `UPDATE` or `INSERT ... ON CONFLICT DO UPDATE`: the race is closed structurally, not with a lock around the old read-modify-write.
@@ -49,10 +49,18 @@ The four `parent_notify_*` tables belong to automatic parent notices ([Peer mess
 | `parent_notify_held` | `id`, `child`, `kind`, `detail`, `created_at` | notices waiting for the parent: queued in the same tick, or held while an idle parent is out of quota; dropped after 24 hours |
 | `parent_notify_sends` | `sender`, `target`, `at`; primary key (`sender`, `target`) | the last successful `--send` from one session to another, so a turn end the child already reported by message is not repeated |
 
+The three `push_alert*` tables belong to the needs-you and problem push pass (`PushAlertStore`; see [Web Push](features.md#shared-ui-and-platform-features)). They share the sessions database, so a reboot clears them together and the next tick seeds again instead of replaying old waits.
+
+| Table | Columns | Meaning |
+| --- | --- | --- |
+| `push_alerts` | `session_name` (primary key), `alert_key`, `kind` (`needs_you` or `problem`), `sent_at` | the one alert already handled for each session, so a wait or an error pushes once. A row is stored when its level is `digest` too, and when nobody is subscribed. It is removed when the session leaves that state or the list. `alert_key` is `r:<request id>` or `h:<sha1 of the question and option labels>` for a pending prompt (the same key the Inbox uses to time a wait), `s:<sha1 of the status line and its time>` for a "Waiting on Andres:" status line, and `p:<sha1 of the error text>` or `p:quota` for a problem |
+| `push_alert_attempts` | `session_name` (primary key), `alert_key`, `attempts` | failed sends so far for the alert being retried; after the third failed attempt for one key the alert is stored as sent |
+| `push_alert_seed` | `id` (always 1), `at` | written in the same transaction as the first `push_alerts` write. While it is absent, a tick stores every current wait and problem as sent and pushes nothing |
+
 ## `push.sqlite`
 
-- `push_subscriptions`, `push_session_state` (each session's last `idle`/`working`/`blocked` state and since when, for the "finished" and "needs input" notifications) and `push_quota_state` (which quota notifications already fired for each bucket).
-- `global_state` - a key/JSON store for single-blob state: `quota_live_state` (the default Claude account) and `quota_live_state:<profile>` (each extra Claude account), `antigravity_quota_live_state`, `push_check_status`, `push_quota_check_status`, `headless_sessions_sync`, `codex_headless_sessions_sync`, `opencode_models`, `claude_models_seen` (the newest raw model id read per Claude family, which labels the model dropdown), and `tui_layout_mismatch`.
+- `push_subscriptions`, `push_session_state` (each session's last `idle`/`working`/`blocked` state and since when, for the "finished" notification) and `push_quota_state` (which quota notifications already fired for each bucket).
+- `global_state` - a key/JSON store for single-blob state: `quota_live_state` (the default Claude account) and `quota_live_state:<profile>` (each extra Claude account), `antigravity_quota_live_state`, `away` (the current away: `since`, `until`, `note` and a `snapshot` of every listed session's name, conversation id and Inbox bucket at the start; absent while not away), `away_last` (the newest finished away: the same fields plus `back_at`; replaced by the next one), `push_check_status`, `push_quota_check_status`, `headless_sessions_sync`, `codex_headless_sessions_sync`, `opencode_models`, `claude_models_seen` (the newest raw model id read per Claude family, which labels the model dropdown), and `tui_layout_mismatch`.
 
 ## Who writes the status
 

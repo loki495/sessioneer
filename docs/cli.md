@@ -50,6 +50,11 @@ sessioneer --tag-add 'closer,docs'
 # a Claude running in a terminal Sessioneer did not start: list it, take it over
 sessioneer --bare
 sessioneer --take-over 12345
+
+# step away for two hours, then read what happened
+sessioneer --away --for 2h "at the dentist, only urgent questions"
+sessioneer --back
+sessioneer --digest --since 09:00
 ```
 
 | Option | Meaning |
@@ -108,6 +113,12 @@ sessioneer --take-over 12345
 | `--replaces SOURCE` | Tell Sessioneer that a session continues SOURCE (a session name or conversation id). Without a prompt, the receiver is the calling session, or the one named by `--session` (a name or conversation id); it combines with nothing else except `--json`, and prints `replaces SOURCE: <outcome> (<detail>)`. `outcome` is `archived`, `waiting` (the receiver has not started, the source is working or holds a claim, or `SESSIONEER_CLAIMS_CMD` is unset), `closed` or `gone` (SOURCE is not a tracked session). Refused with exit 1 when the receiver is unknown, SOURCE is the receiver or the session that launched it (a launcher uses `--rotate` or launches with `--replaces`), or SOURCE already has an open link to another live receiver. The same pair again retries. With a prompt it is a launch option: after the launch succeeds, the new session is linked as the receiver of SOURCE even when SOURCE launched it. |
 | `--child-report KIND` | Tell the session that launched the caller (`SESSIONEER_SELF`) that the caller is `blocked` on a prompt or ended its turn (`turn_end`). The `parent-notify` hook calls it; you don't. Only `--detail` may be combined with it, and it takes no prompt. The host stores the report and the push-check tick delivers it ([Peer messaging](#peer-messaging)). A caller with no recorded parent succeeds and nothing is queued. Refused outside a session, for an unknown caller, or for another kind. |
 | `--detail TEXT` | A short text for `--child-report`: the pending question, or the turn's status line. Control characters become spaces and it is cut to 300 characters. Refused without `--child-report`. |
+| `--away [NOTE]` | Start away, or update it when already away. NOTE is the rest of the arguments (trimmed, newlines become spaces, cut to 300 characters; empty means none). Prints `Away since HH:MM`, adding ` until HH:MM` when a return time is set, then the note on its own line. A second `--away` keeps the original start and replaces the return time and note. Works inside a session. Cannot be combined with another action. See [Away and digest](#away-and-digest). |
+| `--for DURATION` | With `--away`: the return time as now plus DURATION, written `Nd`, `Nh`, `Nm` or a combination in that order (`45m`, `2h`, `1h30m`, `1d`), at least one minute. |
+| `--until TIME` | With `--away`: the return time, anything PHP's `strtotime` reads in the machine's time zone, as for `--at`. Use at most one of `--for` and `--until`. |
+| `--back` | End away and print the digest since it started. When not away it prints the digest since the last away (else the last 24 hours), `sessioneer: Not away` on stderr, and exits 1. See [Away and digest](#away-and-digest). |
+| `--digest` | Print the digest of what changed: sessions that wait on you, finished, still running, failed or ended, and waiting on other work. |
+| `--since TIME` | With `--digest`: where the digest starts, anything `strtotime` reads. The default is the start of the current away, else of the last one, else 24 hours ago. |
 | `--rotate [TARGET]` | Start a fresh receiver session for TARGET (default: the calling session) from exactly one of `--handoff`, `--plan` or `--prompt`. The source keeps running here; Sessioneer archives the source as soon as the receiver has started and the source is idle and claim-free: it tries once right after the receiver starts and reports the result as `archive` (`outcome`, `detail`) in the reply, then the `sessioneer-flow-reap` timer retries (`install.sh` enables it when `SESSIONEER_CLAIMS_CMD` is set in `.env`). The receiver's prompt names the source. `--agent`, `--model`, `--effort`, `--profile`, `--workdir` and `--set-name` shape the receiver. Without them it keeps the source agent, workdir, effort and profile, the permission mode where the receiver can reproduce it, and the tool rules when it stays on the same agent; the receiver must be Claude or Codex, so name `--agent` for any other source. A cross-agent rotate refuses an explicit `--model` or `--effort` and a source with tool rules, and a tool-less source cannot rotate at all. Before launching, it checks the source for Dibs claims through `SESSIONEER_CLAIMS_CMD`, takes a per-source lock, and starts the receiver through the launch path. Prints the receiver's name on stdout; host warnings go to stderr. A refusal exits 1 and leaves the source as it is. |
 | `--prompt TEXT` | With `--rotate`: a self-contained prompt of 1 to 8000 characters that the receiver gets with no earlier conversation. With `--offer`: the same text as the last argument. |
 | `--dry-run` | With `--rotate`: print the receiver line (`Receiver: <agent>`, with its account when there is one) and the prompt, and start nothing. |
@@ -218,6 +229,67 @@ Sessioneer tells a parent when one of its children changes state, so the child d
 - **Rotated:** the child rotated to a receiver, read from `rotated_to`.
 
 The push-check timer runs the pass every tick, before and independently of the push gate. It resolves the parent through its own rotation chain (at most 10 hops), so a parent that rotated still receives the notice. While an idle parent's profile is at or above `QUOTA_PARK`, notices are held and sent together later. Each tick sends at most one message per parent and child, joining several notices with `; `. Reports and held notices older than 24 hours are dropped. Children of other agents (Codex, OpenCode, Antigravity) have no hook; the tick reads their blocked and turn-end changes from the dashboard rows instead, with the status line taken from the last message. `PARENT_NOTIFY_ENABLED=0` in the host agent's environment turns the pass off. State lives in the `parent_notify_*` tables of `sessions.sqlite` ([state](state.md)).
+
+## Away and digest
+
+Away tells Sessioneer you are not at your screen. It changes notifications and the digest only: sessions keep following their own rules, and nothing tells a session you are away. Away stays on until `--back` or **Back** on the dashboard; the return time is shown and never acted on.
+
+```bash
+sessioneer --away --for 2h "at the dentist, only urgent questions"
+# Away since 14:02 until 16:02
+# at the dentist, only urgent questions
+
+sessioneer --digest          # what changed since the away started
+sessioneer --back            # end away and print the same digest
+```
+
+- `--away` starts away and records the sessions listed at that moment, so the digest can name one that ended while you were gone. The return time must be later than now and at most 30 days ahead; otherwise the host refuses and nothing changes.
+- `--back` ends away, keeps the record as the last away (only the newest is kept) and prints the digest since its start. `--digest` prints a digest without ending anything.
+- `--since TIME` must not be in the future.
+- All three work inside a session, which is how the `/away` and `/back` slash commands run them. None can be combined with another action, and `--for`, `--until` and `--since` apply only to their own command.
+- `--json` prints the host's reply instead: `{ok, away}` for `--away` (with the `snapshot`), `{ok, away, digest}` for `--back`, `{ok, digest}` for `--digest`. `--back` when not away prints `{ok: false, message: "Not away", digest}`.
+
+Exit status: 0 on success. 2 when a duration or time cannot be read (`--for`, `--until`, `--since`), before anything is sent. 1 for a host refusal (a return time in the past or over 30 days ahead, a `--since` in the future), for `--for` together with `--until`, for options that do not combine, and for `--back` when not away.
+
+### What the digest holds
+
+The digest comes from one unfiltered listing of the dashboard's rows plus the session records of conversations no longer listed. It makes no model call. A session sits in the first group that matches:
+
+| Group (label) | Listed session |
+|---|---|
+| `needs_you` (Waiting on you) | Inbox bucket `needs_you`, whatever its age |
+| `running` (Still running) | bucket `running` |
+| `problems` (Failed or ended) | bucket `problem` |
+| `done` (Done) | bucket `your_move` whose recorded status line changed since the digest start |
+| `waiting` (Waiting on other work) | bucket `waiting` |
+
+Every other listed session only adds to `idle_count`. A conversation that is no longer listed (archived, killed or ended) and has a recorded field changed since the start is `done` when its status line is `All planned work is done.`, `Safe to archive this session.` or starts `Continue in`; otherwise it is `problems` with `ended: true`. When the digest belongs to an away, a session from the away's snapshot that is not listed now and has no record at all is also `problems` with `ended: true`, unless it was idle at the start. Agents that record no session state (OpenCode, Ollama, Antigravity) appear only while listed.
+
+`--json` gives `{since, now, away: {since, until, note, back_at}|null, groups, idle_count}` and, when a group has more than 50 items, `truncated: {group: extra}`. Each group is a list of items with `name`, `conversation_id`, `headline` (the title, else the recorded goal, else `conversation ` and the first 8 characters of the id), `project`, `agent`, `listed`, `ended`, `state`, `now`, `goal`, `task`, `last_commit` and `last_test` (only when newer than the start), `waiting_since`, `blocks`, `question`, `options` (at most 8 labels of 80 characters; the question is cut at 300) and `url`. `question` and `options` are the pending prompt's text and option labels, or the text after `Waiting on Andres:` for a status-line wait. `needs_you` lists the longest wait first; every other group lists the newest status line first.
+
+### Text format
+
+The CLI renders the text itself. Times are in the system time zone, the one `--until`, `--since` and `--at` read.
+
+```
+Away 14:02 to 17:40 (3 h 38 m). Note: was fixing the importer
+Waiting on you (2)
+- Importer fix [shop] waiting 1 h 20 m: Which column holds the SKU? Options: sku / code / Type something
+Done (1)
+- Docs refresh [sessioneer] All planned work is done. Commit abc1234 Fix the index. Tests passed.
+Still running (1)
+- Report job [shop] Now: running the import
+Failed or ended (1)
+- Old worker [shop] ended. Last state: Continue in this session: ...
+Idle: 4
+```
+
+- The first line names the period. While still away: `Away since 14:02 (2 h 10 m so far). Note: <note> Back around 16:00.` The note comes before the return time, and both parts are left out when unset. After `--back`: `Away 14:02 to 17:40 (3 h 38 m).` plus the note. With no away: `Since 09:15 (8 h 25 m).`
+- A group prints as its label and count, then one `- ` line per item. An empty group is omitted. A group cut at 50 items ends with `- and N more`, and the count includes them.
+- `Waiting on you` lines give the wait time, the question and `Options:`. `Failed or ended` lines say `ended` or `stopped` and the last status line. `Done`, `Still running` and `Waiting on other work` lines give the status line (`Now:` text for a running session), then `Commit <sha7> <subject>.` and `Tests passed.` or `Tests failed.` when recorded since the start.
+- A digest with no group prints `Nothing changed.`. `Idle: N` closes the output when any listed session was idle.
+
+The dashboard shows the same digest, with times in the browser's time zone (see [UI](ui.md)). Phone alerts while away are described under Web Push in [features](features.md#shared-ui-and-platform-features).
 
 ## Codex
 

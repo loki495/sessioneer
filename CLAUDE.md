@@ -309,6 +309,23 @@ Docker-spawned, makes that impossible by construction — not by convention.
    independently of the push gate, to send automatic parent notices
    (docs/cli.md, "Automatic notices to the parent"); `PARENT_NOTIFY_ENABLED=0`
    turns it off.
+   The tick lists the sessions through the dashboard's overlay (`sessioneer_with_flow`), annotates them once with
+   `InboxService::annotate()` (which observes prompt wait times) and runs three passes, each in its own try/catch
+   (a crash is logged at once and rethrown after the last pass in debug): the finished pass
+   (`PushDeliveryService::check_and_send_pushes()`), the alert pass (`check_and_send_alerts()`, with
+   `PushAlertService::plan()`), then the quota pass, so an alert delivery failure has the last word on the delivery
+   status. The alert pass pushes a `needs_you` row (a prompt or a "Waiting on Andres:" status line) once per wait,
+   and a `problem` row once per error. Levels are `now` (push) or `digest` (the digest shows it): needs you defaults
+   to `now`, finished and problem to `digest`, set by `PUSH_LEVEL_NEEDS_YOU`, `PUSH_LEVEL_FINISHED` and
+   `PUSH_LEVEL_PROBLEM` in the host agent environment and read on every tick. A wait pushes at once while `AwayStore`
+   holds an away record, else after `PUSH_PRESENT_GRACE_SECONDS`. Alerts live in `push_alerts` (sessions database)
+   and are stored even at level `digest` or with no subscription; the first tick after `push_alert_seed` was never
+   written stores every current alert and pushes nothing. A send no subscription accepted keeps the prior alert and
+   is retried, 3 attempts per session and key (`push_alert_attempts`), then stored as sent. Anything that drops rows
+   from the tick's list must count as degraded: a failed record, seen or wait-time read, a thrown annotation, or a
+   failed tmux listing (`listing_ok` false). A degraded tick skips the alert pass and, for a failed listing,
+   observes no wait times, because a missing row would delete its stored alert or wait start and the next healthy
+   tick would push it again. A new source of list rows that can fail must set that flag.
    A slash command sent to a headless session is an ordinary user message:
    local ones (`/context`, `/usage`) answer without a model call, TUI-only ones
    (`/add-dir`, `/theme`) reply "isn't available in this environment", and an

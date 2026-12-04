@@ -85,7 +85,7 @@ from a real one.
   new live session.
 - **Mobile-first PWA**: responsive design, light and dark themes, works as an
   installed home-screen icon on iOS/Android, with Web Push notifications for
-  blocked/stopped sessions (see "Web Push notifications" below).
+  sessions that need you or stopped (see "Web Push notifications" below).
 
 The UI is the current, mobile-first redesign: `/` is the dashboard,
 `/session` a session and `/archived-session` an archived conversation.
@@ -480,8 +480,11 @@ menu → Add to Home Screen).
 
 ## Web Push notifications
 
-Lets a session's newly-blocked prompt reach your phone without the tab
-open and polling. Off by default on a fresh checkout (no VAPID keys, no
+Lets a session that needs you (a pending prompt or a "Waiting on Andres:"
+status line) or stopped on an error reach your phone without the tab open and
+polling. While you are away (`sessioneer --away`) a wait pushes at once; otherwise
+after two minutes unanswered. `PUSH_LEVEL_*` in `host-agent/.env.example` chooses
+what pushes and what only shows in the digest. Off by default on a fresh checkout (no VAPID keys, no
 timer running) - every piece is a harmless no-op until you opt in.
 
 0. **Requires HTTPS - a hard platform requirement, not optional.** Service
@@ -520,7 +523,7 @@ timer running) - every piece is a harmless no-op until you opt in.
    Requires the site to already be added to the home screen first - iOS
    Safari only exposes the Push API to a home-screen-launched PWA, not a
    regular browser tab.
-4. Enable the timer that actually checks for newly-blocked sessions and
+4. Enable the timer that actually checks for sessions that need you and
    sends the pushes (installed but left disabled by `install.sh`, since
    starting a new recurring background service deserves a deliberate
    opt-in):
