@@ -439,6 +439,7 @@
       .then(function (data) {
         inFlight = false;
         if (!data || !data.ok) { return; }
+        if (typeof data.away_html === 'string') { window.UiAway.apply(data.away_html); }
         applyCounts(data.counts);
         // An open menu, a band with a request in flight, or a band error still being read would be
         // destroyed by the swap (ui-flow.js removes its error after a few seconds, so the list resumes).
@@ -1066,6 +1067,11 @@
   document.getElementById('ui-focus-select').addEventListener('change', function () {
     var opt = this.options[this.selectedIndex];
     setFocus(this.value ? { key: this.value, label: opt.textContent } : null);
+  });
+
+  window.UiAway.attach({
+    toast: toast,
+    refresh: function () { lastHtml = ''; poll(); }
   });
 
   window.UiInbox.attach({

@@ -28,13 +28,18 @@
   </div>
 
   <section class="ui-panel" id="ui-panel-sessions" data-panel="sessions">
+    <div id="ui-away-slot"><?= \App\Views\UiView::away_banner_html($inboxConfig['away']) ?></div>
     <div class="ui-toolbar" id="ui-toolbar">
       <div class="ui-views" role="group" aria-label="View">
         <button type="button" class="ui-view-btn is-on" data-view="inbox" aria-pressed="true">Inbox</button>
         <button type="button" class="ui-view-btn" data-view="projects" aria-pressed="false">Projects</button>
         <button type="button" class="ui-view-btn" data-view="list" aria-pressed="false">List</button>
       </div>
-      <button type="button" class="ui-btn ui-btn-quiet" data-act="mark-all-read" id="ui-mark-all">Mark all read</button>
+      <div class="ui-toolbar-actions">
+        <button type="button" class="ui-btn ui-btn-quiet" data-act="digest-open">Digest</button>
+        <button type="button" class="ui-btn ui-btn-quiet" data-act="away-open" id="ui-away-open"><?= $inboxConfig['away'] !== null ? 'Update away' : 'Away' ?></button>
+        <button type="button" class="ui-btn ui-btn-quiet" data-act="mark-all-read" id="ui-mark-all">Mark all read</button>
+      </div>
     </div>
     <div id="ui-interactive-warning" class="ui-banner ui-banner-warn" role="status" hidden></div>
     <div class="ui-focusbar">
@@ -204,6 +209,7 @@
 
 <?= $this->insert('ui/round-dialog') ?>
 <?= $this->insert('ui/context-dialog') ?>
+<?= $this->insert('ui/away-dialogs') ?>
 
 <div id="ui-toast" class="ui-toast" role="status" aria-live="polite" hidden></div>
 </div>
@@ -214,4 +220,5 @@
 <script src="<?= \App\Assets::versioned_url('/js/ui-wakes.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-voice.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-inbox.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-away.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui.js') ?>"></script>

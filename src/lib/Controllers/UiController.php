@@ -235,6 +235,7 @@ class UiController extends Controller
             'counts' => UiView::counts($sessions, $inboxConfig['interactive_limit']),
             'sessions_html' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template']),
             'bare_html' => UiView::bare_html($listResult['bare'] ?? [], $csrfToken),
+            'away_html' => UiView::away_banner_html($inboxConfig['away']),
         ]);
     }
 
@@ -381,6 +382,9 @@ class UiController extends Controller
                 'message' => (string)($_POST['text'] ?? ''),
             ]),
             'wake_cancel' => $this->wake_cancel(),
+            'away_set' => $this->away_set(),
+            'away_clear' => $this->away_reply(AgentClient::agent_call(['action' => 'away_clear'])),
+            'digest' => AgentClient::agent_call(['action' => 'digest']),
             'flow_continuation' => AgentClient::agent_call(['action' => 'flow_continuation', 'session' => $_POST['session'] ?? null]),
             'flow_continue_rotate' => $this->flow_continue_rotate(),
             'flow_rotate' => $this->flow_rotate(),
@@ -410,6 +414,46 @@ class UiController extends Controller
         };
 
         echo json_encode($result);
+    }
+
+    /**
+     * Start or update away. The browser worked the return time out in its own zone and posts it as unix seconds (empty for
+     * none); a value the host would refuse is refused here without a call, and the host checks it again.
+     *
+     * @return array<string, mixed>
+     */
+    private function away_set(): array
+    {
+        $posted = $_POST['until'] ?? '';
+        $now = time();
+        $until = null;
+
+        if ($posted !== '') {
+            $until = is_string($posted) && preg_match('/^[0-9]{1,12}$/D', $posted) === 1 ? (int)$posted : 0;
+
+            if ($until <= $now || $until > $now + 30 * 86400) {
+                return ['ok' => false, 'message' => 'The return time must be later than now and at most 30 days ahead'];
+            }
+        }
+
+        $note = is_string($_POST['note'] ?? null) ? trim($_POST['note']) : '';
+
+        return $this->away_reply(AgentClient::agent_call(['action' => 'away_set', 'until' => $until, 'note' => $note === '' ? null : $note]));
+    }
+
+    /**
+     * The host's away reply without its session snapshot, which the page never reads.
+     *
+     * @param array<string, mixed> $reply
+     * @return array<string, mixed>
+     */
+    private function away_reply(array $reply): array
+    {
+        if (is_array($reply['away'] ?? null)) {
+            unset($reply['away']['snapshot']);
+        }
+
+        return $reply;
     }
 
     /**

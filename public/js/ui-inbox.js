@@ -401,6 +401,7 @@
   window.UiInbox = {
     attach: function (options) { Object.keys(options).forEach(function (k) { cfg[k] = options[k]; }); },
     markSeen: markSeen,
-    openContext: openContext
+    openContext: openContext,
+    openRound: openRound
   };
 }());

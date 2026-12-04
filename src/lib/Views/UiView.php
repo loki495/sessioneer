@@ -203,7 +203,7 @@ class UiView extends View
      * The host's `inbox_config` reply key as the page attributes need it.
      *
      * @param array<string, mixed> $listResult
-     * @return array{interactive_limit:int, summary_enabled:bool, task_url_template:?string}
+     * @return array{interactive_limit:int, summary_enabled:bool, task_url_template:?string, away:?array{since:int, until:?int, note:?string}}
      */
     public static function inbox_config(array $listResult): array
     {
@@ -214,7 +214,37 @@ class UiView extends View
             'interactive_limit' => max(1, (int)($config['interactive_limit'] ?? 3)),
             'summary_enabled' => ($config['summary_enabled'] ?? true) !== false,
             'task_url_template' => is_string($template) && preg_match('#^https?://#i', $template) === 1 ? $template : null,
+            'away' => self::away_record($config['away'] ?? null),
         ];
+    }
+
+    /**
+     * The host's away record as the banner needs it; anything malformed is "not away", never a broken page.
+     *
+     * @return array{since:int, until:?int, note:?string}|null
+     */
+    private static function away_record(mixed $away): ?array
+    {
+        if (!is_array($away) || !is_numeric($away['since'] ?? null)) {
+            return null;
+        }
+
+        return [
+            'since' => (int)$away['since'],
+            'until' => is_numeric($away['until'] ?? null) ? (int)$away['until'] : null,
+            'note' => is_string($away['note'] ?? null) && $away['note'] !== '' ? $away['note'] : null,
+        ];
+    }
+
+    /**
+     * The away banner as the dashboard and every poll fragment draw it; empty while not away. The times are filled in by
+     * public/js/ui-away.js in the browser's zone, so the markup carries only the unix times.
+     *
+     * @param array{since:int, until:?int, note:?string}|null $away
+     */
+    public static function away_banner_html(?array $away): string
+    {
+        return $away === null ? '' : self::render('ui/away-banner', ['away' => $away]);
     }
 
     /**
