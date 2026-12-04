@@ -340,9 +340,15 @@ inbox_group('an alert delivery failure stays visible in the delivery status afte
     assert_true(($status['sent'] ?? 0) >= 1 && ($status['failed'] ?? 0) >= 1, 'the status counts the attempt and the failure after the whole tick (the session pass runs first, the alert pass has the last word): ' . json_encode($status));
     assert_true(is_string($status['last_failure_message'] ?? null) && $status['last_failure_message'] !== '', 'with a failure message');
     assert_equal(false, PushHealthService::push_delivery_check()['ok'] ?? null, 'push_delivery_check reports the failure');
-    $quiet = pt_tick();
-    assert_equal(0, $quiet['exit'], 'a quiet tick afterwards exits 0');
-    assert_equal(true, PushHealthService::push_delivery_check()['ok'] ?? null, 'and the next quiet tick clears it again (the status reflects the most recent tick)');
+    // Contract 20: the unsettled alert is retried on the next tick, so a tick that settles it must have a working subscription.
+    PushSubscriptionStore::remove_push_subscription('http://127.0.0.1:1/nothing-listens-here');
+    PushSubscriptionStore::add_push_subscription(['endpoint' => $okEndpoint, 'keys' => $subscriptionKeys]);
+    SqliteDb_reset();
+    $before = pt_requests();
+    $retry = pt_tick();
+    assert_equal(0, $retry['exit'], 'the retry tick exits 0');
+    assert_equal($before + 1, pt_requests(), 'the retry delivers the unsettled alert: one more request reaches the stub');
+    assert_equal(true, PushHealthService::push_delivery_check()['ok'] ?? null, 'and the delivery status clears again (it reflects the most recent tick that sent)');
 });
 
 test_exit();
