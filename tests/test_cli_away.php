@@ -182,6 +182,7 @@ try {
             'done' => [away_item('docs', ['headline' => 'Docs refresh', 'state' => ['value' => 'All planned work is done.', 'at' => $until - 600]])],
         ], ['since' => $since, 'now' => $until, 'away' => ['since' => $since, 'until' => null, 'note' => 'was fixing the importer', 'back_at' => $until], 'idle_count' => 4]);
         $away = ['since' => $since, 'until' => null, 'note' => 'was fixing the importer', 'back_at' => $until, 'snapshot' => []];
+        $rig->reset();
         $rig->replies(['away_clear' => ['ok' => true, 'away' => $away, 'digest' => $digest]]);
         [$code, $out, $err] = $rig->run(['--back']);
         assert_equal(0, $code, '--back: exit 0' . ($code === 0 ? '' : " - stderr: {$err}"));
@@ -198,6 +199,7 @@ try {
 
     inbox_group('--back when not away: exit 1, "Not away", and the digest since last_away or 24 hours', static function () use ($rig, $since, $until): void {
         $digest = away_digest(['done' => [away_item('docs', ['headline' => 'Docs refresh', 'state' => ['value' => 'All planned work is done.', 'at' => $until - 600]])]], ['since' => $since, 'now' => $until, 'away' => null, 'idle_count' => 1]);
+        $rig->reset();
         $rig->replies(['away_clear' => ['ok' => false, 'message' => 'Not away'], 'digest' => ['ok' => true, 'digest' => $digest]]);
         [$code, $out, $err] = $rig->run(['--back']);
         assert_equal(1, $code, 'exit 1');
@@ -206,6 +208,11 @@ try {
         $actions = $rig->actions();
         assert_equal('away_clear', $actions[0] ?? null, 'away_clear was asked first');
         assert_true(in_array('digest', $actions, true), 'then the digest');
+        $rig->reset();
+        $rig->replies(['away_clear' => ['ok' => false, 'message' => 'Not away'], 'digest' => ['ok' => true, 'digest' => $digest]]);
+        [$code, $out] = $rig->run(['--back', '--json']);
+        $json = json_decode($out, true);
+        assert_equal([1, false, 'Not away'], [$code, $json['ok'] ?? null, $json['message'] ?? null], '--back --json when not away: the refusal is printed as JSON and the exit is 1');
         $rig->reset();
         $rig->replies(['away_clear' => ['ok' => false, 'message' => 'Not away']]);
         [$code, , $err] = $rig->run(['--back']);
@@ -216,6 +223,7 @@ try {
     inbox_group('the CLI uses the system time zone (TZ) for --until, --since and the text it renders (Contract 11.8)', static function () use ($rig, $set, $since, $until): void {
         $tokyo = new DateTimeZone('Asia/Tokyo');
         $env = ['SESSIONEER_SELF' => 'cc-self', 'TZ' => 'Asia/Tokyo'];
+        $rig->reset();
         $rig->replies($set());
         [$code, $out] = $rig->run(['--away', '--until', 'tomorrow 09:00'], $env);
         $want = (new DateTimeImmutable('tomorrow 09:00', $tokyo))->getTimestamp();
@@ -227,6 +235,7 @@ try {
         $rig->run(['--digest', '--since', '2026-12-03 09:15'], $env);
         assert_equal((new DateTimeImmutable('2026-12-03 09:15', $tokyo))->getTimestamp(), $rig->requests()[0]['since'] ?? null, '--since is read in the TZ zone');
         $digest = away_digest(['running' => [away_item('r')]], ['since' => $since, 'now' => $until, 'away' => ['since' => $since, 'until' => null, 'note' => null, 'back_at' => $until]]);
+        $rig->reset();
         $rig->replies(['digest' => ['ok' => true, 'digest' => $digest]]);
         [, $out] = $rig->run(['--digest'], $env);
         assert_equal(rtrim(DigestService::render_text($digest, $tokyo)), rtrim($out), '--digest renders the text itself in the TZ zone');
@@ -239,6 +248,7 @@ try {
             'running' => [away_item('run', ['headline' => 'Big refactor'])],
             'problems' => [away_item('old', ['headline' => 'Old worker', 'name' => null, 'listed' => false, 'ended' => true, 'state' => ['value' => 'Continue in this session: x', 'at' => $until - 10]])],
         ], ['since' => $since, 'now' => $until, 'away' => null, 'idle_count' => 2]);
+        $rig->reset();
         $rig->replies(['digest' => ['ok' => true, 'digest' => $digest]]);
         [$code, $out, $err] = $rig->run(['--digest']);
         $req = $rig->requests()[0] ?? [];
