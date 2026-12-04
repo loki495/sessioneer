@@ -13,6 +13,8 @@ declare(strict_types=1);
  *  - SessionStateStore::changed_since: whole records of conversations with any field at >= since, boundary included,
  *    minus the excluded ids, in the {id: {field: {value, at}}} shape of read_many(), safe for a long exclusion list and
  *    for ids that look like SQL.
+ *  - replace() compares maps by key, not by order (Contract 22), so an unchanged table is never rewritten; the seeded marker
+ *    is stored in the sessions database with push_alerts (Contract 21), so losing either database leaves the pair consistent.
  * The note, until and since-keeping rules of the host ACTIONS are in test_away_actions.php (the stores take values as given).
  */
 
@@ -166,6 +168,65 @@ inbox_group('SessionStateStore::changed_since: excluded ids and odd ids', static
     })(), 'excluded ids that look like SQL are plain ids and exclude nothing');
     SessionStateStore::merge("conv'x\"y", ['goal' => 'Odd id'], 5000);
     assert_equal('Odd id', SessionStateStore::changed_since(5000, [])["conv'x\"y"]['goal']['value'] ?? null, 'a conversation id with quotes comes back as it was stored');
+});
+
+inbox_group('PushAlertStore::replace compares key-sorted maps: the same alerts in another key order are not rewritten (Contract 22)', static function (): void {
+    $alerts = ['zeta' => ['key' => 'r:1', 'sent_at' => 100], 'alpha' => ['key' => 'r:2', 'sent_at' => 200], 'mid' => ['key' => 'r:3', 'sent_at' => 300]];
+    PushAlertStore::replace($alerts);
+    $pdo = new PDO('sqlite:' . \HostAgent\Services\Config::sessions_sqlite_path());
+    $pdo->exec('CREATE TABLE IF NOT EXISTS test_alert_writes (session_name TEXT)');
+    $pdo->exec('DELETE FROM test_alert_writes');
+    $pdo->exec('CREATE TRIGGER IF NOT EXISTS test_alert_deletes AFTER DELETE ON push_alerts BEGIN INSERT INTO test_alert_writes (session_name) VALUES (old.session_name); END');
+    $writes = static fn (): int => (int)$pdo->query('SELECT COUNT(*) FROM test_alert_writes')->fetchColumn();
+
+    foreach ([['mid', 'zeta', 'alpha'], ['alpha', 'mid', 'zeta'], ['zeta', 'alpha', 'mid']] as $order) {
+        $shuffled = [];
+
+        foreach ($order as $name) {
+            $shuffled[$name] = $alerts[$name];
+        }
+
+        PushAlertStore::replace($shuffled);
+    }
+
+    assert_equal(0, $writes(), 'handing the same alerts in any key order rewrites nothing (the table is not deleted and refilled)');
+    $mark = $writes();
+    PushAlertStore::replace(['mid' => $alerts['mid'], 'zeta' => $alerts['zeta']]);
+    assert_equal($mark + 3, $writes(), 'a real change still rewrites the table (control: the trigger sees the delete)');
+    assert_equal(['mid', 'zeta'], array_keys((static function (): array {
+        $read = PushAlertStore::read();
+        ksort($read);
+
+        return $read;
+    })()), 'and stores what was given');
+    $pdo->exec('DROP TRIGGER test_alert_deletes');
+    $pdo->exec('DROP TABLE test_alert_writes');
+});
+
+inbox_group('PushAlertStore: the seeded marker lives in the sessions database with the alerts, not in the push database (Contract 21)', static function (): void {
+    PushAlertStore::replace(['sess-seed' => ['key' => 'r:seed', 'sent_at' => 1]]);
+    assert_equal(true, PushAlertStore::seeded(), 'sanity: seeded after a write');
+    $push = (string)getenv('PUSH_SQLITE_FILE');
+    $sessions = \HostAgent\Services\Config::sessions_sqlite_path();
+    assert_true($push !== '' && $push !== $sessions, 'sanity: the push and the sessions database are two files');
+    SqliteDb::reset_connections_for_tests();
+
+    foreach (['', '-wal', '-shm'] as $suffix) {
+        @unlink($push . $suffix);
+    }
+
+    assert_equal(true, PushAlertStore::seeded(), 'losing the push database does not unseed the alerts: the marker is not stored there');
+    assert_equal(['sess-seed' => ['key' => 'r:seed', 'sent_at' => 1]], PushAlertStore::read(), 'and the alerts are still there');
+    SqliteDb::reset_connections_for_tests();
+
+    foreach (['', '-wal', '-shm'] as $suffix) {
+        @unlink($sessions . $suffix);
+    }
+
+    assert_equal([], PushAlertStore::read(), 'losing the sessions database loses the alerts');
+    assert_equal(false, PushAlertStore::seeded(), 'and the marker with them: the next tick seeds again instead of replaying every wait with no alert stored');
+    PushAlertStore::replace([]);
+    assert_equal(true, PushAlertStore::seeded(), 'writing again seeds it');
 });
 
 test_exit();

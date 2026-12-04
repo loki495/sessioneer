@@ -19,6 +19,8 @@ declare(strict_types=1);
  *    (a number, a list of numbers, {text} for a typed answer, newlines flattened), the round advances, a refusal is shown;
  *  - still "Open session to answer": a Codex prompt answered outside Sessioneer (with its note), a prompt with neither
  *    options nor questions, and a read-only session;
+ *  - an option number with markup in it is escaped in the shared prompt renderer (Contract 22), for both the answer and the
+ *    free-text button;
  *  - the dashboard card is unchanged: it still opens the session for folder-trust, multi-question and terminal prompts and
  *    still offers its option buttons for a plain prompt of a headless session.
  * Skips (exit 0) when no Chrome is installed.
@@ -413,6 +415,20 @@ try {
         assert_equal(false, ibb($page, 'window.__ib.hasCardAct("card-tmux", "answer")'), 'a terminal (tmux) card is still read only: no answer buttons');
         assert_contains('Open session', (string)ibb($page, 'window.__ib.cardText("card-tmux")'), 'it still opens the session');
         assert_equal(true, ibb($page, 'window.__ib.hasCardAct("card-plain", "answer")'), 'a plain prompt card of a headless session keeps its option buttons');
+    });
+
+    $group('Option numbers are escaped like labels: a number carrying markup is text, never an element or an attribute (Contract 22)', static function () use (&$page, $base, $set): void {
+        $evil = '1"><img src=x onerror="window.__ura_pwn=1">';
+        $evilFree = '2" data-evil="yes';
+        $set([ura_row('esc-1', ['prompt_options' => [['number' => $evil, 'label' => 'Yes'], ['number' => $evilFree, 'label' => 'Type something']]])]);
+        ura_open_round($page, $base, 1);
+        usleep(400000);
+        assert_equal(0, ibb($page, "document.querySelectorAll('#ui-round-dialog img').length"), 'no element was made from the number');
+        assert_equal(true, ibb($page, "typeof window.__ura_pwn === 'undefined'"), 'and nothing ran');
+        assert_equal(false, ibb($page, "!!document.querySelector('#ui-round-dialog [data-evil]')"), 'no attribute was injected through the number of a free-text option');
+        $options = ura_options($page);
+        assert_equal([$evil, $evilFree], array_column($options, 'number'), 'the buttons carry the numbers as plain attribute values');
+        assert_true(str_contains((string)($options[0]['text'] ?? ''), $evil . '. Yes'), 'and show them as text before the label');
     });
 
     $group('1440px: a multi-question form fits the dialog', static function () use (&$page, $base, $set): void {

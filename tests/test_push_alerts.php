@@ -17,6 +17,7 @@ declare(strict_types=1);
  *    "<headline> needs you" with the text after "Waiting on Andres:" cut at 140; both open /session?session=<name>;
  *  - level digest: a kind at digest level never produces a push;
  *  - problem: "<headline> stopped" with the error text, once per (session, error text or quota), no grace.
+ *  - unknown quota (Contract 19): a row whose quota_exhausted is null keeps a stored "p:quota" alert, only false clears it.
  * Assumptions where the Contract is silent: plan() levels is {needs_you, finished, problem} => now|digest and send items'
  * kind is "needs_you" or "problem"; a problem push needs no grace; an annotated row carries inbox.bucket and inbox.since.
  */
@@ -316,6 +317,29 @@ inbox_group('plan: a problem at level digest, a cleared problem, and the other k
     $mixed = pa_plan([inbox_ui_row('k1', 'needs_you', ['since' => PA_NOW - 500]), inbox_ui_row('k2', 'problem'), inbox_ui_row('k3', 'running'), inbox_ui_row('k4', 'idle'), inbox_ui_row('k5', 'your_move')], false, [], true, $levels);
     assert_equal(['k1', 'k2'], pa_names($mixed), 'running, idle and ready sessions produce nothing in plan(), needs you and problem do');
     assert_equal(['needs_you', 'problem'], array_map(static fn (string $n): string => (string)pa_one($mixed, $n)['kind'], ['k1', 'k2']), 'each with its kind');
+});
+
+inbox_group('plan: an unknown quota reading keeps a stored quota alert, only false clears it (Contract 19)', static function (): void {
+    $levels = pa_levels(['problem' => 'now']);
+    $quota = inbox_ui_row('q1', 'problem', ['last_turn_error' => null, 'quota_exhausted' => true]);
+    $stored = pa_plan([$quota], false, [], true, $levels)['alerts'] ?? [];
+    assert_equal('p:quota', $stored['q1']['key'] ?? null, 'the quota alert is stored under the key "p:quota"');
+
+    foreach (['idle', 'your_move'] as $bucket) {
+        $unknown = inbox_ui_row('q1', $bucket, ['quota_exhausted' => null]);
+        $plan = pa_plan([$unknown], false, $stored, true, $levels);
+        assert_equal($stored, $plan['alerts'] ?? null, "a {$bucket} row with quota_exhausted null (the quota read failed this tick): the alert is kept as it was");
+        assert_equal([], $plan['send'] ?? null, 'and nothing is pushed');
+        assert_equal($stored, pa_plan([$unknown], true, $stored, true, $levels)['alerts'] ?? null, "{$bucket} while away: the same");
+    }
+
+    $known = pa_plan([inbox_ui_row('q1', 'idle', ['quota_exhausted' => false])], false, $stored, true, $levels);
+    assert_equal([], $known['alerts'] ?? null, 'quota_exhausted false (a real reading: the window reset): the alert is cleared');
+    $again = pa_plan([$quota], false, $known['alerts'], true, $levels);
+    assert_equal(['q1'], pa_names($again), 'and the next exhaustion is a new event: pushed again');
+    $text = ['q2' => ['key' => 'p:' . sha1('Crashed: out of memory'), 'sent_at' => PA_NOW - 500]];
+    assert_equal([], pa_plan([inbox_ui_row('q2', 'idle', ['quota_exhausted' => null])], false, $text, true, $levels)['alerts'] ?? null, 'an error-text problem alert is not a quota alert: it still clears when the row leaves the problem bucket');
+    assert_equal([], pa_plan([], false, $stored, true, $levels)['alerts'] ?? null, 'and a quota alert of a session that is no longer listed is cleared as before');
 });
 
 test_exit();

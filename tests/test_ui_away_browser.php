@@ -15,6 +15,9 @@ declare(strict_types=1);
  *  - banner: "Away since HH:MM, back around HH:MM · note" in the browser's local time, "(passed)" after the return time,
  *    no "back around" without one, data-since/data-until; no banner when not away;
  *  - Back: posts away_clear, opens the digest sheet with the returned digest, the banner goes away;
+ *  - a /fragment response requested before Back and delivered after it is ignored (generation counter, Contract 22): the page's
+ *    fetch is wrapped to hold one response across the Back click; only Back is covered (a stale fragment after Start away is
+ *    harmless to see, the next poll shows the banner either way);
  *  - Digest: from the banner and from the menu at any time, posts digest, shows the note first and the non-empty groups in
  *    Contract order with counts, every item with headline, project, state, short commit sha, tests, waiting time,
  *    question and options and a link to its url; an unlisted ended session is said to have ended;
@@ -316,6 +319,31 @@ try {
         assert_true(ibb_wait($page, "!document.querySelector('#ui-away-banner') || !window.__ib.shown(document.querySelector('#ui-away-banner'))", 8.0), 'the banner is gone');
         $label = (string)ibb($page, "window.__ib.norm((Array.prototype.slice.call(document.querySelectorAll('[data-act=\"away-open\"]')).filter(window.__ib.shown)[0] || document.body).textContent)");
         assert_true(stripos($label, 'update') === false, 'and the button reads Away again (not Update away)');
+    });
+
+    $group('A dashboard fragment that was requested before Back does not bring the banner back (Contract 22)', static function () use (&$page, $set, $open, $log, $now): void {
+        [$record, $ended] = uab_away($now, $now + 3600, 'lunch');
+        $set(uab_config($record) + ['digest' => uab_digest($now, $ended)]);
+        $open();
+        assert_true(ibb_wait($page, "!!document.querySelector('#ui-away-banner') && window.__ib.shown(document.querySelector('#ui-away-banner'))", 8.0), 'the banner is there');
+        // The page's own fetch is wrapped: the next /fragment request goes out at once (and is answered while still away), but
+        // its response is only handed to the page when the test releases it, after Back.
+        ibb($page, "(function () { var orig = window.fetch; window.__hold = { armed: true, held: false, release: null }; window.fetch = function (u) { var p = orig.apply(this, arguments); if (String(u).indexOf('/fragment') === 0 && window.__hold.armed) { window.__hold.armed = false; return p.then(function (r) { return new Promise(function (res) { window.__hold.held = true; window.__hold.release = function () { res(r); }; }); }); } return p; }; return true; }())");
+        $held = ibb_wait($page, "(function () { if (!window.__hold.held) { document.dispatchEvent(new Event('visibilitychange')); } return window.__hold.held; }())", 9.0);
+        assert_true($held, 'a poll is in flight with its response held (it carries the banner)');
+
+        if (!$held) {
+            return;
+        }
+
+        assert_true(ibb_act($page, 'away-back', UAB_BANNER), 'Back is tapped meanwhile');
+        assert_equal(1, count(uab_wait_requests($log, 'away_clear')), 'the host gets away_clear');
+        assert_true(ibb_wait($page, "!document.querySelector('#ui-away-banner') || !window.__ib.shown(document.querySelector('#ui-away-banner'))", 6.0), 'the banner is gone');
+        ibb($page, 'window.__hold.release(); true');
+        usleep(900000);
+        assert_equal(null, uab_banner($page), 'the stale fragment is ignored when it finally arrives: no banner');
+        $label = (string)ibb($page, "window.__ib.norm((Array.prototype.slice.call(document.querySelectorAll('[data-act=\"away-open\"]')).filter(window.__ib.shown)[0] || document.body).textContent)");
+        assert_true(stripos($label, 'update') === false, 'and the button still reads Away, not Update away');
     });
 
     $group('Digest sheet: the note first, the groups in Contract order with counts, the items', static function () use (&$page, $set, $open, $log, $now): void {
