@@ -309,43 +309,54 @@ For details on the socket protocol and important caveats about machine locality,
 
 Setup is in the README's "Web Push notifications" section. Sending is
 entirely server/host-triggered - the `sessioneer-push-check` timer runs
-`host-agent/push_trigger.php` on an interval (default 10s), which compares
-each live session's current blocked/working/idle state
-(`NotificationContentBuilder::push_session_state()`) against what it was on
-the previous tick (`PushSessionStateStore`'s table in `push.sqlite` - see
-"Per-session/global state storage" below - which also tracks *how long* a
-session has been in its current state) and
-sends one of two notification types, only on the relevant transition
-(never every tick):
+`host-agent/push_trigger.php` on an interval (default 10s). The tick lists the
+sessions the way the dashboard does, annotates them with the Inbox record
+(`InboxService::annotate()`, which also records when each pending prompt was
+first seen) and runs three independent passes in this order, each in its own
+try/catch:
 
-- **Blocked**: on the transition INTO blocked - not on every tick a prompt
-  sits unanswered, and not when a session resolves out of blocked either.
-  The body (`push_blocked_body()`) shows the real command/action for a
-  permission prompt (via the `PreToolUse` hook's recorded `tool_input` -
-  see `push_permission_body()`) rather than the generic pane-scraped "Do
-  you want to proceed?" question; an `AskUserQuestion` prompt still shows
-  the real question text. Every push body is length-capped
-  (`push_truncate()`) before being handed to the payload builder, not just
-  at send time - Web Push has a hard payload size limit, and truncating
-  the assembled JSON as a whole risks cutting a multi-byte UTF-8 character
-  in half or landing inside the JSON structure itself.
-- **Finished**: on the transition from working INTO idle, but only once
-  the session has been continuously working for at least
-  `PUSH_MIN_WORKING_SECONDS_FOR_FINISH_NOTIFY` seconds (default 60) - this
-  avoids a notification for every trivial quick reply, reserving it for
-  genuinely long-running tasks that finish without ever needing input.
+1. **Finished** (`check_and_send_pushes()`): compares each session's
+   working/idle state (`NotificationContentBuilder::push_session_state()`)
+   with the previous tick's (`PushSessionStateStore`, which also tracks *how
+   long* a session has been in it) and pushes on working to idle once the
+   session worked at least `PUSH_MIN_WORKING_SECONDS_FOR_FINISH_NOTIFY`
+   seconds (default 60). Only when `PUSH_LEVEL_FINISHED=now`, and never for a
+   session in the `needs_you` or `problem` bucket.
+2. **Alerts** (`check_and_send_alerts()`, with `PushAlertService::plan()`
+   deciding): a session in the `needs_you` bucket (a pending prompt or a
+   "Waiting on Andres:" status line) or the `problem` bucket (a new
+   `last_turn_error`, or an exhausted quota). A wait pushes once, at once while
+   `AwayStore` says you are away and otherwise after
+   `PUSH_PRESENT_GRACE_SECONDS` (default 120); a problem pushes once per error
+   text. The alert is stored in `push_alerts` (see "State storage" and
+   `docs/state.md`) whether or not it pushed, so a level switched later
+   announces nothing old, and the first tick after the table was created
+   stores everything and pushes nothing. A prompt push shows the real
+   command/action for a permission prompt (`push_permission_body()`) rather
+   than the generic "Do you want to proceed?" question, and carries
+   Approve/Deny actions; every body is length-capped (`push_truncate()`)
+   before it reaches the payload builder, because Web Push has a hard payload
+   size limit and cutting the assembled JSON risks splitting a multi-byte
+   character. A send that no subscription accepted is retried on the next
+   tick, up to 3 attempts per session and alert key. Levels (`PUSH_LEVEL_NEEDS_YOU`,
+   `PUSH_LEVEL_FINISHED`, `PUSH_LEVEL_PROBLEM`; `now` or `digest`) are read on
+   every tick.
+3. **Quota** (`check_and_send_quota_pushes()`): near/over/reset
+   notifications - see the `PUSH_QUOTA_*` variables in
+   `host-agent/.env.example`.
 
-A separate, parallel pass (`check_and_send_quota_pushes()`, same
-`push_trigger.php` tick) handles quota near/over/reset notifications - see
-`PUSH_QUOTA_*` variables in `host-agent/.env.example`.
+The alert pass is skipped on a tick whose listing is not complete (the Inbox
+annotation read failed, or tmux could not list its sessions), because a missing
+row would delete its stored alert and the next healthy tick would push it
+again.
 
 **iOS's subscription lifecycle is flaky, by design of the platform, not a
 bug here**: a subscription can silently die after roughly 1-2 weeks, or
 after as few as 3 pushes the service worker doesn't turn into a shown
 notification (see `public/sw.js` - its `push` handler is written specifically
 to never skip calling `showNotification`, to avoid tripping that). There's
-no error surfaced to the app when this happens. `check_and_send_pushes()`
-prunes any subscription a real send reports as permanently expired (HTTP
+no error surfaced to the app when this happens. The finished and alert passes
+prune any subscription a real send reports as permanently expired (HTTP
 404/410) rather than retrying it forever.
 
 **IPv6 caveat**: `send_push_notification()` forces IPv4 for the actual send

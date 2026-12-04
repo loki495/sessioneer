@@ -79,7 +79,7 @@ as they are: `/session_star.php`, `/session_rename.php`, `/session_tags.php`, `/
 
 `POST /action` is the JSON action endpoint. It takes
 `action` = `new`, `resume`, `switch_runtime`, `take_over`, `take_over_confirm`, `kill`, `kill_bare`, `cleanup`,
-`install_hook`, `set_push_timer_interval`, `flow_rotate`, `flow_rotate_request`, `flow_continuation`, `flow_continue_rotate`, `flow_judge`, `flow_offer_dismiss`, `wake`, `wake_cancel`, `mark_all_seen` or `ask_context`, plus `csrf_token`, and answers `{ok, message, redirect?}`. `wake_cancel` (`job`) removes one scheduled wake-up through the host agent's `launch_wake_cancel`; `GET /wakes` lists them (`session`, `compact=1`) or, with `job`, returns one full prompt. `take_over` (a
+`install_hook`, `set_push_timer_interval`, `flow_rotate`, `flow_rotate_request`, `flow_continuation`, `flow_continue_rotate`, `flow_judge`, `flow_offer_dismiss`, `wake`, `wake_cancel`, `mark_all_seen`, `ask_context`, `away_set`, `away_clear` or `digest`, plus `csrf_token`, and answers `{ok, message, redirect?}`. `wake_cancel` (`job`) removes one scheduled wake-up through the host agent's `launch_wake_cancel`; `away_set` (`until`, `note`) starts or updates away, `away_clear` ends it and returns the digest, and `digest` returns the digest; none passes a session snapshot to the page. `GET /wakes` lists them (`session`, `compact=1`) or, with `job`, returns one full prompt. `take_over` (a
 bare process) answers with a redirect to the new headless session, or
 `{needs_choice, pid, workdir, candidates, suggested_agent_session_id}` when the process
 could not be identified (nothing is stopped yet); the page then shows a picker and posts
@@ -247,6 +247,19 @@ commit, last test, waiting time and blocks, then one of:
 Every step has **Skip**, **More context**, **Open session** and **Close**. An answer or reply moves to the next step.
 A refused answer (the prompt changed or the request id no longer matches) shows the host's message and fetches the
 step again. After the last step the sheet shows "All caught up", closes and refreshes the dashboard.
+
+### Away and digest
+
+The Sessions toolbar has **Digest**, **Away** and **Mark all read**. Away tells Sessioneer you are not at your screen; it changes notifications and the digest only, never what a session does (docs/cli.md, "Away and digest").
+
+- **Away** opens a dialog with a note field (300 characters) and the return time choices **No time**, **1 h**, **2 h**, **4 h**, **Tonight 20:00** and **Tomorrow 09:00**. **Tonight 20:00** is disabled from a minute before 20:00. **Start away** posts `away_set` to `POST /action` with `note` and `until`. The browser works out `until` from the choice in its own time zone and sends unix seconds (empty for no time). The web side refuses a time that is past or more than 30 days ahead without calling the host, and the host checks it again. While away the button reads **Update away**, and the dialog opens with the current note; a second start keeps the original start time and replaces the note and return time.
+- While away, the banner above the toolbar reads `Away since 14:02, back around 16:00 · <note>` (`back around 16:00 (passed)` once the return time has gone by) with **Back** and **Digest** buttons. Away stays on after the return time until Back. The server draws the banner into every dashboard fragment from the list reply's `inbox_config.away`, carrying `data-since`, `data-until` and `data-note` on `#ui-away-banner`; the browser fills in the times in its own zone. Back on another device or in the CLI therefore clears the banner at the next poll. A fragment requested before a Back or Start on this page is ignored when it arrives late, so it cannot bring an old banner back.
+- **Back** posts `away_clear`, removes the banner and opens the digest sheet with the digest it returns. When another tab or the CLI already ended away, it shows "Not away" and removes the banner.
+- **Digest** (toolbar and banner) posts `digest` and opens the sheet at any time, covering the current away, else the last one, else 24 hours.
+- The sheet starts with the period (`Away since 14:02 (2 h 10 m so far). Note: ... Back around 16:00.`, `Away 14:02 to 17:40 (3 h 38 m).` after Back, or `Since 09:15 (8 h 25 m).`), then the groups **Waiting on you**, **Done**, **Still running**, **Failed or ended** and **Waiting on other work** with counts; empty groups are left out, a group cut at 50 shows "N more not shown", and `Nothing changed.` and `Idle: N` close it. Each item links to its session and shows the headline, a project chip and color, an `ended` chip for a conversation no longer listed, the status line (else the recorded now), the commit short SHA and subject, the test result, the waiting time, blocks, and the question with its option labels.
+- **Answer round (N)** appears when **Waiting on you** has items. It closes the sheet and starts the answer round over those session names, whatever the dashboard's filters.
+
+Stable hooks: `[data-act=away-open|away-start|away-back|digest-open|digest-round]`, `#ui-away-banner`, `[data-digest-group=<group>]` with `data-count`, and `[data-digest-item]`.
 
 ### More context
 
