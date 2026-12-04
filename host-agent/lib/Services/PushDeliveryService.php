@@ -6,7 +6,9 @@ namespace HostAgent\Services;
 
 use GuzzleHttp\Client;
 use GuzzleHttp\Psr7\HttpFactory;
+use HostAgent\Stores\AwayStore;
 use HostAgent\Stores\GlobalStateStore;
+use HostAgent\Stores\PushAlertStore;
 use HostAgent\Stores\PushQuotaStateStore;
 use HostAgent\Stores\PushSessionStateStore;
 use HostAgent\Stores\PushSubscriptionStore;
@@ -113,7 +115,7 @@ class PushDeliveryService
      * this - see the README).
      *
      * $actions (only ever set for a "blocked" notification - see
-     * check_and_send_pushes() below) adds session/option data sw.js's
+     * check_and_send_alerts()) adds session/option data sw.js's
      * showNotification() turns into one-tap Approve/Deny action buttons,
      * letting notificationclick answer the prompt directly via fetch() with
      * no window ever opening. Platform support for `actions` varies (full
@@ -281,27 +283,88 @@ class PushDeliveryService
     }
 
     /**
-     * The main push-trigger pass, called on every sessioneer-push-check timer tick
-     * (see host-agent/push_trigger.php): for every currently-live session,
-     * compares its current NotificationContentBuilder::push_session_state()
-     * against what was last recorded (including how long it's been in that
-     * state, tracked via "since" - see
-     * PushSessionStateStore::read_push_session_state()), and sends a push to
-     * every stored subscription for either of two transitions:
+     * The needs-you and problem pass of every sessioneer-push-check tick (see host-agent/push_trigger.php): a session
+     * that needs Andres (a pending prompt or a "Waiting on Andres:" status line) or stopped on an error. PushAlertService
+     * decides what is due; this sends it to every subscription, prunes expired endpoints and stores the alerts, so a
+     * wait or error pushes once. An alert is stored when its level is `digest` and when nobody is subscribed too (the
+     * same bookkeeping as before: switching a level or subscribing later announces nothing old).
      *
-     * - INTO 'blocked' (a new prompt appeared) - the transition matters, not
-     *   the state itself, so a prompt that's been sitting unanswered for an
-     *   hour doesn't re-notify on every tick.
-     * - FROM 'working' INTO 'idle', but only once it's been working
-     *   continuously for at least push_min_working_seconds_for_finish_notify()
-     *   - a session finishing a genuinely long task without needing any
-     *   input at all previously had NO notification coverage whatsoever (only
-     *   the "needs input" case did); the duration gate avoids notifying for
-     *   every trivial quick reply.
+     * An alert is stored only after its push was attempted, and an item the pass never reached is left out of the table,
+     * so a failure partway through repeats a push on the next tick rather than losing one.
+     *
+     * @param list<array<string, mixed>> $annotatedRows `list` rows with `inbox` and `record` (InboxService::annotate())
+     * @param int|null $now defaults to time()
+     * @return array{ok:bool, notified:int, pruned:int} notified counts the sessions pushed for, subscribed or not
+     */
+    public static function check_and_send_alerts(array $annotatedRows, ?int $now = null): array
+    {
+        if (!self::push_configured()) {
+            return ['ok' => false, 'notified' => 0, 'pruned' => 0];
+        }
+
+        $now ??= time();
+        $sent = PushAlertStore::read();
+        $plan = PushAlertService::plan($annotatedRows, AwayStore::get() !== null, $sent, PushAlertStore::seeded(), $now, PushAlertService::levels(), PushAlertService::grace());
+        $alerts = $plan['alerts'];
+        $subscriptions = PushSubscriptionStore::read_push_subscriptions();
+        $expiredEndpoints = [];
+        $sendResults = [];
+        $reached = [];
+
+        try {
+            foreach ($plan['send'] as $notification) {
+                $reached[$notification['name']] = true;
+
+                foreach ($subscriptions as $subscription) {
+                    $result = self::send_push_notification($subscription, $notification['title'], $notification['body'], $notification['url'], $notification['actions']);
+                    $sendResults[] = $result;
+
+                    if ($result['expired']) {
+                        $expiredEndpoints[] = $subscription['endpoint'];
+                    }
+                }
+            }
+        } finally {
+            foreach ($plan['send'] as $notification) {
+                if (!isset($reached[$notification['name']])) {
+                    unset($alerts[$notification['name']]);
+
+                    if (isset($sent[$notification['name']])) {
+                        $alerts[$notification['name']] = $sent[$notification['name']];
+                    }
+                }
+            }
+
+            PushAlertStore::replace($alerts);
+        }
+
+        if ($expiredEndpoints !== []) {
+            $subscriptions = array_values(array_filter($subscriptions, fn(array $s): bool => !in_array($s['endpoint'], $expiredEndpoints, true)));
+            PushSubscriptionStore::write_push_subscriptions($subscriptions);
+        }
+
+        if ($sendResults !== []) {
+            self::record_push_check_result($sendResults);
+        }
+
+        return ['ok' => true, 'notified' => count($plan['send']), 'pruned' => count($expiredEndpoints)];
+    }
+
+    /**
+     * The session-transition pass, called on every sessioneer-push-check timer tick (see host-agent/push_trigger.php):
+     * for every currently-live session, compares its current NotificationContentBuilder::push_session_state() against
+     * what was last recorded (including how long it's been in that state, tracked via "since" - see
+     * PushSessionStateStore::read_push_session_state()), and records the state for the next tick. Sends a push to every
+     * stored subscription for one transition:
+     *
+     * - FROM 'working' INTO 'idle', but only once it's been working continuously for at least
+     *   push_min_working_seconds_for_finish_notify() (the duration gate avoids notifying for every trivial quick
+     *   reply), only when PUSH_LEVEL_FINISHED is `now` (the default, `digest`, leaves it to the digest), and never for
+     *   a row in the needs_you or problem bucket: those are the alert pass's (check_and_send_alerts()).
      *
      * Also prunes any subscription a send reports as permanently expired.
      *
-     * @param array<int, array{name:string, blocked_reason?:?string, working?:bool, title?:?string, workdir?:?string, last_message?:?array}> $sessions
+     * @param array<int, array{name:string, blocked_reason?:?string, working?:bool, title?:?string, workdir?:?string, last_message?:?array, inbox?:array{bucket?:string}}> $sessions
      * @param int|null $now defaults to time() - overridable so tests can
      *   exercise the duration gate without real sleeps
      * @return array{ok:bool, notified:array<int, string>, pruned:int}
@@ -336,28 +399,20 @@ class PushDeliveryService
             $since = $previousStateName === $state ? $previousSince : $now;
             $currentState[$name] = ['state' => $state, 'since' => $since];
 
-            $notification = null;
-
-            if ($state === 'blocked' && $previousStateName !== 'blocked') {
-                $notification = [
-                    'title' => NotificationContentBuilder::push_blocked_title($session),
-                    'body' => NotificationContentBuilder::push_blocked_body($session),
-                    'actions' => self::approve_deny_actions($name, is_array($session['prompt_options'] ?? null) ? $session['prompt_options'] : []),
-                ];
-            } elseif (
-                $state === 'idle'
-                && $previousStateName === 'working'
-                && ($now - $previousSince) >= $minWorkingSeconds
+            if (
+                $state !== 'idle'
+                || $previousStateName !== 'working'
+                || ($now - $previousSince) < $minWorkingSeconds
+                || in_array($session['inbox']['bucket'] ?? null, ['needs_you', 'problem'], true)
+                || PushAlertService::levels()['finished'] !== 'now'
             ) {
-                $notification = [
-                    'title' => NotificationContentBuilder::push_finished_title($session),
-                    'body' => NotificationContentBuilder::push_finished_body(is_array($session['last_message'] ?? null) ? $session['last_message'] : null),
-                ];
-            }
-
-            if ($notification === null) {
                 continue;
             }
+
+            $notification = [
+                'title' => NotificationContentBuilder::push_finished_title($session),
+                'body' => NotificationContentBuilder::push_finished_body(is_array($session['last_message'] ?? null) ? $session['last_message'] : null),
+            ];
 
             // $notified reflects the transition itself, independent of
             // whether there's actually anyone subscribed to receive it -
@@ -369,7 +424,7 @@ class PushDeliveryService
 
             if ($subscriptions !== []) {
                 foreach ($subscriptions as $subscription) {
-                    $result = self::send_push_notification($subscription, $notification['title'], $notification['body'], '/session?session=' . urlencode($name), $notification['actions'] ?? null);
+                    $result = self::send_push_notification($subscription, $notification['title'], $notification['body'], '/session?session=' . urlencode($name));
                     $sendResults[] = $result;
 
                     if ($result['expired']) {
