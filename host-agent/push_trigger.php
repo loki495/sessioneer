@@ -4,12 +4,12 @@ declare(strict_types=1);
 
 /**
  * Standalone entry point run periodically by the sessioneer-push-check systemd
- * timer (see host-agent/systemd/) - three independent passes every tick:
- * every session that needs Andres or stopped on an error
+ * timer (see host-agent/systemd/) - three independent passes every tick, in
+ * this order: every live session checked for a long working-to-idle
+ * transition (PushDeliveryService::check_and_send_pushes()), every session
+ * that needs Andres or stopped on an error
  * (PushDeliveryService::check_and_send_alerts(), levels and the away state
- * in PushAlertService), every live session checked for a long working-to-idle
- * transition (PushDeliveryService::check_and_send_pushes()),
- * and account-wide quota checked for a bucket crossing near/over a
+ * in PushAlertService), and account-wide quota checked for a bucket crossing near/over a
  * threshold or its window resetting (PushDeliveryService::
  * check_and_send_quota_pushes()). See those methods for the actual logic;
  * this script is just the timer's entry point.
@@ -54,6 +54,7 @@ use HostAgent\Services\QuotaService;
 
 $sessions = null;
 $annotated = false;
+$degraded = false;
 $failure = null;
 
 // A pass that throws is logged at once and the next pass still runs; in debug the first failure is rethrown after the
@@ -68,7 +69,7 @@ $crashed = static function (string $pass, \Throwable $e) use (&$failure): void {
 // annotated once, observing wait times; every later pass reads that one list.
 try {
     $sessions = sessioneer_with_flow(['ok' => true, 'sessions' => sessioneer_sessions_for_push()])['sessions'];
-    $sessions = InboxService::annotate($sessions, time());
+    $sessions = InboxService::annotate($sessions, time(), true, $degraded);
     $annotated = true;
 } catch (\Throwable $e) {
     $crashed('inbox wait', $e);
@@ -98,23 +99,26 @@ if (!PushDeliveryService::push_configured()) {
 // for as long as the crash persisted. \Throwable, not \Exception - the
 // actual incident was a \Error ("Call to undefined method ..."), which
 // \Exception alone would not have caught.
-//
-// The alert pass needs the annotated list: handed an unannotated one it would see no waiting session and clear every
-// stored alert, and the next healthy tick would push them all again.
-if ($annotated) {
-    try {
-        PushDeliveryService::check_and_send_alerts($sessions);
-    } catch (\Throwable $e) {
-        $crashed('alert', $e);
-    }
-}
-
 try {
     $sessions ??= sessioneer_sessions_for_push();
 
     PushDeliveryService::check_and_send_pushes($sessions);
 } catch (\Throwable $e) {
     $crashed('session-transition', $e);
+}
+
+// The alert pass runs after the session pass so that, when it attempts a send, its result is the last word on the
+// delivery status and its failures stay visible. It needs a complete annotated list: handed an unannotated or
+// degraded one (a record, seen or wait-time read failed) it would see no waiting session and clear every stored
+// alert, and the next healthy tick would push them all again, so it does nothing that tick.
+if ($annotated && !$degraded) {
+    try {
+        PushDeliveryService::check_and_send_alerts($sessions);
+    } catch (\Throwable $e) {
+        $crashed('alert', $e);
+    }
+} else {
+    error_log('sessioneer-push-check: alert pass skipped - the Inbox annotation was ' . ($annotated ? 'degraded' : 'unavailable'));
 }
 
 if (Config::sessioneer_config('PUSH_QUOTA_NOTIFICATIONS_ENABLED', '1') === '1') {
