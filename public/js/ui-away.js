@@ -11,6 +11,9 @@
   var NOTE_MAX = 300;
   var GROUPS = [['needs_you', 'Waiting on you'], ['done', 'Done'], ['running', 'Still running'], ['problems', 'Failed or ended'], ['waiting', 'Waiting on other work']];
   var lastBanner = null;
+  // Bumped when Back or Start changes the away: a /fragment requested before that carries the old banner and
+  // would bring it back when it arrives late.
+  var generation = 0;
 
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $all(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
@@ -83,7 +86,8 @@
   }
 
   // The poll's fragment carries the banner markup (empty when not away); swapped only when it changed.
-  function apply(html) {
+  function apply(html, requestedAt) {
+    if (typeof requestedAt === 'number' && requestedAt !== generation) { return; }
     var slot = document.getElementById('ui-away-slot');
     if (!slot) { return; }
     var markup = String(html).trim();
@@ -96,6 +100,7 @@
   }
 
   function clearBanner() {
+    generation += 1;
     lastBanner = '';
     var slot = document.getElementById('ui-away-slot');
     if (slot) { slot.innerHTML = ''; }
@@ -150,6 +155,7 @@
       if (res && res.ok) {
         message.hidden = true;
         awayDialog.close();
+        generation += 1;
         cfg.toast('Away started');
         cfg.refresh();
         return;
@@ -316,7 +322,8 @@
 
   window.UiAway = {
     attach: function (options) { Object.keys(options).forEach(function (k) { cfg[k] = options[k]; }); },
-    apply: apply
+    apply: apply,
+    generation: function () { return generation; }
   };
 
   var slot = document.getElementById('ui-away-slot');

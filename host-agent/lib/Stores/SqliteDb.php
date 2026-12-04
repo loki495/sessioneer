@@ -182,6 +182,15 @@ class SqliteDb
                 kind TEXT NOT NULL,
                 sent_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS push_alert_attempts (
+                session_name TEXT PRIMARY KEY,
+                alert_key TEXT NOT NULL,
+                attempts INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS push_alert_seed (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                at INTEGER NOT NULL
+            );
             SQL;
     }
 

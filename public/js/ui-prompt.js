@@ -62,9 +62,9 @@
       var label = String(o.label);
       if (label.toLowerCase().indexOf('type something') !== -1) {
         freeNumber = o.number;
-        html += '<button type="button" class="ui-btn ui-btn-quiet" data-act="' + f.free + '" ' + f.number + '="' + o.number + '" data-label="' + esc(label) + '">' + o.number + '. ' + esc(label) + '</button>';
+        html += '<button type="button" class="ui-btn ui-btn-quiet" data-act="' + f.free + '" ' + f.number + '="' + esc(o.number) + '" data-label="' + esc(label) + '">' + esc(o.number) + '. ' + esc(label) + '</button>';
       } else {
-        html += '<button type="button" class="ui-btn ui-btn-warn" data-act="' + f.answer + '" ' + f.number + '="' + o.number + '" data-label="' + esc(label) + '"><span class="' + f.box + '"><span>' + o.number + '. ' + esc(label) + '</span>'
+        html += '<button type="button" class="ui-btn ui-btn-warn" data-act="' + f.answer + '" ' + f.number + '="' + esc(o.number) + '" data-label="' + esc(label) + '"><span class="' + f.box + '"><span>' + esc(o.number) + '. ' + esc(label) + '</span>'
           + (o.description ? '<small data-option-desc>' + esc(o.description) + '</small>' : '') + '</span></button>';
       }
     });

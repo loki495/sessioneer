@@ -84,6 +84,28 @@ class SessionStateStore
     }
 
     /**
+     * Which of the given conversations have any session_state row at all.
+     *
+     * @param list<string> $ids
+     * @return list<string>
+     */
+    public static function ids_with_state(array $ids): array
+    {
+        $found = [];
+
+        foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+            $stmt = self::db()->prepare('SELECT DISTINCT conversation_id FROM session_state WHERE conversation_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')');
+            $stmt->execute($chunk);
+
+            foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $id) {
+                $found[] = (string)$id;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
      * A null value removes the field; an unchanged value keeps its old `at`.
      *
      * @param array<string, mixed> $fields

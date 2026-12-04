@@ -512,7 +512,7 @@ class SessionService
      * against TmuxService::list_tracked_tmux_sessions() directly rather
      * than going through here, so they're unaffected by the cache.
      *
-     * @return array{sessions: array<int, array>, bare: array<int, array>}
+     * @return array{sessions: array<int, array>, bare: array<int, array>, listing_ok?: bool}
      */
     public static function list_all_sessions(): array
     {
@@ -529,11 +529,14 @@ class SessionService
     }
 
     /**
-     * @return array{sessions: array<int, array>, bare: array<int, array>}
+     * `listing_ok` is false when tmux failed to list its sessions, so the rows are incomplete (a caller that
+     * deletes state for a missing session must check it).
+     *
+     * @return array{sessions: array<int, array>, bare: array<int, array>, listing_ok: bool}
      */
     private static function list_all_sessions_uncached(): array
     {
-        $tmuxSessions = TmuxService::list_tracked_tmux_sessions();
+        $tmuxSessions = TmuxService::list_tracked_tmux_sessions($sessionsOk);
         $claudeProcs = ProcessInspector::find_claude_processes();
         $ppidMap = ProcessInspector::build_ppid_map();
 
@@ -597,7 +600,7 @@ class SessionService
 
         usort($bare, fn(array $a, array $b) => ($b['started_at'] ?? 0) <=> ($a['started_at'] ?? 0));
 
-        return ['sessions' => $sessions, 'bare' => $bare];
+        return ['sessions' => $sessions, 'bare' => $bare, 'listing_ok' => $sessionsOk];
     }
 
     /**

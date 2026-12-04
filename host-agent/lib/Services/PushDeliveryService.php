@@ -26,6 +26,9 @@ use Minishlink\WebPush\WebPush;
  */
 class PushDeliveryService
 {
+    /** Failed sends of one alert (per session and key) before it is stored as sent and no longer retried. */
+    private const MAX_ALERT_SEND_ATTEMPTS = 3;
+
     public static function vapid_public_key(): string
     {
         return Config::sessioneer_config('VAPID_PUBLIC_KEY', '');
@@ -283,6 +286,22 @@ class PushDeliveryService
     }
 
     /**
+     * Puts a session's alert back as it was before this tick's plan, or drops it when there was none, so the
+     * next tick plans the push again.
+     *
+     * @param array<string, array{key: string, sent_at: int}> $alerts
+     * @param array<string, array{key: string, sent_at: int}> $sent
+     */
+    private static function restore_alert(array &$alerts, array $sent, string $name): void
+    {
+        unset($alerts[$name]);
+
+        if (isset($sent[$name])) {
+            $alerts[$name] = $sent[$name];
+        }
+    }
+
+    /**
      * The needs-you and problem pass of every sessioneer-push-check tick (see host-agent/push_trigger.php): a session
      * that needs Andres (a pending prompt or a "Waiting on Andres:" status line) or stopped on an error. PushAlertService
      * decides what is due; this sends it to every subscription, prunes expired endpoints and stores the alerts, so a
@@ -290,7 +309,10 @@ class PushDeliveryService
      * same bookkeeping as before: switching a level or subscribing later announces nothing old).
      *
      * An alert is stored only after its push was attempted, and an item the pass never reached is left out of the table,
-     * so a failure partway through repeats a push on the next tick rather than losing one.
+     * so a failure partway through repeats a push on the next tick rather than losing one. With subscriptions, an item
+     * none of whose sends was accepted or reported expired keeps its prior alert and is retried, counted per session and
+     * key in PushAlertStore, and is stored as sent after MAX_ALERT_SEND_ATTEMPTS failed attempts; the delivery status
+     * shows the failures.
      *
      * @param list<array<string, mixed>> $annotatedRows `list` rows with `inbox` and `record` (InboxService::annotate())
      * @param int|null $now defaults to time()
@@ -310,32 +332,48 @@ class PushDeliveryService
         $expiredEndpoints = [];
         $sendResults = [];
         $reached = [];
+        $priorAttempts = PushAlertStore::attempts();
+        $attempts = [];
 
         try {
             foreach ($plan['send'] as $notification) {
-                $reached[$notification['name']] = true;
+                $name = $notification['name'];
+                $reached[$name] = true;
+                $settled = $subscriptions === [];
 
                 foreach ($subscriptions as $subscription) {
                     $result = self::send_push_notification($subscription, $notification['title'], $notification['body'], $notification['url'], $notification['actions']);
                     $sendResults[] = $result;
+                    $settled = $settled || $result['ok'] || $result['expired'];
 
                     if ($result['expired']) {
                         $expiredEndpoints[] = $subscription['endpoint'];
+                    }
+                }
+
+                if (!$settled) {
+                    $key = $alerts[$name]['key'];
+                    $count = (($priorAttempts[$name]['key'] ?? null) === $key ? $priorAttempts[$name]['count'] : 0) + 1;
+
+                    // Not stored: the next tick retries, until the attempt limit stores it as sent anyway.
+                    if ($count < self::MAX_ALERT_SEND_ATTEMPTS) {
+                        $attempts[$name] = ['key' => $key, 'count' => $count];
+                        self::restore_alert($alerts, $sent, $name);
                     }
                 }
             }
         } finally {
             foreach ($plan['send'] as $notification) {
                 if (!isset($reached[$notification['name']])) {
-                    unset($alerts[$notification['name']]);
+                    self::restore_alert($alerts, $sent, $notification['name']);
 
-                    if (isset($sent[$notification['name']])) {
-                        $alerts[$notification['name']] = $sent[$notification['name']];
+                    if (isset($priorAttempts[$notification['name']])) {
+                        $attempts[$notification['name']] = $priorAttempts[$notification['name']];
                     }
                 }
             }
 
-            PushAlertStore::replace($alerts);
+            PushAlertStore::replace($alerts, $attempts);
         }
 
         if ($expiredEndpoints !== []) {

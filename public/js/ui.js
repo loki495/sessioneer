@@ -434,12 +434,13 @@
   function poll() {
     if (inFlight || document.hidden) { return Promise.resolve(); }
     inFlight = true;
+    var awayGeneration = window.UiAway.generation();
     return fetch('/fragment', { credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         inFlight = false;
         if (!data || !data.ok) { return; }
-        if (typeof data.away_html === 'string') { window.UiAway.apply(data.away_html); }
+        if (typeof data.away_html === 'string') { window.UiAway.apply(data.away_html, awayGeneration); }
         applyCounts(data.counts);
         // An open menu, a band with a request in flight, or a band error still being read would be
         // destroyed by the swap (ui-flow.js removes its error after a few seconds, so the list resumes).

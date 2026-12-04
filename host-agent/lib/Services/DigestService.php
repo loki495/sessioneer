@@ -35,9 +35,10 @@ final class DigestService
      * @param list<array<string, mixed>> $annotatedRows `list` rows with record and inbox
      * @param array<string, array<string, array{value: mixed, at: int}>> $unlistedRecords conversation id => session_state record
      * @param array<string, mixed>|null $away the away this digest belongs to (with its snapshot), or null
+     * @param list<string> $snapshotIdsWithState snapshot conversation ids that have any session_state row, changed or not
      * @return array<string, mixed>
      */
-    public static function build(array $annotatedRows, array $unlistedRecords, ?array $away, int $since, int $now): array
+    public static function build(array $annotatedRows, array $unlistedRecords, ?array $away, int $since, int $now, array $snapshotIdsWithState = []): array
     {
         $groups = array_fill_keys(self::GROUPS, []);
         $idle = 0;
@@ -73,7 +74,7 @@ final class DigestService
             $groups[$done ? 'done' : 'problems'][] = self::unlisted_item((string)$id, null, $record, $since, !$done);
         }
 
-        foreach ($away === null ? [] : self::vanished($away['snapshot'] ?? [], $annotatedRows, $unlistedRecords) as $entry) {
+        foreach ($away === null ? [] : self::vanished($away['snapshot'] ?? [], $annotatedRows, $unlistedRecords, array_flip($snapshotIdsWithState)) as $entry) {
             $groups['problems'][] = self::unlisted_item($entry['conversation_id'], $entry['name'], [], $since, true);
         }
 
@@ -196,9 +197,14 @@ final class DigestService
             'blocks' => (int)($row['inbox']['blocks'] ?? 0),
             'question' => $question,
             'options' => $options,
-            'url' => $id !== null ? '/session?agent_session_id=' . $id : '/session?session=' . $name,
+            'url' => self::url($id, $name),
             'sort_at' => $record['state']['at'] ?? (is_int($row['activity'] ?? null) ? $row['activity'] : 0),
         ];
+    }
+
+    private static function url(?string $id, ?string $name): string
+    {
+        return $id !== null ? '/session?agent_session_id=' . rawurlencode($id) : '/session?session=' . rawurlencode((string)$name);
     }
 
     /**
@@ -230,7 +236,7 @@ final class DigestService
             'blocks' => 0,
             'question' => null,
             'options' => [],
-            'url' => $id !== null ? '/session?agent_session_id=' . $id : '/session?session=' . $name,
+            'url' => self::url($id, $name),
             'sort_at' => $record === [] ? 0 : max(array_column($record, 'at')),
         ];
     }
@@ -242,9 +248,10 @@ final class DigestService
      * @param list<array<string, mixed>> $snapshot
      * @param list<array<string, mixed>> $rows
      * @param array<string, mixed> $unlistedRecords
+     * @param array<string, mixed> $withState conversation ids that have any session_state row, as keys
      * @return list<array{name: string, conversation_id: ?string}>
      */
-    private static function vanished(array $snapshot, array $rows, array $unlistedRecords): array
+    private static function vanished(array $snapshot, array $rows, array $unlistedRecords, array $withState): array
     {
         $ids = [];
         $namesWithoutId = [];
@@ -268,7 +275,7 @@ final class DigestService
             $id = is_string($entry['conversation_id'] ?? null) && $entry['conversation_id'] !== '' ? $entry['conversation_id'] : null;
             $name = (string)($entry['name'] ?? '');
 
-            if (($entry['bucket'] ?? null) === 'idle' || ($id !== null && isset($unlistedRecords[$id]))) {
+            if (($entry['bucket'] ?? null) === 'idle' || ($id !== null && (isset($unlistedRecords[$id]) || isset($withState[$id])))) {
                 continue;
             }
 
