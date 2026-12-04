@@ -12,6 +12,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/lib/assert.php';
+require __DIR__ . '/lib/inbox.php';
 require dirname(__DIR__) . '/host-agent/lib/Push.php';
 
 use HostAgent\Services\NotificationContentBuilder;
@@ -23,6 +24,18 @@ use HostAgent\Stores\GlobalStateStore;
 use HostAgent\Stores\PushQuotaStateStore;
 use HostAgent\Stores\PushSessionStateStore;
 use HostAgent\Stores\PushSubscriptionStore;
+
+/** The stored alerts by session name, or null when the alert store does not exist (so the assertions fail instead of ending the file). @return list<string>|null */
+function push_alert_names(): ?array
+{
+    return class_exists(\HostAgent\Stores\PushAlertStore::class) ? array_keys(\HostAgent\Stores\PushAlertStore::read()) : null;
+}
+
+/** The alert pass; a missing method is a failed assertion on the reply, not a fatal error that ends the file. @param list<array<string, mixed>> $rows @return array<string, mixed> */
+function push_alerts_pass(array $rows, ?int $now = null): array
+{
+    return method_exists(PushDeliveryService::class, 'check_and_send_alerts') ? PushDeliveryService::check_and_send_alerts($rows, $now) : ['ok' => false, 'notified' => 'check_and_send_alerts() does not exist', 'pruned' => 0];
+}
 
 const REAL_PUSH_TIMER_UNIT_NAME = 'sessioneer-push-check.timer';
 $realPushSqliteFile = \HostAgent\Services\Config::push_sqlite_path();
@@ -37,6 +50,9 @@ putenv('PUSH_TIMER_UNIT_PATH=' . $fixtureDir . '/sessioneer-push-check.timer');
 // see each store's own docblock), so this is the only isolation var these
 // stores need.
 putenv('PUSH_SQLITE_FILE=' . $fixtureDir . '/push.sqlite');
+// Contract 3 (Phase 4): the needs-you pass reads the away state, which lives with the sessions data.
+$realSessionsSqliteFile = \HostAgent\Services\Config::sessions_sqlite_path();
+putenv('SESSIONS_SQLITE_FILE=' . $fixtureDir . '/sessions.sqlite');
 // PushTimerService::set_push_timer_interval() runs real `systemctl --user is-active`/
 // `restart` commands against this unit NAME - a fake one systemd has
 // never heard of is what keeps `restart` from ever firing for real
@@ -72,6 +88,7 @@ class FakeFailingCodexBridgeClient extends CodexBridgeClient
 if (
     PushTimerService::push_timer_unit_name() === REAL_PUSH_TIMER_UNIT_NAME
     || \HostAgent\Services\Config::push_sqlite_path() === $realPushSqliteFile
+    || \HostAgent\Services\Config::sessions_sqlite_path() === $realSessionsSqliteFile
 ) {
     fwrite(STDERR, "REFUSING TO RUN: push sqlite path or timer unit name still resolve to the real ones.\n");
     exit(1);
@@ -145,28 +162,36 @@ try {
 
     PushSessionStateStore::clear_all();
 
-    $first = PushDeliveryService::check_and_send_pushes([
-        ['name' => 'cc-blocked', 'blocked_reason' => 'Proceed?', 'working' => false],
-        ['name' => 'cc-idle', 'blocked_reason' => null, 'working' => false],
-    ]);
-    assert_equal(['cc-blocked'], $first['notified'], 'check_and_send_pushes: a session already blocked on the very first check counts as a fresh transition (no prior state on record)');
+    // Contract 3 and 11.1 (Phase 4): a pending prompt is pushed by the alert pass, check_and_send_alerts(), under the
+    // needs-you rule (present for the grace, or away), not by a "new blocked prompt" transition in check_and_send_pushes(),
+    // which keeps only the finish push. Rows are annotated `list` rows; `now` is injected; `notified` is a count.
+    $tp = 1_900_000_000;
+    $asks = static fn (string $name, int $since, string $request = 'req-1'): array => inbox_ui_row($name, 'needs_you', ['since' => $since, 'prompt_request_id' => $request, 'blocked_reason' => 'Proceed?']);
+    $idle = static fn (string $name): array => inbox_ui_row($name, 'idle');
+    $alerts = static fn (array $rows, int $now): array => push_alerts_pass($rows, $now);
 
-    $second = PushDeliveryService::check_and_send_pushes([
-        ['name' => 'cc-blocked', 'blocked_reason' => 'Proceed?', 'working' => false],
-        ['name' => 'cc-idle', 'blocked_reason' => null, 'working' => false],
-    ]);
-    assert_equal([], $second['notified'], 'check_and_send_pushes: still blocked on the next check -> not notified again (same prompt, not a new one)');
+    $finishOnly = PushDeliveryService::check_and_send_pushes([$asks('cc-finish-only', $tp - 5000), $idle('cc-idle')], $tp);
+    assert_equal([], $finishOnly['notified'], 'check_and_send_pushes: a waiting prompt is not its business any more (the finish push only)');
+    assert_equal(false, class_exists(\HostAgent\Stores\PushAlertStore::class) && \HostAgent\Stores\PushAlertStore::seeded(), 'check_and_send_pushes: and it does not touch the alert table');
 
-    $third = PushDeliveryService::check_and_send_pushes([
-        ['name' => 'cc-blocked', 'blocked_reason' => null, 'working' => false],
-        ['name' => 'cc-idle', 'blocked_reason' => 'A new question', 'working' => false],
-    ]);
-    assert_equal(['cc-idle'], $third['notified'], 'check_and_send_pushes: cc-idle transitioning into blocked is notified; cc-blocked resolving is not (that\'s not a "new prompt" event)');
+    $first = $alerts([$asks('cc-blocked', $tp - 5000), $idle('cc-idle')], $tp);
+    assert_equal([true, 0], [$first['ok'] ?? null, $first['notified'] ?? null], 'check_and_send_alerts: the very first tick on a never-written alert table only stores the waits that exist (no replay of old waits when the feature is deployed)');
+    assert_equal(true, class_exists(\HostAgent\Stores\PushAlertStore::class) && \HostAgent\Stores\PushAlertStore::seeded(), 'check_and_send_alerts: and the alert table counts as written after it');
+    assert_equal(['cc-blocked'], push_alert_names(), 'check_and_send_alerts: the existing wait is stored as already sent');
 
-    $fourth = PushDeliveryService::check_and_send_pushes([
-        ['name' => 'cc-blocked', 'blocked_reason' => 'Proceed again?', 'working' => false],
-    ]);
-    assert_equal(['cc-blocked'], $fourth['notified'], 'check_and_send_pushes: transitioning back into blocked after having resolved counts as a fresh transition again');
+    $second = $alerts([$asks('cc-blocked', $tp - 5000), $idle('cc-idle')], $tp + 10);
+    assert_equal(0, $second['notified'] ?? null, 'check_and_send_alerts: still blocked on the next check -> not notified (same prompt, alert already stored)');
+
+    $third = $alerts([$idle('cc-blocked'), $asks('cc-idle', $tp + 20, 'req-new')], $tp + 20);
+    assert_equal(0, $third['notified'] ?? null, 'check_and_send_alerts: a new prompt that appeared this second is not pushed yet while you are present (grace 120 s)');
+    assert_equal([], push_alert_names(), 'check_and_send_alerts: cc-blocked left needs_you so its alert is gone, and nothing is stored for a prompt that was not pushed');
+
+    $fourth = $alerts([$idle('cc-blocked'), $asks('cc-idle', $tp + 20, 'req-new')], $tp + 20 + 120);
+    assert_equal(1, $fourth['notified'] ?? null, 'check_and_send_alerts: after the grace the prompt is pushed; cc-blocked resolving is not an event');
+    assert_equal(['cc-idle'], push_alert_names(), 'check_and_send_alerts: and its alert is stored');
+
+    $fifth = $alerts([$asks('cc-blocked', $tp + 400, 'req-1')], $tp + 400 + 120);
+    assert_equal(1, $fifth['notified'] ?? null, 'check_and_send_alerts: coming back into needs_you after the alert was cleared is a fresh wait again (after the grace)');
 
     // --- PushDeliveryService::approve_deny_actions(): maps a blocked
     // prompt's numbered options onto Approve/Deny for sw.js's own one-tap
@@ -375,6 +400,8 @@ try {
 
     PushSessionStateStore::clear_all();
     putenv('PUSH_MIN_WORKING_SECONDS_FOR_FINISH_NOTIFY=60');
+    // Contract 3 (Phase 4): the finished push is a level, digest by default; these checks are about the duration gate.
+    putenv('PUSH_LEVEL_FINISHED=now');
 
     $t0 = 1_000_000;
     $workingStart = PushDeliveryService::check_and_send_pushes([['name' => 'cc-working', 'blocked_reason' => null, 'working' => true]], $t0);
@@ -403,16 +430,20 @@ try {
     $stillIdleAfter = PushDeliveryService::check_and_send_pushes([['name' => 'cc-long-task', 'blocked_reason' => null, 'working' => false]], $t0 + 100);
     assert_equal([], $stillIdleAfter['notified'], 'check_and_send_pushes: still idle on the next check -> not notified again');
 
-    // A blocked prompt appearing takes priority over (and is a completely
-    // separate concern from) the finished-working case - both paths must
-    // coexist correctly in the same pass.
+    // A prompt appearing at the end of a long turn is the needs-you rule's, never a "finished" push, even when the
+    // finished level is now (the finished branch is for rows that are not waiting on you).
     PushSessionStateStore::clear_all();
-    PushDeliveryService::check_and_send_pushes([['name' => 'cc-mixed', 'blocked_reason' => null, 'working' => true]], $t0);
-    $mixedResult = PushDeliveryService::check_and_send_pushes([
-        ['name' => 'cc-mixed', 'blocked_reason' => 'A follow-up question', 'working' => false],
-        ['name' => 'cc-other', 'blocked_reason' => null, 'working' => true],
-    ], $t0 + 90);
-    assert_equal(['cc-mixed'], $mixedResult['notified'], 'check_and_send_pushes: a session that started working then hit a prompt is notified for the blocked transition, not double-counted as "finished"');
+    putenv('PUSH_LEVEL_FINISHED=now');
+    PushDeliveryService::check_and_send_pushes([inbox_ui_row('cc-mixed', 'running')], $t0);
+    $mixedRows = [
+        inbox_ui_row('cc-mixed', 'needs_you', ['since' => $t0 + 90 - 200, 'blocked_reason' => 'A follow-up question']),
+        inbox_ui_row('cc-other', 'running'),
+    ];
+    $mixedFinish = PushDeliveryService::check_and_send_pushes($mixedRows, $t0 + 90);
+    assert_equal([], $mixedFinish['notified'], 'check_and_send_pushes: a session that started working then hit a prompt is not a "finished" push');
+    $mixedAlert = push_alerts_pass($mixedRows, $t0 + 90);
+    assert_equal(1, $mixedAlert['notified'] ?? null, 'check_and_send_alerts: the same session, waited on past the grace, is notified once, as a needs-you push');
+    putenv('PUSH_LEVEL_FINISHED');
 
     putenv('PUSH_MIN_WORKING_SECONDS_FOR_FINISH_NOTIFY');
 
@@ -497,8 +528,8 @@ try {
 
     PushSubscriptionStore::add_push_subscription($unreachableSubscription);
     PushSessionStateStore::clear_all();
-    $withRealSubscriber = PushDeliveryService::check_and_send_pushes([['name' => 'cc-real-send', 'blocked_reason' => 'Proceed?', 'working' => false]]);
-    assert_equal(['cc-real-send'], $withRealSubscriber['notified'], 'check_and_send_pushes: still reports the transition even though the actual send to the one subscriber failed');
+    $withRealSubscriber = push_alerts_pass([inbox_ui_row('cc-real-send', 'needs_you', ['since' => time() - 500, 'blocked_reason' => 'Proceed?'])]);
+    assert_equal(1, $withRealSubscriber['notified'] ?? null, 'check_and_send_alerts: still counts the wait as notified even though the actual send to the one subscriber failed');
 
     // --- PushDeliveryService::record_push_check_result()/PushHealthService::push_delivery_check(): the failed
     // send just above must leave a real, readable trace - previously a
