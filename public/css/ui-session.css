@@ -140,13 +140,13 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .sess-error { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--blocked-bg); color: var(--blocked); font-size: 0.88rem; overflow-wrap: anywhere; }
 .sess-prompt { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--radius); background: var(--blocked-bg); border: 1px solid color-mix(in srgb, var(--blocked) 45%, transparent); }
 .sess-prompt.is-pending { opacity: 0.55; pointer-events: none; }
-.sess-prompt h3 { font-size: 0.95rem; color: var(--blocked); overflow-wrap: anywhere; }
+.sess-prompt h3 { font-size: 0.95rem; color: var(--blocked); overflow-wrap: anywhere; white-space: pre-wrap; }
 .sess-prompt .sess-code { background: color-mix(in srgb, var(--bg) 60%, transparent); }
 .sess-opts { display: flex; flex-direction: column; gap: 8px; }
 .sess-opts .ui-btn { justify-content: flex-start; text-align: left; height: auto; padding-top: 10px; padding-bottom: 10px; overflow-wrap: anywhere; }
 .sess-q { display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid color-mix(in srgb, var(--blocked) 25%, transparent); }
 .sess-q:last-of-type { border-bottom: 0; }
-.sess-q > p { font-weight: 650; font-size: 0.92rem; padding: 4px 0; }
+.sess-q > p { font-weight: 650; font-size: 0.92rem; padding: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sess-q .ui-check { min-height: 40px; overflow-wrap: anywhere; }
 .sess-q textarea { margin-top: 2px; }
 .sess-qinline { margin-top: 4px; }
@@ -213,7 +213,7 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 
 /* option text with its explanation underneath */
 .sess-optbox { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.sess-optbox small { font-size: 0.8rem; font-weight: 400; color: var(--text-muted); overflow-wrap: anywhere; }
+.sess-optbox small { font-size: 0.8rem; font-weight: 400; color: var(--text-muted); overflow-wrap: anywhere; white-space: pre-wrap; }
 .sess-opts .ui-btn .sess-optbox small { color: inherit; opacity: 0.8; }
 .sess-q .sess-label { margin-bottom: 2px; }
 .sess-reply { border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg) 55%, transparent); padding: 6px 10px; }

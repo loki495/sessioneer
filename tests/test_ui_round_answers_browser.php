@@ -273,6 +273,7 @@ try {
         $form = ura_form($page);
         assert_equal([1, 1, 2], [$form['forms'] ?? null, $form['send'] ?? null, count($form['questions'] ?? [])], 'one [data-round-multi] form with one send button and two [data-round-q]');
         assert_equal(['0', '1'], array_column($form['questions'], 'multi'), 'data-multi-select is 0 for the single-select question and 1 for the multi-select one');
+        assert_equal(['pre-wrap', 'pre-wrap'], ibb($page, "(function () { var p = document.querySelector('#ui-round-dialog [data-round-q] > p'); var s = document.querySelector('#ui-round-dialog [data-round-q] [data-option-desc]'); return [p ? getComputedStyle(p).whiteSpace : null, s ? getComputedStyle(s).whiteSpace : null]; }())"), 'a question and an option description keep their line breaks (white-space: pre-wrap)');
         $text = ibb_text($page, URA_ROUND);
 
         foreach (['DB', 'Which DB?', 'MySQL', 'Server shared with prod', 'SQLite', 'Single file', 'Extras', 'Which extras?', 'Redis', 'Cache and queues', 'Mail'] as $needle) {
