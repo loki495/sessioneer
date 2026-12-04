@@ -39,7 +39,11 @@ require_once dirname(__DIR__) . '/host-agent/lib/Sessions.php';
 use HostAgent\Services\Config;
 use HostAgent\Stores\AwayStore;
 use HostAgent\Stores\GlobalStateStore;
+use HostAgent\Services\PushDeliveryService;
+use HostAgent\Services\PushHealthService;
+use HostAgent\Stores\PushAlertStore;
 use HostAgent\Stores\PushSubscriptionStore;
+use HostAgent\Stores\SessionStateStore;
 
 assert_true(str_starts_with(Config::sessions_sqlite_path(), sys_get_temp_dir() . '/sessioneer-test-state-push-trigger-'), 'everything runs on the isolated sessions database');
 
@@ -70,7 +74,9 @@ for ($i = 0; $i < 40; $i++) {
     }
 }
 
-PushSubscriptionStore::add_push_subscription(['endpoint' => "http://127.0.0.1:{$port}/ok", 'keys' => ['p256dh' => $b64url("\x04" . $ec['ec']['x'] . $ec['ec']['y']), 'auth' => $b64url(random_bytes(16))]]);
+$subscriptionKeys = ['p256dh' => $b64url("\x04" . $ec['ec']['x'] . $ec['ec']['y']), 'auth' => $b64url(random_bytes(16))];
+$okEndpoint = "http://127.0.0.1:{$port}/ok";
+PushSubscriptionStore::add_push_subscription(['endpoint' => $okEndpoint, 'keys' => $subscriptionKeys]);
 
 $prepend = $root . '/inject-alert-failure.php';
 file_put_contents($prepend, <<<'PHP'
@@ -163,14 +169,14 @@ inbox_group('control: the alert pass pushes a new wait at once while away', stat
     pt_quota(50);
     inbox_make_session($root, 'claude-headless-1700000102', 'eeeeeeee-1111-4111-8111-eeeeeeeeee02', [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-seed')]);
     $seed = pt_tick();
-    assert_equal(0, $seed['exit'], 'the seeding tick exits 0');
+    assert_equal(0, $seed['exit'], 'the first tick of this group exits 0');
     $before = pt_requests();
     AwayStore::set(null, 'out', [], time() - 60);
     SqliteDb_reset();
     inbox_make_session($root, 'claude-headless-1700000103', 'eeeeeeee-1111-4111-8111-eeeeeeeeee03', [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-control')]);
     $tick = pt_tick();
     assert_equal(0, $tick['exit'], 'the tick exits 0');
-    assert_equal($before + 1, pt_requests(), 'the new wait is pushed at once (the older one was seeded and stays silent)');
+    assert_equal($before + 2, pt_requests(), 'away pushes every wait that has no stored alert at once: both 102 (blocked since before the away began, still inside the grace on the tick before it, so nothing was stored for it) and 103 (new)');
 });
 
 inbox_group('an alert pass that throws is logged and does not stop the quota pass', static function () use ($root): void {
@@ -198,6 +204,61 @@ inbox_group('with SESSIONEER_DEBUG the failure is rethrown at the end of the tic
     assert_true($tick['exit'] !== 0, 'the tick ends with a non-zero exit');
     assert_true(str_contains($tick['out'], 'injected alert failure'), 'and names the failure');
     assert_equal($before + 1, pt_requests(), 'the quota pass ran first: its limit-reached push arrived, and the alert pass sent nothing');
+});
+
+inbox_group('a degraded annotation changes no alert and sends nothing; the next healthy tick does not replay it (Contract 16)', static function () use ($root): void {
+    $name = 'claude-headless-1700000106';
+    $conversation = 'eeeeeeee-1111-4111-8111-eeeeeeeeee06';
+    pt_tick();
+    inbox_make_session($root, $name, $conversation);
+    SessionStateStore::merge($conversation, ['state' => 'Waiting on Andres: pick a name'], time() - 30);
+    AwayStore::set(null, 'out', [], time() - 60);
+    SqliteDb_reset();
+    $before = pt_requests();
+    $healthy = pt_tick();
+    assert_equal(0, $healthy['exit'], 'the healthy tick exits 0');
+    assert_equal($before + 1, pt_requests(), 'a status-line wait is pushed at once while away');
+    SqliteDb_reset();
+    $stored = PushAlertStore::read()[$name] ?? null;
+    assert_true(is_array($stored) && str_starts_with((string)($stored['key'] ?? ''), 's:'), 'and its "s:" alert is stored');
+
+    $pdo = new PDO('sqlite:' . \HostAgent\Services\Config::sessions_sqlite_path());
+    $pdo->exec('ALTER TABLE session_state RENAME COLUMN value_json TO value_json_broken');
+    SqliteDb_reset();
+
+    try {
+        $degraded = pt_tick();
+    } finally {
+        SqliteDb_reset();
+        $pdo->exec('ALTER TABLE session_state RENAME COLUMN value_json_broken TO value_json');
+        SqliteDb_reset();
+    }
+
+    assert_equal(0, $degraded['exit'], 'the tick whose session_state read fails still exits 0 (a read failure is not a crash)');
+    assert_true(str_contains($degraded['out'], 'Inbox:'), 'the read failure is logged (output was ' . json_encode(substr($degraded['out'], 0, 200)) . ')');
+    assert_equal($before + 1, pt_requests(), 'the degraded tick sent nothing');
+    assert_equal($stored, PushAlertStore::read()[$name] ?? null, 'and the stored alert is exactly as it was: the wait was not read as gone');
+    $after = pt_tick();
+    assert_equal(0, $after['exit'], 'the next healthy tick exits 0');
+    assert_equal($before + 1, pt_requests(), 'and it pushes nothing again: the alert was never cleared, so there is nothing to replay');
+    assert_equal($stored, PushAlertStore::read()[$name] ?? null, 'the alert is still the same one');
+});
+
+inbox_group('an alert delivery failure stays visible in the delivery status after the whole tick (Contract 17)', static function () use ($root, $okEndpoint, $subscriptionKeys): void {
+    PushSubscriptionStore::remove_push_subscription($okEndpoint);
+    PushSubscriptionStore::add_push_subscription(['endpoint' => 'http://127.0.0.1:1/nothing-listens-here', 'keys' => $subscriptionKeys]);
+    inbox_make_session($root, 'claude-headless-1700000107', 'eeeeeeee-1111-4111-8111-eeeeeeeeee07', [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-fail-delivery')]);
+    SqliteDb_reset();
+    $tick = pt_tick();
+    assert_equal(0, $tick['exit'], 'the tick exits 0 although the delivery failed');
+    SqliteDb_reset();
+    $status = \HostAgent\Stores\GlobalStateStore::read(PushDeliveryService::push_check_status_key()) ?? [];
+    assert_true(($status['sent'] ?? 0) >= 1 && ($status['failed'] ?? 0) >= 1, 'the status counts the attempt and the failure after the whole tick (the session pass runs first, the alert pass has the last word): ' . json_encode($status));
+    assert_true(is_string($status['last_failure_message'] ?? null) && $status['last_failure_message'] !== '', 'with a failure message');
+    assert_equal(false, PushHealthService::push_delivery_check()['ok'] ?? null, 'push_delivery_check reports the failure');
+    $quiet = pt_tick();
+    assert_equal(0, $quiet['exit'], 'a quiet tick afterwards exits 0');
+    assert_equal(true, PushHealthService::push_delivery_check()['ok'] ?? null, 'and the next quiet tick clears it again (the status reflects the most recent tick)');
 });
 
 test_exit();
