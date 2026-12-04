@@ -20,6 +20,10 @@ declare(strict_types=1);
  *    is read from the exit status/message of the `tmux` command (as SessionService does with all_tmux_panes()), and an absent
  *    server ("no server running", "error connecting ... No such file or directory", the state of every other group here)
  *    is an empty box, not a failure.
+ *  - Contracts 23 to 25 (same stand-in tmux, with a chosen stderr): only "no server running" and a missing or refused socket
+ *    are an empty listing, any other tmux failure (also "Resource temporarily unavailable", "Permission denied") is degraded;
+ *    the host `list` action then observes no wait times and keeps its reply shape; the parent-notice and session passes
+ *    also skip a failed listing and leave their stored state alone (a later finish push still fires), the quota pass runs.
  * The failure is injected with PHP's auto_prepend_file: a stand-in for HostAgent\Services\PushAlertService and
  * HostAgent\Stores\PushAlertStore whose every static method throws, so the test depends only on the Contract's two class
  * names, not on how the pass is wired inside check_and_send_alerts().
@@ -253,23 +257,24 @@ inbox_group('a degraded annotation changes no alert and sends nothing; the next 
 /**
  * A stand-in `tmux` earlier on the tick's PATH, so no real tmux is ever asked. Mode "ok": the sessions listed in
  * fakebin/sessions (one `name|activity|attached` per line) exist, each with one pane (an empty pane list would make the
- * listing prune every tracked session). Mode "fail": every call exits 1 with a message
- * that is not "no server running" / "error connecting ... (No such file or directory)" (a crashed or unreachable server,
+ * listing prune every tracked session). Mode "fail": every call exits 1 with $stderr (SOCK stands for the
+ * socket path), by default a message that is not "no server running" / "error connecting ... (No such file or directory)" (a crashed or unreachable server,
  * not an empty box), so the listing is incomplete.
  */
-function pt_fake_tmux(string $mode, array $sessions = []): string
+function pt_fake_tmux(string $mode, array $sessions = [], string $stderr = 'server exited unexpectedly'): string
 {
     global $root;
 
     $dir = $root . '/fakebin';
     @mkdir($dir, 0700, true);
     file_put_contents($dir . '/mode', $mode);
+    file_put_contents($dir . '/stderr', $stderr);
     file_put_contents($dir . '/sessions', $sessions === [] ? '' : implode("\n", $sessions) . "\n");
     file_put_contents($dir . '/tmux', <<<'SH'
 #!/bin/sh
 dir=$(dirname "$0")
 if [ "$(cat "$dir/mode")" = "fail" ]; then
-  echo "server exited unexpectedly" >&2
+  sed "s|SOCK|$2|" "$dir/stderr" >&2
   exit 1
 fi
 case "$3" in
@@ -326,6 +331,158 @@ inbox_group('a tick whose tmux listing failed is degraded: no alert is deleted a
     assert_equal($afterHealthy, pt_requests(), 'and it replays nothing: the alert was never cleared');
     assert_equal($alerts, PushAlertStore::read(), 'the alerts are exactly the same');
     assert_equal($waits, pt_waits(), 'and so are the wait starts (the wait did not restart from now)');
+});
+
+inbox_group('only "no server running" and a missing or refused socket mean an empty listing; every other tmux failure is a failed listing (Contract 23)', static function () use ($root): void {
+    $name = 'cc-away-tick-23';
+    $make = static fn () => inbox_make_session($root, $name, 'eeeeeeee-1111-4111-8111-eeeeeeeeee23', [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-tmux-23')], ['runtime' => 'tmux']);
+    pt_quota(50);
+    AwayStore::set(null, 'out', [], time() - 60);
+
+    foreach (['server exited unexpectedly', 'error connecting to SOCK (Resource temporarily unavailable)', 'error connecting to SOCK (Permission denied)'] as $stderr) {
+        $make();
+        SqliteDb_reset();
+        $path = pt_fake_tmux('ok', [$name . '|' . time() . '|0']);
+        $healthy = pt_tick(['PATH' => $path]);
+        assert_equal(0, $healthy['exit'], "[{$stderr}] the healthy tick exits 0");
+        SqliteDb_reset();
+        $alerts = PushAlertStore::read();
+        $waits = pt_waits();
+        $requests = pt_requests();
+        assert_true(isset($alerts[$name]) && in_array($name, array_column($waits, 'session_name'), true), "[{$stderr}] sanity: the terminal session's alert and wait start are stored");
+        pt_fake_tmux('fail', [], $stderr);
+        $failed = pt_tick(['PATH' => $path]);
+        assert_equal(0, $failed['exit'], "[{$stderr}] the failed tick exits 0");
+        SqliteDb_reset();
+        assert_equal($requests, pt_requests(), "[{$stderr}] a failed listing: nothing is sent");
+        assert_equal($alerts, PushAlertStore::read(), "[{$stderr}] and no alert is deleted");
+        assert_equal($waits, pt_waits(), "[{$stderr}] and no wait start is deleted");
+    }
+
+    foreach (['no server running on SOCK', 'error connecting to SOCK (No such file or directory)', 'error connecting to SOCK (Connection refused)'] as $stderr) {
+        $make();
+        SqliteDb_reset();
+        $path = pt_fake_tmux('ok', [$name . '|' . time() . '|0']);
+        pt_tick(['PATH' => $path]);
+        SqliteDb_reset();
+        assert_true(isset(PushAlertStore::read()[$name]) && in_array($name, array_column(pt_waits(), 'session_name'), true), "[{$stderr}] sanity: the alert and the wait start are stored");
+        pt_fake_tmux('fail', [], $stderr);
+        $empty = pt_tick(['PATH' => $path]);
+        assert_equal(0, $empty['exit'], "[{$stderr}] the tick exits 0");
+        SqliteDb_reset();
+        assert_true(!isset(PushAlertStore::read()[$name]), "[{$stderr}] an empty box is a real listing: the session that is not there loses its alert");
+        assert_true(!in_array($name, array_column(pt_waits(), 'session_name'), true), "[{$stderr}] and its wait start");
+    }
+});
+
+inbox_group('the host list action observes wait times only without a tag filter and with a complete listing, and its reply shape is unchanged (Contract 24)', static function () use ($root): void {
+    $name = 'cc-away-list-24';
+    inbox_make_session($root, $name, 'eeeeeeee-1111-4111-8111-eeeeeeeeee24', [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-list-24')], ['runtime' => 'tmux']);
+    SqliteDb_reset();
+    $original = (string)getenv('PATH');
+    $listed = static function (string $path, array $request = []): array {
+        putenv('PATH=' . $path);
+
+        try {
+            return dispatch_action(['action' => 'list'] + $request);
+        } finally {
+            putenv('PATH=' . (string)getenv('PT_ORIGINAL_PATH'));
+        }
+    };
+    putenv('PT_ORIGINAL_PATH=' . $original);
+
+    try {
+        $path = pt_fake_tmux('ok', [$name . '|' . time() . '|0']);
+        $healthy = $listed($path);
+        assert_equal(true, $healthy['ok'] ?? null, 'the healthy list works');
+        assert_true(!array_key_exists('listing_ok', $healthy), 'the list reply has no listing_ok key');
+        assert_true(in_array($name, array_column($healthy['sessions'] ?? [], 'name'), true), 'sanity: the terminal session is listed');
+        $waits = pt_waits();
+        assert_true(in_array($name, array_column($waits, 'session_name'), true), 'sanity: the list observed its wait');
+        pt_fake_tmux('fail', [], 'server exited unexpectedly');
+        $failed = $listed($path);
+        assert_equal(true, $failed['ok'] ?? null, 'a list during a failed listing still answers');
+        assert_true(!array_key_exists('listing_ok', $failed), 'with the same reply shape: no listing_ok key');
+        assert_equal(array_keys($healthy), array_keys($failed), 'and the same top-level keys');
+        assert_equal($waits, pt_waits(), 'no wait time is observed or deleted while the listing is incomplete');
+        pt_fake_tmux('fail', [], 'error connecting to SOCK (Permission denied)');
+        $listed($path);
+        assert_equal($waits, pt_waits(), 'also for a refused socket');
+        pt_fake_tmux('ok', []);
+        $listed($path);
+        assert_true(!in_array($name, array_column(pt_waits(), 'session_name'), true), 'control: a complete listing without the session still observes, and deletes its wait');
+    } finally {
+        putenv('PATH=' . $original);
+        putenv('PT_ORIGINAL_PATH');
+    }
+});
+
+inbox_group('a failed listing also skips the parent-notice and session passes and leaves their state alone; the quota pass still runs (Contract 25)', static function () use ($root): void {
+    $parent = 'claude-headless-1700000125';
+    $child = 'cc-away-tick-25';
+    inbox_make_session($root, $parent, 'eeeeeeee-1111-4111-8111-eeeeeeeeee25');
+    $makeChild = static fn (string $status) => inbox_make_session($root, $child, 'eeeeeeee-1111-4111-8111-eeeeeeeeee26', [['user', 'Go'], ['assistant', 'Working on it']], ['status' => $status], ['runtime' => 'tmux', 'spawned_by' => ['agent' => 'claude', 'profile' => null, 'agent_session_id' => 'eeeeeeee-1111-4111-8111-eeeeeeeeee25', 'name' => $parent]]);
+    $env = ['PARENT_NOTIFY_ENABLED' => '1', 'PUSH_LEVEL_FINISHED' => 'now', 'PUSH_MIN_WORKING_SECONDS_FOR_FINISH_NOTIFY' => '1'];
+    pt_quota(50);
+    $makeChild('working');
+    SqliteDb_reset();
+    $path = pt_fake_tmux('ok', [$child . '|' . time() . '|0']);
+    $healthy = pt_tick($env + ['PATH' => $path]);
+    assert_equal(0, $healthy['exit'], 'the healthy tick exits 0' . ($healthy['exit'] === 0 ? '' : ' - ' . $healthy['out']));
+    SqliteDb_reset();
+    assert_equal('working', \HostAgent\Stores\ParentNotifyStore::state($child)['status'] ?? null, 'sanity: the parent-notice pass recorded the child as working');
+    assert_equal('working', \HostAgent\Stores\PushSessionStateStore::read_push_session_state()[$child]['state'] ?? null, 'sanity: the session pass recorded it as working');
+    \HostAgent\Stores\ParentNotifyStore::save_report($child, 'blocked', 'needs a decision', time());
+    $notifyBefore = \HostAgent\Stores\ParentNotifyStore::state($child);
+    $reportsBefore = \HostAgent\Stores\ParentNotifyStore::reports($child);
+    $sessionsBefore = \HostAgent\Stores\PushSessionStateStore::read_push_session_state();
+    $requests = pt_requests();
+    SqliteDb_reset();
+
+    pt_fake_tmux('fail');
+    $failed = pt_tick($env + ['PATH' => $path]);
+    assert_equal(0, $failed['exit'], 'the failed tick exits 0');
+    SqliteDb_reset();
+    assert_equal($notifyBefore, \HostAgent\Stores\ParentNotifyStore::state($child), 'the child is still recorded as working: it was not read as gone from the incomplete rows');
+    assert_equal($reportsBefore, \HostAgent\Stores\ParentNotifyStore::reports($child), 'its pending blocked report was not dropped');
+    assert_equal([], \HostAgent\Stores\ParentNotifyStore::held($child), 'and no "session ended while working" notice was queued for its parent');
+    assert_equal($sessionsBefore, \HostAgent\Stores\PushSessionStateStore::read_push_session_state(), 'the push session state is exactly as before (the working child was not forgotten)');
+    assert_equal($requests, pt_requests(), 'nothing was pushed');
+
+    $makeChild('idle');
+    SqliteDb_reset();
+    sleep(2);
+    $path = pt_fake_tmux('ok', [$child . '|' . time() . '|0']);
+    $finish = pt_tick($env + ['PATH' => $path]);
+    assert_equal(0, $finish['exit'], 'the next healthy tick exits 0');
+    SqliteDb_reset();
+    assert_equal($requests + 1, pt_requests(), 'the working-to-idle finish that happened across the failed tick is still announced (one push)');
+
+    $makeChild('working');
+    SqliteDb_reset();
+    pt_tick($env + ['PATH' => $path]);
+    SqliteDb_reset();
+    assert_equal('working', \HostAgent\Stores\ParentNotifyStore::state($child)['status'] ?? null, 'control: a healthy tick records the child as working again');
+    $path = pt_fake_tmux('ok', []);
+    pt_tick($env + ['PATH' => $path]);
+    SqliteDb_reset();
+    assert_true((\HostAgent\Stores\ParentNotifyStore::state($child)['status'] ?? null) !== 'working', 'control: a healthy tick without the child runs the parent-notice pass (it is no longer recorded as working)');
+    assert_true(!isset(\HostAgent\Stores\PushSessionStateStore::read_push_session_state()[$child]), 'and the session pass (the child is forgotten)');
+});
+
+inbox_group('the quota pass still runs on a failed listing (Contract 25)', static function (): void {
+    pt_quota(50);
+    $path = pt_fake_tmux('ok', []);
+    pt_tick(['PATH' => $path]);
+    $before = pt_requests();
+    pt_quota(100);
+    pt_fake_tmux('fail');
+    $failed = pt_tick(['PATH' => $path]);
+    assert_equal(0, $failed['exit'], 'the failed tick exits 0');
+    assert_equal($before + 1, pt_requests(), 'the account reaching its limit is still pushed: exactly one request (the alert pass sent none)');
+    pt_quota(50);
+    pt_fake_tmux('ok', []);
+    pt_tick(['PATH' => $path]);
 });
 
 inbox_group('an alert delivery failure stays visible in the delivery status after the whole tick (Contract 17)', static function () use ($root, $okEndpoint, $subscriptionKeys): void {
