@@ -44,6 +44,18 @@ class TmuxService
     }
 
     /**
+     * Whether a tmux query failed, as opposed to answering or having no server: "no server running" and a
+     * missing socket mean an empty box.
+     *
+     * @param array{exit:int,stdout:string,stderr:string} $result
+     */
+    private static function listing_failed(array $result): bool
+    {
+        return $result['exit'] !== 0
+            && preg_match('/no server running|No such file or directory|error connecting/i', $result['stderr']) !== 1;
+    }
+
+    /**
      * Every real tmux session on the box, regardless of name or who started
      * it. Used where "does a tmux session by this name still actually
      * exist" is the question - e.g. create_agent_session()'s just-spawned-still-
@@ -65,11 +77,16 @@ class TmuxService
      * list-sessions format string, no per-window query
      * needed.
      *
+     * $ok reports whether the query itself worked: false for a tmux that failed, true for one that answered
+     * or has no server to ask (an absent server is an empty box, not a failure). Callers that delete state
+     * when a session is missing must check it.
+     *
      * @return array<int, array{name:string, activity:int, attached:bool}>
      */
-    public static function list_all_tmux_sessions(): array
+    public static function list_all_tmux_sessions(?bool &$ok = null): array
     {
         $result = self::tmux_run(['list-sessions', '-F', '#{session_name}|#{window_activity}|#{session_attached}']);
+        $ok = !self::listing_failed($result);
 
         if ($result['exit'] !== 0) {
             return [];
@@ -112,10 +129,10 @@ class TmuxService
      *
      * @return array<int, array{name:string, activity:int, attached:bool}>
      */
-    public static function list_tracked_tmux_sessions(): array
+    public static function list_tracked_tmux_sessions(?bool &$ok = null): array
     {
         return array_values(array_filter(
-            self::list_all_tmux_sessions(),
+            self::list_all_tmux_sessions($ok),
             static fn(array $session): bool => SidecarStore::read_sidecar($session['name']) !== null,
         ));
     }

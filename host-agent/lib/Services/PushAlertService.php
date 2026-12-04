@@ -65,7 +65,16 @@ final class PushAlertService
             $name = is_string($row['name'] ?? null) ? $row['name'] : '';
             $bucket = $row['inbox']['bucket'] ?? null;
 
-            if ($name === '' || ($bucket !== 'needs_you' && $bucket !== 'problem')) {
+            if ($name === '') {
+                continue;
+            }
+
+            // An unknown quota reading (the read failed this tick) is not a recovery: only a real false clears the alert.
+            if ($bucket !== 'needs_you' && $bucket !== 'problem') {
+                if (($sentAlerts[$name]['key'] ?? null) === 'p:quota' && array_key_exists('quota_exhausted', $row) && $row['quota_exhausted'] === null) {
+                    $alerts[$name] = $sentAlerts[$name];
+                }
+
                 continue;
             }
 

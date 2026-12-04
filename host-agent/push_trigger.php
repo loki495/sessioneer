@@ -55,6 +55,7 @@ use HostAgent\Services\QuotaService;
 $sessions = null;
 $annotated = false;
 $degraded = false;
+$listingOk = true;
 $failure = null;
 
 // A pass that throws is logged at once and the next pass still runs; in debug the first failure is rethrown after the
@@ -67,10 +68,17 @@ $crashed = static function (string $pass, \Throwable $e) use (&$failure): void {
 // Independent of push and parent notices: the Inbox times pending prompts by when a tick or a list first saw them.
 // The rows go through the dashboard list's own overlay (custom titles, then flow, which sets quota_exhausted) and are
 // annotated once, observing wait times; every later pass reads that one list.
+// A tmux listing that failed leaves terminal sessions out of the rows: wait times are then only read, never
+// observed (observing deletes the wait of every session not listed), and the alert pass skips the tick.
 try {
-    $sessions = sessioneer_with_flow(['ok' => true, 'sessions' => sessioneer_sessions_for_push()])['sessions'];
-    $sessions = InboxService::annotate($sessions, time(), true, $degraded);
+    $sessions = sessioneer_with_flow(['ok' => true, 'sessions' => sessioneer_sessions_for_push($listingOk)])['sessions'];
+    $sessions = InboxService::annotate($sessions, time(), $listingOk, $degraded);
     $annotated = true;
+
+    if (!$listingOk) {
+        $degraded = true;
+        error_log('sessioneer-push-check: the tmux listing failed, so this tick observes no wait times and sends no alerts');
+    }
 } catch (\Throwable $e) {
     $crashed('inbox wait', $e);
 }
@@ -118,7 +126,7 @@ if ($annotated && !$degraded) {
         $crashed('alert', $e);
     }
 } else {
-    error_log('sessioneer-push-check: alert pass skipped - the Inbox annotation was ' . ($annotated ? 'degraded' : 'unavailable'));
+    error_log('sessioneer-push-check: alert pass skipped - the Inbox annotation was ' . ($annotated ? 'degraded or the listing incomplete' : 'unavailable'));
 }
 
 if (Config::sessioneer_config('PUSH_QUOTA_NOTIFICATIONS_ENABLED', '1') === '1') {

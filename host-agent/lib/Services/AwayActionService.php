@@ -94,7 +94,15 @@ final class AwayActionService
         $rows = self::rows($now);
         $listed = array_values(array_filter(array_column($rows, 'agent_session_id'), 'is_string'));
 
-        return DigestService::build($rows, SessionStateStore::changed_since($since, $listed), $away, $since, $now);
+        $snapshotIds = [];
+
+        foreach (is_array($away['snapshot'] ?? null) ? $away['snapshot'] : [] as $entry) {
+            if (is_string($entry['conversation_id'] ?? null) && $entry['conversation_id'] !== '') {
+                $snapshotIds[] = $entry['conversation_id'];
+            }
+        }
+
+        return DigestService::build($rows, SessionStateStore::changed_since($since, $listed), $away, $since, $now, SessionStateStore::ids_with_state($snapshotIds));
     }
 
     /**

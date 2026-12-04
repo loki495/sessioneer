@@ -499,6 +499,7 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'list':
             $list = ['ok' => true] + SessionService::list_all_sessions();
+            unset($list['listing_ok']);
             $list['sessions'] = sessioneer_merge_headless_sessions($list['sessions']);
             $pendingWakes = SessionWakeService::pending_by_conversation();
 
@@ -1189,11 +1190,16 @@ function sessioneer_merge_headless_sessions(array $sessions): array
  * blocked headless Claude session read as idle there and sent a "finished"
  * notification instead of the prompt.
  *
+ * $listingOk reports whether tmux listed its sessions; false means the rows are incomplete.
+ *
  * @return array<int, array<string, mixed>>
  */
-function sessioneer_sessions_for_push(): array
+function sessioneer_sessions_for_push(bool &$listingOk = true): array
 {
-    return sessioneer_with_custom_titles(['ok' => true, 'sessions' => sessioneer_merge_headless_sessions(SessionService::list_all_sessions()['sessions'])])['sessions'];
+    $all = SessionService::list_all_sessions();
+    $listingOk = ($all['listing_ok'] ?? true) === true;
+
+    return sessioneer_with_custom_titles(['ok' => true, 'sessions' => sessioneer_merge_headless_sessions($all['sessions'])])['sessions'];
 }
 
 /**
