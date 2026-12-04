@@ -45,14 +45,15 @@ class TmuxService
 
     /**
      * Whether a tmux query failed, as opposed to answering or having no server: "no server running" and a
-     * missing socket mean an empty box.
+     * socket that is missing or refuses the connection mean an empty box. Any other failure (a busy or denied
+     * socket, a crash) is a failed query.
      *
      * @param array{exit:int,stdout:string,stderr:string} $result
      */
     private static function listing_failed(array $result): bool
     {
         return $result['exit'] !== 0
-            && preg_match('/no server running|No such file or directory|error connecting/i', $result['stderr']) !== 1;
+            && preg_match('/no server running|error connecting to .* \((No such file or directory|Connection refused)\)/i', $result['stderr']) !== 1;
     }
 
     /**

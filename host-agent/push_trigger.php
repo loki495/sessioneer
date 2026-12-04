@@ -77,14 +77,17 @@ try {
 
     if (!$listingOk) {
         $degraded = true;
-        error_log('sessioneer-push-check: the tmux listing failed, so this tick observes no wait times and sends no alerts');
+        error_log('sessioneer-push-check: the tmux listing failed, so this tick observes no wait times and runs no parent-notice, finish or alert pass');
     }
 } catch (\Throwable $e) {
     $crashed('inbox wait', $e);
 }
 
-// Independent of push: the notices go to parent sessions, not to a phone.
-if (ParentNotifyService::enabled()) {
+// Independent of push: the notices go to parent sessions, not to a phone. A failed listing skips them: a session
+// missing from it would read as gone and its stored notice state would be lost.
+if (!$listingOk) {
+    error_log('sessioneer-push-check: parent notice pass skipped - the tmux listing failed');
+} elseif (ParentNotifyService::enabled()) {
     try {
         $sessions ??= sessioneer_sessions_for_push();
 
@@ -107,12 +110,16 @@ if (!PushDeliveryService::push_configured()) {
 // for as long as the crash persisted. \Throwable, not \Exception - the
 // actual incident was a \Error ("Call to undefined method ..."), which
 // \Exception alone would not have caught.
-try {
-    $sessions ??= sessioneer_sessions_for_push();
+if (!$listingOk) {
+    error_log('sessioneer-push-check: session-transition pass skipped - the tmux listing failed');
+} else {
+    try {
+        $sessions ??= sessioneer_sessions_for_push();
 
-    PushDeliveryService::check_and_send_pushes($sessions);
-} catch (\Throwable $e) {
-    $crashed('session-transition', $e);
+        PushDeliveryService::check_and_send_pushes($sessions);
+    } catch (\Throwable $e) {
+        $crashed('session-transition', $e);
+    }
 }
 
 // The alert pass runs after the session pass so that, when it attempts a send, its result is the last word on the

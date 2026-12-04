@@ -1,5 +1,5 @@
 [Unit]
-Description=Periodically check for newly-blocked sessions and send push notifications
+Description=Periodically check sessions and send push notifications
 
 [Timer]
 # 10s: iOS has no client-side background-sync mechanism, so a session's
