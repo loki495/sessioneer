@@ -211,20 +211,8 @@ parameters:
 			path: host-agent/lib/Services/PromptParser.php
 
 		-
-			message: '#^Call to function is_array\(\) with null will always evaluate to false\.$#'
-			identifier: function.impossibleType
-			count: 1
-			path: host-agent/lib/Services/PushDeliveryService.php
-
-		-
 			message: '#^Method HostAgent\\Services\\PushDeliveryService\:\:check_and_send_pushes\(\) has parameter \$sessions with no value type specified in iterable type array\.$#'
 			identifier: missingType.iterableValue
-			count: 1
-			path: host-agent/lib/Services/PushDeliveryService.php
-
-		-
-			message: '#^Offset ''prompt_options'' on array\{name\: string, blocked_reason\?\: string\|null, working\?\: bool, title\?\: string\|null, workdir\?\: string\|null, last_message\?\: array\|null\} on left side of \?\? does not exist\.$#'
-			identifier: nullCoalesce.offset
 			count: 1
 			path: host-agent/lib/Services/PushDeliveryService.php
 

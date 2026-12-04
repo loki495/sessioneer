@@ -274,6 +274,52 @@ class NotificationContentBuilder
     }
 
     /**
+     * The title for a wait that has no pending prompt, only a "Waiting on Andres:" status line.
+     *
+     * @param array{name?:mixed, title?:mixed, workdir?:mixed} $session
+     */
+    public static function push_waiting_title(array $session): string
+    {
+        return self::push_notification_title($session) . ' needs you';
+    }
+
+    /**
+     * The status line's own text after "Waiting on Andres:".
+     *
+     * @param array{record?:mixed} $session
+     */
+    public static function push_waiting_body(array $session): string
+    {
+        $state = is_array($session['record']['state'] ?? null) ? $session['record']['state'] : [];
+        $value = is_string($state['value'] ?? null) ? $state['value'] : '';
+        $text = trim(str_starts_with($value, StatusLine::WAITING_ANDRES) ? substr($value, strlen(StatusLine::WAITING_ANDRES)) : $value);
+
+        return $text === '' ? 'Waiting on you' : self::push_truncate($text);
+    }
+
+    /**
+     * The title for a session that stopped on an error or an exhausted quota.
+     *
+     * @param array{name?:mixed, title?:mixed, workdir?:mixed} $session
+     */
+    public static function push_problem_title(array $session): string
+    {
+        return self::push_notification_title($session) . ' stopped';
+    }
+
+    /**
+     * The error text, or a plain line when only the account's quota ran out.
+     *
+     * @param array{last_turn_error?:mixed} $session
+     */
+    public static function push_problem_body(array $session): string
+    {
+        $error = is_string($session['last_turn_error'] ?? null) ? trim($session['last_turn_error']) : '';
+
+        return $error !== '' ? self::push_truncate($error) : 'The account quota is used up';
+    }
+
+    /**
      * A quota bucket key ('session', 'week_all', 'week_fable', ...) -> its
      * human label. Mirrors quota-footer.js's own label() function exactly
      * (JS-side counterpart) so a quota push notification names a bucket the

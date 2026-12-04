@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 /**
  * Standalone entry point run periodically by the sessioneer-push-check systemd
- * timer (see host-agent/systemd/) - two independent passes every tick:
- * every live session checked for a fresh transition into a blocked/
- * waiting-on-input state (PushDeliveryService::check_and_send_pushes()),
+ * timer (see host-agent/systemd/) - three independent passes every tick:
+ * every session that needs Andres or stopped on an error
+ * (PushDeliveryService::check_and_send_alerts(), levels and the away state
+ * in PushAlertService), every live session checked for a long working-to-idle
+ * transition (PushDeliveryService::check_and_send_pushes()),
  * and account-wide quota checked for a bucket crossing near/over a
  * threshold or its window resetting (PushDeliveryService::
  * check_and_send_quota_pushes()). See those methods for the actual logic;
@@ -45,20 +47,31 @@ require __DIR__ . '/lib/Push.php';
 require __DIR__ . '/lib/Sessions.php';
 
 use HostAgent\Services\Config;
+use HostAgent\Services\InboxService;
 use HostAgent\Services\ParentNotifyService;
 use HostAgent\Services\PushDeliveryService;
 use HostAgent\Services\QuotaService;
-use HostAgent\Stores\InboxWaitStore;
 
 $sessions = null;
+$annotated = false;
+$failure = null;
+
+// A pass that throws is logged at once and the next pass still runs; in debug the first failure is rethrown after the
+// last pass, so one broken pass hides nothing and still stops the tick loudly.
+$crashed = static function (string $pass, \Throwable $e) use (&$failure): void {
+    error_log('sessioneer-push-check: ' . $pass . ' pass crashed - ' . $e->getMessage());
+    $failure ??= $e;
+};
 
 // Independent of push and parent notices: the Inbox times pending prompts by when a tick or a list first saw them.
+// The rows go through the dashboard list's own overlay (custom titles, then flow, which sets quota_exhausted) and are
+// annotated once, observing wait times; every later pass reads that one list.
 try {
-    $sessions = sessioneer_sessions_for_push();
-
-    InboxWaitStore::observe($sessions, time());
+    $sessions = sessioneer_with_flow(['ok' => true, 'sessions' => sessioneer_sessions_for_push()])['sessions'];
+    $sessions = InboxService::annotate($sessions, time());
+    $annotated = true;
 } catch (\Throwable $e) {
-    error_log('sessioneer-push-check: inbox wait pass crashed - ' . $e->getMessage());
+    $crashed('inbox wait', $e);
 }
 
 // Independent of push: the notices go to parent sessions, not to a phone.
@@ -85,12 +98,23 @@ if (!PushDeliveryService::push_configured()) {
 // for as long as the crash persisted. \Throwable, not \Exception - the
 // actual incident was a \Error ("Call to undefined method ..."), which
 // \Exception alone would not have caught.
+//
+// The alert pass needs the annotated list: handed an unannotated one it would see no waiting session and clear every
+// stored alert, and the next healthy tick would push them all again.
+if ($annotated) {
+    try {
+        PushDeliveryService::check_and_send_alerts($sessions);
+    } catch (\Throwable $e) {
+        $crashed('alert', $e);
+    }
+}
+
 try {
     $sessions ??= sessioneer_sessions_for_push();
 
     PushDeliveryService::check_and_send_pushes($sessions);
 } catch (\Throwable $e) {
-    error_log('sessioneer-push-check: session-transition pass crashed - ' . $e->getMessage());
+    $crashed('session-transition', $e);
 }
 
 if (Config::sessioneer_config('PUSH_QUOTA_NOTIFICATIONS_ENABLED', '1') === '1') {
@@ -102,6 +126,10 @@ if (Config::sessioneer_config('PUSH_QUOTA_NOTIFICATIONS_ENABLED', '1') === '1') 
 
         PushDeliveryService::check_and_send_quota_pushes($mergedQuota !== [] ? $mergedQuota : null);
     } catch (\Throwable $e) {
-        error_log('sessioneer-push-check: quota pass crashed - ' . $e->getMessage());
+        $crashed('quota', $e);
     }
+}
+
+if ($failure !== null && Config::debug()) {
+    throw $failure;
 }
