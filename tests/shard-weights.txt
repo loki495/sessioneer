@@ -159,3 +159,13 @@ test_inbox_web.php 12
 test_session_summary.php 3
 test_ui_inbox_browser.php 90
 test_ui_inbox_round_browser.php 120
+test_away_actions.php 5
+test_away_stores.php 3
+test_away_web.php 12
+test_cli_away.php 8
+test_digest.php 3
+test_push_alerts.php 3
+test_push_levels.php 10
+test_ui_away_browser.php 120
+test_ui_round_answers_browser.php 120
+test_push_trigger_alerts.php 25

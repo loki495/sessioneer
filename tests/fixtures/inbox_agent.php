@@ -17,6 +17,10 @@ declare(strict_types=1);
  *             answer_prompt_with_text, send_message, mark_seen, mark_all_seen, ask_context, session_summary
  *   delay_ms  {action: ms}  sleep before replying
  *   list_extra  keys merged into the `list` reply (for example a limit)
+ *   digest    the digest object `digest` and `away_clear` answer with (Phase 4; default: an empty one)
+ *   Away (Phase 4) is stateful in the file <state>.away: `away_set` writes {since, until, note}, `away_clear` writes null and
+ *   answers with it plus `digest`, `away_status` reads it, and once the file exists `list` carries it as `inbox_config.away`
+ *   (before that, whatever list_extra says). A state write removes the file.
  *   log       path; every request is appended there as {"t": float, "request": {...}}, one JSON object per line
  */
 
@@ -62,7 +66,22 @@ $override = static function (string $name) use ($state, $session): ?array {
     return is_array($reply) ? $reply : null;
 };
 
-$owned = ['list', 'session_detail', 'answer_prompt', 'answer_prompt_with_text', 'send_message', 'mark_seen', 'mark_all_seen', 'ask_context', 'session_summary'];
+$owned = ['list', 'session_detail', 'answer_prompt', 'answer_prompt_with_text', 'answer_multi_question', 'send_message', 'mark_seen', 'mark_all_seen', 'ask_context', 'session_summary', 'away_set', 'away_clear', 'away_status', 'digest'];
+$awayPath = ($statePath ?: '/tmp/inbox-agent') . '.away';
+$awayRecord = static function () use ($awayPath): ?array {
+    $decoded = is_file($awayPath) ? json_decode((string)file_get_contents($awayPath), true) : null;
+
+    return is_array($decoded) ? $decoded : null;
+};
+/** The away record in force: the file once it exists, else the list_extra one. */
+$currentAway = static function () use ($awayPath, $awayRecord, $state): ?array {
+    if (is_file($awayPath)) {
+        return $awayRecord();
+    }
+
+    return is_array($state['list_extra']['inbox_config']['away'] ?? null) ? $state['list_extra']['inbox_config']['away'] : null;
+};
+$emptyDigest = ['since' => time() - 86400, 'now' => time(), 'away' => null, 'groups' => ['needs_you' => [], 'done' => [], 'running' => [], 'problems' => [], 'waiting' => []], 'idle_count' => 0];
 
 if (!in_array($action, $owned, true) || ($action === 'session_detail' && $row === null && !isset($state['details'][$session]))) {
     fwrite(STDOUT, $delegate());
@@ -76,6 +95,10 @@ if ($delay > 0) {
 
 if ($action === 'list') {
     $response = ['ok' => true, 'sessions' => $rows, 'bare' => []] + (is_array($state['list_extra'] ?? null) ? $state['list_extra'] : []);
+
+    if (is_file($awayPath)) {
+        $response['inbox_config'] = ['away' => $awayRecord()] + (is_array($response['inbox_config'] ?? null) ? $response['inbox_config'] : ['interactive_limit' => 3, 'summary_enabled' => true, 'task_url_template' => null]);
+    }
 } elseif ($action === 'session_detail') {
     $counterPath = ($statePath ?: '/tmp/inbox-agent') . '.counters';
     $counters = is_file($counterPath) ? (json_decode((string)file_get_contents($counterPath), true) ?: []) : [];
@@ -91,6 +114,33 @@ if ($action === 'list') {
     $response = match ($action) {
         'answer_prompt', 'answer_prompt_with_text' => ['ok' => true, 'message' => 'Sent to ' . $session],
         'send_message' => ['ok' => true],
+        'answer_multi_question' => ['ok' => true, 'message' => 'Sent to ' . $session],
+        'away_set' => (static function () use ($request, $currentAway, $awayPath): array {
+            $until = $request['until'] ?? null;
+
+            if ($until !== null && (!is_int($until) || $until <= time())) {
+                return ['ok' => false, 'message' => 'The return time must be later than now'];
+            }
+
+            $current = $currentAway();
+            $record = ['since' => (int)($current['since'] ?? time()), 'until' => $until, 'note' => isset($request['note']) && trim((string)$request['note']) !== '' ? trim((string)$request['note']) : null];
+            file_put_contents($awayPath, json_encode($record));
+
+            return ['ok' => true, 'away' => $record];
+        })(),
+        'away_clear' => (static function () use ($currentAway, $awayPath, $state, $emptyDigest): array {
+            $current = $currentAway();
+
+            if ($current === null) {
+                return ['ok' => false, 'message' => 'Not away'];
+            }
+
+            file_put_contents($awayPath, 'null');
+
+            return ['ok' => true, 'away' => $current + ['back_at' => time(), 'snapshot' => []], 'digest' => $state['digest'] ?? $emptyDigest];
+        })(),
+        'away_status' => ['ok' => true, 'away' => $currentAway(), 'last_away' => null],
+        'digest' => ['ok' => true, 'digest' => $state['digest'] ?? $emptyDigest],
         'mark_seen' => $row === null ? ['ok' => false, 'message' => 'Session not found'] : ['ok' => true, 'at' => time(), 'line' => 7],
         'mark_all_seen' => ['ok' => true, 'marked' => count($rows)],
         'ask_context' => $row === null ? ['ok' => false, 'message' => 'Session not found'] : ['ok' => true, 'message' => 'Asked'],

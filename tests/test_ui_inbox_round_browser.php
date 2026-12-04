@@ -19,7 +19,9 @@ declare(strict_types=1);
  *  - refused answer: the host's message is shown and the step is read again;
  *  - status-line wait: shows the status line and the newest message as plain text (capped, never rendered as HTML)
  *    with a reply box that sends through the normal send path (data-act=round-send);
- *  - open in the session: folder trust, multi-question, option-less and terminal prompts say "Open session to answer";
+ *  - open in the session: only a prompt the session page cannot answer either (an option-less prompt, a read-only session)
+ *    says "Open session to answer"; folder-trust, multi-question and tmux prompts are answered in place (Contract 10, see
+ *    test_ui_round_answers_browser.php);
  *  - more context: recorded facts need no model call, Summarize asks for one summary and labels it (and is hidden when
  *    the host says summaries are off), failures show their reason, "Ask the session" only for a status-line wait in a
  *    writable session (headless and writable is not false; a tmux session never is, nor is it offered a reply box);
@@ -311,10 +313,7 @@ try {
 
     $group('Prompts the round cannot answer say "Open session to answer"', static function () use (&$page, $base, $set, $now): void {
         $cases = [
-            'trust' => ['prompt_is_folder_trust' => true, 'blocked_reason' => 'Do you trust the files in this folder?'],
-            'multi' => ['prompt_multi_question' => true, 'prompt_questions' => [['question' => 'One?', 'options' => [['label' => 'a']]], ['question' => 'Two?', 'options' => [['label' => 'b']]]]],
             'bare' => ['prompt_options' => []],
-            'tmux' => ['runtime' => 'tmux', 'writable' => true],
             'readonly' => ['runtime' => 'headless', 'writable' => false],
         ];
 

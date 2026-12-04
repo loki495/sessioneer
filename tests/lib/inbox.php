@@ -182,6 +182,7 @@ function inbox_start_stack(string $scratch, array $state = [], bool $withAgent =
     $write = static function (array $new) use ($statePath, $logPath): void {
         file_put_contents($statePath, json_encode($new + ['log' => $logPath]));
         @unlink($statePath . '.counters');
+        @unlink($statePath . '.away');
     };
     $write($state);
     putenv('INBOX_AGENT_STATE=' . $statePath);
