@@ -183,7 +183,7 @@ classification is retained for counts and the answer round; project and list
 views retain their existing grouping. An unknown quota reading does not put a
 session in this section. Filters, including Hide idle unstarred, still apply.
 
-The remaining Inbox cards have one section per non-empty bucket, titled `<label> (N)`, in this order:
+The remaining Inbox cards have one section per non-empty bucket, titled `<label> (N)`, in this order. Each section has a contrasting status edge and its own surface; on wider screens, sections wrap side by side.
 
 1. **Needs you**: a pending prompt, or an idle session whose status line starts with `Waiting on Andres:`. Oldest
    wait first.
