@@ -366,12 +366,14 @@
     var visible = 0;
     var agentChoice = filterGroups.dashboard.agent.value;
     var profileChoice = filterGroups.dashboard.profile.value;
+    var query = /** @type {HTMLInputElement} */ (document.getElementById('ui-session-filter')).value.trim().toLowerCase();
     var view = currentView();
     $all('#ui-cards .ui-card[data-session]').forEach(function (card) {
       var status = card.getAttribute('data-status');
       var selectedTag = document.getElementById('ui-tag-filter').value;
       var idle = view === 'list' ? status === 'idle' : card.getAttribute('data-bucket') === 'idle';
-      var hide = (selectedTag && (card.getAttribute('data-tags') || '').split(',').indexOf(selectedTag) === -1)
+      var hide = (query && (card.getAttribute('data-search') || '').toLowerCase().indexOf(query) === -1)
+        || (selectedTag && (card.getAttribute('data-tags') || '').split(',').indexOf(selectedTag) === -1)
         || (view === 'list' && state.filter !== 'all' && status !== state.filter)
         || (agentChoice && (card.getAttribute('data-agent') || '') !== agentChoice)
         || (profileChoice && (card.getAttribute('data-profile') || '') !== profileChoice)
@@ -406,6 +408,7 @@
     select.value = chosen;
   }
   document.getElementById('ui-tag-filter').addEventListener('change', applyFilters);
+  document.getElementById('ui-session-filter').addEventListener('input', applyFilters);
 
   function refreshFilterOptions() {
     syncFilterGroup(filterGroups.dashboard, filterValues(allCards()));
