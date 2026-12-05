@@ -286,6 +286,6 @@ body:has(dialog[open], .sess-viewer:not([hidden]), .sess-fullscreen:not([hidden]
 :root[data-theme="dark"] .sess-srow.ui-quota-out { background: color-mix(in srgb, #1c0404 60%, var(--surface)); }
 :root[data-theme="dark"] .sess-srow.ui-quota-out.is-starred { background: color-mix(in srgb, #f59e0b 6%, color-mix(in srgb, #1c0404 60%, var(--surface))); }
 
-.sess-composerow .sess-saved { flex: none; padding: 0 8px; }
+.sess-composerow .sess-saved { flex: none; padding: 0; }
 .sess-composerow textarea { min-width: 100px; }
 @media (max-width: 480px) { .sess-composerow { gap: 6px; } }
