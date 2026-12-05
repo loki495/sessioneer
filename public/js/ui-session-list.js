@@ -149,7 +149,18 @@
       };
       var html = current.map(function (x) { return rowHtml(x, 0, ''); }).join('');
       if (current.length && rows.length) { html += '<p class="sess-srow-divider">Other sessions</p>'; }
-      html += rows.length ? nestedRows(rows) : '<p class="ui-muted ui-center">' + (current.length ? 'No other sessions' : 'No sessions') + '</p>';
+      var buckets = [
+        ['needs_you', 'Needs you'], ['running', 'Running'], ['problem', 'Problems'],
+        ['waiting', 'Waiting'], ['your_move', 'Ready for you'], ['idle', 'Idle']
+      ];
+      if (rows.length) {
+        buckets.forEach(function (bucket) {
+          var group = rows.filter(function (x) { return (x.inbox && x.inbox.bucket) === bucket[0]; });
+          if (group.length) { html += '<section class="sess-session-group" data-inbox-bucket="' + bucket[0] + '"><h3>' + bucket[1] + '</h3>' + nestedRows(group) + '</section>'; }
+        });
+        var other = rows.filter(function (x) { return !buckets.some(function (bucket) { return x.inbox && x.inbox.bucket === bucket[0]; }); });
+        if (other.length) { html += '<section class="sess-session-group" data-inbox-bucket="other"><h3>Other sessions</h3>' + nestedRows(other) + '</section>'; }
+      } else { html += '<p class="ui-muted ui-center">' + (current.length ? 'No other sessions' : 'No sessions') + '</p>'; }
       $('sess-sessions-list').innerHTML = html;
     }
     function loadSessions() {

@@ -356,6 +356,7 @@
     var html = '';
     [callEntry, resultEntry].forEach(function (entry) {
       if (!entry) { return; }
+      if (entry === resultEntry && entry.timestamp) { html += metaHtml(entry, 'Output'); }
       html += (entry.blocks || []).map(function (b) { return renderBlock(b, entry.line, { sub: false }); }).join('');
     });
     return html;
@@ -366,7 +367,11 @@
     var d = document.createElement('details');
     d.className = 'sess-tool';
     d.setAttribute('data-lines', lineAttr([callEntry, resultEntry]));
-    d.innerHTML = '<summary><b>' + esc(s.head) + '</b><span>' + esc(s.line) + '</span></summary><div class="sess-tool-body">' + toolBody(callEntry, resultEntry) + '</div>';
+    var timed = callEntry || resultEntry;
+    var time = timed && timed.timestamp ? relTime(timed.timestamp) : '';
+    d.innerHTML = '<summary><b>' + esc(s.head) + '</b><span>' + esc(s.line) + '</span>'
+      + (time ? '<span class="sess-tool-time" title="' + esc(timed.timestamp) + '">' + esc(time) + '</span>' : '')
+      + '</summary><div class="sess-tool-body">' + toolBody(callEntry, resultEntry) + '</div>';
     d._call = callEntry;
 
     return d;
