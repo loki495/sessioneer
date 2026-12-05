@@ -234,11 +234,15 @@ function fail(string $message): never
 }
 
 /**
- * `--for` as seconds: Nd, Nh, Nm or any combination in that order, at least one minute. Null when it is not one.
+ * `--for` as seconds: days, hours and minutes in that order, each a number and a unit (`d`/`day`/`days`,
+ * `h`/`hr`/`hrs`/`hour`/`hours`, `m`/`min`/`mins`/`minute`/`minutes`, any case, spaces allowed), at least one
+ * minute. Null when it is not one.
  */
 function away_duration_seconds(string $text): ?int
 {
-    if ($text === '' || preg_match('/^(?:(\d{1,5})d)?(?:(\d{1,5})h)?(?:(\d{1,5})m)?$/D', $text, $m) !== 1) {
+    $pattern = '/^\s*(?:(\d{1,5})\s*(?:d|days?)\s*)?(?:(\d{1,5})\s*(?:h|hrs?|hours?)\s*)?(?:(\d{1,5})\s*(?:m|mins?|minutes?)\s*)?$/iD';
+
+    if (preg_match($pattern, $text, $m) !== 1) {
         return null;
     }
 
@@ -590,7 +594,7 @@ if ($awayActions !== []) {
 
         if (isset($opts['for'])) {
             $seconds = is_string($opts['for']) ? away_duration_seconds($opts['for']) : null;
-            $seconds !== null || away_bad_input('--for takes a duration such as 45m, 2h, 1h30m or 1d (at least one minute)');
+            $seconds !== null || away_bad_input('--for takes a duration such as 45m, 2min, 2h, 1 hour, 1h30m or 1d (at least one minute)');
             $until = time() + $seconds;
         } elseif (isset($opts['until'])) {
             $untilText = is_string($opts['until']) ? $opts['until'] : '';

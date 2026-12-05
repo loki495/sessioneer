@@ -85,10 +85,10 @@ try {
         assert_true(!str_contains($out, 'Away since'), '--away --json: no plain line besides the JSON');
     });
 
-    inbox_group('--for: Nm, Nh, NhMm, Nd', static function () use ($rig, $set): void {
+    inbox_group('--for: Nm, Nh, NhMm, Nd and word units (min, hr, hour, day), any case, with or without spaces', static function () use ($rig, $set): void {
         $rig->replies($set());
 
-        foreach (['30m' => 1800, '45m' => 2700, '2h' => 7200, '1h30m' => 5400, '12h' => 43200, '1d' => 86400, '3d' => 259200] as $duration => $seconds) {
+        foreach (['30m' => 1800, '45m' => 2700, '2h' => 7200, '1h30m' => 5400, '12h' => 43200, '1d' => 86400, '3d' => 259200, '2min' => 120, '90mins' => 5400, '90 mins' => 5400, '5 minutes' => 300, '2hr' => 7200, '2hrs' => 7200, '1hour' => 3600, '1 hour' => 3600, '2 Hours' => 7200, '1day' => 86400, '3 days' => 259200, '1h 30min' => 5400, '1 h' => 3600, '2MIN' => 120] as $duration => $seconds) {
             $rig->reset();
             $before = time();
             [$code, , $err] = $rig->run(['--away', '--for', $duration]);
@@ -126,7 +126,10 @@ try {
             'fraction' => ['--away', '--for', '1.5h'],
             'unit only' => ['--away', '--for', 'h'],
             'empty' => ['--away', '--for', ''],
-            'spaces' => ['--away', '--for', '1 h'],
+            'week unit' => ['--away', '--for', '2 weeks'],
+            'months' => ['--away', '--for', '2mo'],
+            'wrong order' => ['--away', '--for', '30m 1h'],
+            'zero' => ['--away', '--for', '0 min'],
             'time it cannot read' => ['--away', '--until', 'not a time at all'],
             'empty time' => ['--away', '--until', ''],
             'bad since' => ['--digest', '--since', 'garbage in garbage out'],
