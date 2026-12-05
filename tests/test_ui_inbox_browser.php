@@ -185,6 +185,17 @@ try {
             assert_equal([3, 2, 1, 2, 2, 2], array_map(static fn (array $s): mixed => $s['count'], $read['groups']), "{$tag}: with data-count");
             assert_equal([], $read['orphans'], "{$tag}: no card sits outside a section");
             assert_equal(true, ibb($page, "window.__ib.viewOn().indexOf('inbox') !== -1 || document.querySelectorAll('[data-inbox-section]').length > 0"), "{$tag}: the Inbox view is on");
+            assert_equal(true, ibb($page, "(function () { var g = document.querySelector('[data-inbox-section=needs_you]'); return !!g && getComputedStyle(g).borderLeftWidth !== '0px' && g.scrollWidth <= g.clientWidth; }())"), "{$tag}: status group has a visible edge and no horizontal overflow");
+            if ($tag === '1440px') {
+                assert_equal(true, ibb($page, "(function () { var a = document.querySelector('[data-inbox-section=needs_you]').getBoundingClientRect(); var b = document.querySelector('[data-inbox-section=running]').getBoundingClientRect(); return b.left > a.right && Math.abs(a.top - b.top) < 2; }())"), 'desktop: status groups sit side by side');
+            }
+            if (getenv('SESSIONEER_VISUAL_SCREENSHOTS') === '1') {
+                foreach (['light', 'dark'] as $theme) {
+                    cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', '" . $theme . "')");
+                    file_put_contents('/tmp/sessioneer-2711-' . $tag . '-' . $theme . '.png', cdp_screenshot($page));
+                }
+                cdp_evaluate($page, "document.documentElement.removeAttribute('data-theme')");
+            }
         });
 
         $group("{$tag}: card attributes", static function () use (&$page, $now, $tag): void {

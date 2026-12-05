@@ -477,6 +477,17 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 
 .ui-groups, .ui-lanes { display: flex; flex-direction: column; gap: var(--space); }
 .ui-group, .ui-lane { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.ui-group {
+  --group-accent: var(--accent);
+  padding: 12px; border: 1px solid color-mix(in srgb, var(--group-accent) 42%, var(--border));
+  border-left: 4px solid var(--group-accent); border-radius: var(--radius);
+  background: color-mix(in srgb, var(--group-accent) 8%, var(--surface)); box-shadow: var(--shadow);
+}
+.ui-group[data-inbox-section="needs_you"] { --group-accent: var(--blocked); }
+.ui-group[data-inbox-section="running"], .ui-group[data-inbox-section="your_move"] { --group-accent: var(--working); }
+.ui-group[data-inbox-section="problem"], .ui-group[data-inbox-section="quota"] { --group-accent: var(--danger); }
+.ui-group[data-inbox-section="idle"] { --group-accent: var(--idle); }
+.ui-group .ui-group-head { color: var(--text); border-bottom-color: color-mix(in srgb, var(--group-accent) 45%, var(--border)); }
 .ui-group-head {
   display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: var(--tap); padding: 0 4px;
   background: none; border: 0; border-bottom: 1px solid var(--accent-line); font-size: 0.95rem; font-weight: 650; text-align: left;
@@ -492,7 +503,11 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 
 @media (min-width: 900px) {
   .ui-main.ui-main-wide { max-width: 2000px; }
+  .ui-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); align-items: start; }
   .ui-group-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }
+  .ui-group .ui-group-body, .ui-group .ui-quota-part-cards { display: flex; flex-direction: column; }
+  .ui-groups:has(> .ui-group:only-child) .ui-group-body,
+  .ui-groups:has(> .ui-group:only-child) .ui-quota-part-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
   .ui-quota-part-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }
   .ui-lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(300px, 1fr); align-items: start; overflow-x: auto; padding-bottom: 8px; }
   .ui-lane .ui-group-body { display: flex; flex-direction: column; }
