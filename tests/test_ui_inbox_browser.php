@@ -224,6 +224,41 @@ try {
             assert_equal(['r-2', 'r-1'], $opened, "{$tag}: and opens it");
         });
 
+        $group("{$tag}: exhausted quota groups every source state and splits wakes", static function () use (&$page, $base, $tag, $set, $now): void {
+            $wake = ['count' => 1, 'next_at' => $now + 3600, 'next_at_local' => '2026-01-01 13:00'];
+            $set([
+                inbox_ui_row('quota-blocked', 'needs_you', ['quota_exhausted' => true]),
+                inbox_ui_row('quota-status', 'needs_you_status', ['quota_exhausted' => true, 'pending_wake' => $wake]),
+                inbox_ui_row('quota-error', 'problem', ['quota_exhausted' => true]),
+                inbox_ui_row('quota-idle', 'idle', ['quota_exhausted' => true, 'pending_wake' => $wake]),
+                inbox_ui_row('quota-working', 'running', ['quota_exhausted' => true]),
+                inbox_ui_row('normal', 'idle', ['quota_exhausted' => false]),
+                inbox_ui_row('unknown', 'problem', ['quota_exhausted' => null]),
+            ]);
+            assert_true(ibb_open($page, $base, '/', [], true, 7), "{$tag}: quota examples load");
+            assert_equal(['quota', 'problem', 'idle'], ibb_section_keys($page), "{$tag}: quota has its own group and unknown/available remain in their buckets");
+            assert_equal(5, ibb_section($page, 'quota')['count'] ?? null, "{$tag}: all five exhausted sessions are grouped");
+            $names = static fn (string $wakeState): mixed => ibb($page, "Array.prototype.map.call(document.querySelectorAll('[data-quota-wake=\"{$wakeState}\"] .ui-card'), function (c) { return c.getAttribute('data-session'); }).sort()");
+            assert_equal(['quota-idle', 'quota-status'], $names('1'), "{$tag}: sessions with a wake are together");
+            assert_equal(['quota-blocked', 'quota-error', 'quota-working'], $names('0'), "{$tag}: sessions without a wake are together");
+            assert_equal('2', ibb($page, "document.getElementById('ui-round-open').getAttribute('data-count')"), "{$tag}: needs-you sessions remain in the answer round");
+            ibb($page, "document.getElementById('ui-round-open').click(); true");
+            assert_true(ibb_wait($page, "document.getElementById('ui-round-dialog').open && document.querySelector('#ui-round-dialog [data-round-progress]').textContent.indexOf('1 of 2') !== -1"), "{$tag}: answer round opens for the quota-exhausted sessions");
+            ibb($page, "document.getElementById('ui-round-dialog').close(); true");
+            if (getenv('SESSIONEER_UI_SCREENSHOTS') === '1') {
+                cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', 'light')");
+                file_put_contents('/tmp/sessioneer-2709-' . $tag . '-light.png', cdp_screenshot($page));
+                cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', 'dark')");
+                file_put_contents('/tmp/sessioneer-2709-' . $tag . '-dark.png', cdp_screenshot($page));
+                cdp_evaluate($page, "document.documentElement.removeAttribute('data-theme')");
+            }
+            assert_true(ibb($page, "window.__ib.toggleSection('quota')") === true, "{$tag}: quota group can be collapsed");
+            assert_equal(0, ibb($page, "document.querySelector('[data-inbox-section=quota] .ui-group-body').getClientRects().length"), "{$tag}: collapsing hides both wake groups");
+            $set([inbox_ui_row('recovered', 'idle', ['quota_exhausted' => false])]);
+            assert_true(ibb_wait($page, "!!document.querySelector('[data-session=recovered]') && !document.querySelector('[data-inbox-section=quota]')", 8.0), "{$tag}: a poll removes the group when quota recovers");
+            $set(iub_rows($now));
+        });
+
         $group("{$tag}: an empty bucket has no section", static function () use (&$page, $base, $tag, $set, $now): void {
             $set([inbox_ui_row('only-1', 'needs_you', ['since' => $now - 100]), inbox_ui_row('only-2', 'idle')]);
             ibb_open($page, $base, '/', [], true, 2);

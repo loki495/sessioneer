@@ -170,12 +170,19 @@ the choice and each section's open or closed state. The tag, agent and account f
 Inbox boundary in `CLAUDE.md`); the page only places the server-rendered cards, so the three views share one poll and
 one render path.
 
-**Inbox** has one section per non-empty bucket, titled `<label> (N)`, in this order:
+**Inbox** first shows an **Out of quota** section when any visible session has a
+confirmed exhausted account quota. It splits those sessions into **Wake scheduled**
+and **No wake scheduled**, regardless of their current status. The normal Inbox
+classification is retained for counts and the answer round; project and list
+views retain their existing grouping. An unknown quota reading does not put a
+session in this section. Filters, including Hide idle unstarred, still apply.
+
+The remaining Inbox cards have one section per non-empty bucket, titled `<label> (N)`, in this order:
 
 1. **Needs you**: a pending prompt, or an idle session whose status line starts with `Waiting on Andres:`. Oldest
    wait first.
 2. **Running**: working sessions. Starts collapsed.
-3. **Problems**: a turn error or an exhausted quota.
+3. **Problems**: a turn error or an exhausted quota (exhausted sessions appear in **Out of quota** instead).
 4. **Waiting**: a status line `Waiting on other work:`, a live waiting-on entry, a pending wake-up, or a flow decision
    of `PARK` or `WAIT`.
 5. **Ready for you**: a status line that says the work is done, safe to archive or can continue in this or a different

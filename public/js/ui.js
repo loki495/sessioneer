@@ -226,8 +226,31 @@
 
   function buildInbox(cards) {
     inboxEl.textContent = '';
+    var out = cards.filter(function (c) { return c.getAttribute('data-quota') === 'out'; }).sort(inboxOrder);
+    if (out.length) {
+      var quotaGroup = buildGroup('ui-group ui-quota-group', groupHead('Out of quota (' + out.length + ')'), [], isOpen('s:quota', true), 's:quota');
+      quotaGroup.setAttribute('data-inbox-section', 'quota');
+      quotaGroup.setAttribute('data-count', String(out.length));
+      var body = quotaGroup.querySelector('.ui-group-body');
+      [{ wake: '1', label: 'Wake scheduled' }, { wake: '0', label: 'No wake scheduled' }].forEach(function (part) {
+        var list = out.filter(function (c) { return c.getAttribute('data-has-wake') === part.wake; });
+        if (!list.length) { return; }
+        var section = document.createElement('section');
+        section.className = 'ui-quota-part';
+        section.setAttribute('data-quota-wake', part.wake);
+        var heading = document.createElement('h3');
+        heading.textContent = part.label + ' (' + list.length + ')';
+        section.appendChild(heading);
+        var rows = document.createElement('div');
+        rows.className = 'ui-quota-part-cards';
+        list.forEach(function (c) { rows.appendChild(c); });
+        section.appendChild(rows);
+        body.appendChild(section);
+      });
+      inboxEl.appendChild(quotaGroup);
+    }
     BUCKETS.forEach(function (b) {
-      var list = cards.filter(function (c) { return c.getAttribute('data-bucket') === b.key; }).sort(inboxOrder);
+      var list = cards.filter(function (c) { return c.getAttribute('data-quota') !== 'out' && c.getAttribute('data-bucket') === b.key; }).sort(inboxOrder);
       if (!list.length) { return; }
       var group = buildGroup('ui-group', groupHead(b.label + ' (' + list.length + ')'), list, isOpen('s:' + b.key, b.open), 's:' + b.key);
       group.setAttribute('data-inbox-section', b.key);
