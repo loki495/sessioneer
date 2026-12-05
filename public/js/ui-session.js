@@ -1074,6 +1074,15 @@
       .then(function () { textEl.disabled = false; updateSend(); });
   }
 
+  if (typeof UiCanned !== 'undefined') {
+    var savedBtn = $('sess-compose').querySelector('[data-act="saved-open"]');
+    if (savedBtn) {
+      UiCanned.attach({ csrf: csrf, toast: toast });
+      // No recipient list here, so entries that carry one are hidden and saves never set it.
+      UiCanned.bind(savedBtn, { field: textEl, showListed: false });
+    }
+  }
+
   // Dictation: the review panel sends the text it was given, so it goes through the normal send path.
   if (window.UiVoice && $('sess-mic')) {
     window.UiVoice.attach({

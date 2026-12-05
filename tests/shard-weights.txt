@@ -169,3 +169,8 @@ test_push_levels.php 10
 test_ui_away_browser.php 120
 test_ui_round_answers_browser.php 120
 test_push_trigger_alerts.php 25
+test_ui_select_browser.php 100
+test_bulk_send.php 35
+test_canned_messages.php 1
+test_claude_headless_hook_wait.php 95
+test_multi_send_web.php 15

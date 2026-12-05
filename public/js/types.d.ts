@@ -12,3 +12,5 @@ interface Document {
 declare var UiPrompt: any;
 declare var UiInbox: any;
 declare var UiAway: any;
+declare var UiCanned: any;
+declare var UiSelect: any;

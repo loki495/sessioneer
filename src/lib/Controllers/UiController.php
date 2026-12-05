@@ -375,6 +375,12 @@ class UiController extends Controller
             ]),
             'mark_all_seen' => AgentClient::agent_call(['action' => 'mark_all_seen']),
             'ask_context' => AgentClient::agent_call(['action' => 'ask_context', 'session' => is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '']),
+            'bulk_check' => $this->bulk_check(),
+            'bulk_send' => $this->bulk_send(),
+            'canned_list' => AgentClient::agent_call(['action' => 'canned_list']),
+            'canned_save' => $this->canned_save(),
+            'canned_move' => $this->canned_move(),
+            'canned_delete' => $this->canned_delete(),
             'wake' => $this->agent_plain([
                 'action' => 'launch_wake',
                 'target' => (string)($_POST['session'] ?? ''),
@@ -414,6 +420,84 @@ class UiController extends Controller
         };
 
         echo json_encode($result);
+    }
+
+    /** @return array<string, mixed> */
+    private function bulk_check(): array
+    {
+        $sessions = $_POST['sessions'] ?? null;
+
+        return is_array($sessions)
+            ? AgentClient::agent_call(['action' => 'bulk_check', 'sessions' => array_values($sessions)])
+            : ['ok' => false, 'message' => 'Select at least one session'];
+    }
+
+    /** @return array<string, mixed> */
+    private function bulk_send(): array
+    {
+        $session = $_POST['session'] ?? null;
+        $text = $_POST['text'] ?? null;
+        $roster = $_POST['roster'] ?? [];
+        $includeWorking = self::posted_flag('include_working');
+
+        if (!is_string($session) || !is_string($text) || !is_array($roster) || $includeWorking === null) {
+            return ['ok' => false, 'message' => 'Malformed send request'];
+        }
+
+        return AgentClient::agent_call(['action' => 'bulk_send', 'session' => $session, 'text' => $text, 'roster' => array_values($roster), 'include_working' => $includeWorking]);
+    }
+
+    /** @return array<string, mixed> */
+    private function canned_save(): array
+    {
+        $text = $_POST['text'] ?? null;
+        $name = $_POST['name'] ?? null;
+        $flag = self::posted_flag('include_recipients');
+        $id = self::posted_id();
+
+        if (!is_string($text) || ($name !== null && !is_string($name)) || $flag === null || (isset($_POST['id']) && $id === null)) {
+            return ['ok' => false, 'message' => 'Malformed saved message'];
+        }
+
+        return AgentClient::agent_call(['action' => 'canned_save', 'text' => $text, 'include_recipients' => $flag, 'id' => $id] + ($name === null ? [] : ['name' => $name]));
+    }
+
+    /** @return array<string, mixed> */
+    private function canned_move(): array
+    {
+        $id = self::posted_id();
+        $direction = $_POST['direction'] ?? null;
+
+        return $id !== null && is_string($direction)
+            ? AgentClient::agent_call(['action' => 'canned_move', 'id' => $id, 'direction' => $direction])
+            : ['ok' => false, 'message' => 'Malformed move request'];
+    }
+
+    /** @return array<string, mixed> */
+    private function canned_delete(): array
+    {
+        $id = self::posted_id();
+
+        return $id !== null
+            ? AgentClient::agent_call(['action' => 'canned_delete', 'id' => $id])
+            : ['ok' => false, 'message' => 'Unknown saved message'];
+    }
+
+    /** A checkbox field: absent is false, `1` is true, anything else is null (malformed). */
+    private static function posted_flag(string $field): ?bool
+    {
+        if (!isset($_POST[$field])) {
+            return false;
+        }
+
+        return $_POST[$field] === '1' ? true : null;
+    }
+
+    private static function posted_id(): ?int
+    {
+        $id = $_POST['id'] ?? null;
+
+        return is_string($id) && preg_match('/^[1-9][0-9]{0,17}$/D', $id) === 1 ? (int)$id : null;
     }
 
     /**

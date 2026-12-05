@@ -197,6 +197,16 @@ class SqliteDb
     public static function push_schema(): string
     {
         return <<<'SQL'
+            CREATE TABLE IF NOT EXISTS canned_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                text TEXT NOT NULL,
+                include_recipients INTEGER NOT NULL,
+                position INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS canned_seed (
+                id INTEGER PRIMARY KEY CHECK (id = 1)
+            );
             CREATE TABLE IF NOT EXISTS push_subscriptions (
                 endpoint TEXT PRIMARY KEY,
                 p256dh TEXT NOT NULL,

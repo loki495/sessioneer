@@ -36,6 +36,7 @@
         <button type="button" class="ui-view-btn" data-view="list" aria-pressed="false">List</button>
       </div>
       <div class="ui-toolbar-actions">
+        <button type="button" class="ui-btn ui-btn-quiet ui-select-toggle" data-act="select-toggle" aria-pressed="false">Select</button>
         <button type="button" class="ui-btn ui-btn-quiet" data-act="digest-open">Digest</button>
         <button type="button" class="ui-btn ui-btn-quiet" data-act="away-open" id="ui-away-open"><?= $inboxConfig['away'] !== null ? 'Update away' : 'Away' ?></button>
         <button type="button" class="ui-btn ui-btn-quiet" data-act="mark-all-read" id="ui-mark-all">Mark all read</button>
@@ -67,6 +68,12 @@
     </div>
     <p id="ui-filter-empty" class="ui-muted ui-center" hidden>Nothing matches this filter.</p>
     <div id="ui-bare"><?= $bareHtml ?></div>
+    <div id="ui-select-bar" class="ui-select-bar" role="toolbar" aria-label="Selected sessions" hidden>
+      <span class="ui-select-count" role="status">0 selected</span>
+      <button type="button" class="ui-btn ui-btn-quiet" data-select-shown>Select shown</button>
+      <button type="button" class="ui-btn ui-btn-primary" data-select-message disabled>Message&hellip;</button>
+      <button type="button" class="ui-btn ui-btn-quiet" data-select-cancel>Cancel</button>
+    </div>
     <details id="ui-wakes" class="ui-card ui-card-flat ui-col ui-fold" hidden><summary class="ui-section-title">Scheduled wake-ups (<span id="ui-wakes-n">0</span>)</summary><div id="ui-wakes-body" class="ui-stack"></div></details>
   </section>
 
@@ -210,6 +217,8 @@
 <?= $this->insert('ui/round-dialog') ?>
 <?= $this->insert('ui/context-dialog') ?>
 <?= $this->insert('ui/away-dialogs') ?>
+<?= $this->insert('ui/canned-dialog') ?>
+<?= $this->insert('ui/send-dialog') ?>
 
 <div id="ui-toast" class="ui-toast" role="status" aria-live="polite" hidden></div>
 </div>
@@ -222,4 +231,6 @@
 <script src="<?= \App\Assets::versioned_url('/js/ui-prompt.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-inbox.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-away.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-canned.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-select.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui.js') ?>"></script>

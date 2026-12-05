@@ -230,7 +230,10 @@ Docker-spawned, makes that impossible by construction — not by convention.
    child is launched with `--include-hook-events`) carrying
    `{"decision":"block"}` fails the call with `Prompt not sent: <reason>`
    (`ClaudeHeadlessManager::PROMPT_HELD_PREFIX`, also written to
-   `last_turn_error`), a turn-start event or a 3s timeout accepts it. Without
+   `last_turn_error`); a turn-start event, init following a passing prompt hook
+   for an idle turn,
+   or a timeout accepts it. The timeout is 15s for a newly started child and
+   3s for an existing one. Without
    this a hook-refused prompt looked delivered and the session just sat idle.
    A peer send (`send_peer_message`) also sets `synthetic_if_busy`: the manager
    writes `isSynthetic: true` only if the child is busy then (`openTurns`,
