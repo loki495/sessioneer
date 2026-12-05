@@ -187,6 +187,7 @@ $response = match ($action) {
         'ok' => true,
         'sessions' => [[
             'name' => CANNED_SESSION_NAME,
+            'inbox' => ['bucket' => 'running'],
             'agent' => 'claude',
             'agent_label' => 'Claude Code',
             'activity' => time() - 120,
@@ -206,6 +207,7 @@ $response = match ($action) {
             'last_message' => CANNED_LAST_MESSAGE,
         ], [
             'name' => CANNED_BLOCKED_SESSION_NAME,
+            'inbox' => ['bucket' => 'needs_you'],
             'agent' => 'claude',
             'agent_label' => 'Claude Code',
             'profile' => 'work',
