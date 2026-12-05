@@ -259,6 +259,60 @@ try {
             $set(iub_rows($now));
         });
 
+        $group("{$tag}: text filter follows views and polls", static function () use (&$page, $base, $tag, $set, $now): void {
+            $rows = [
+                inbox_ui_row('session-alpha', 'needs_you', ['title' => 'North Star', 'project' => 'Shop', 'tags' => ['urgent']]),
+                inbox_ui_row('session-beta', 'running', ['agent_session_id' => '01234567-89ab-4def-8123-123456789abc', 'title' => 'Other work', 'project' => 'Docs', 'last_message' => ['role' => 'assistant', 'blocks' => [['kind' => 'text', 'text' => 'Finished marmalade']]]]),
+                inbox_ui_row('session-gamma', 'idle', ['title' => 'Resting', 'project' => 'Shop', 'quota_exhausted' => true]),
+            ];
+            $set($rows);
+            assert_true(ibb_open($page, $base, '/', [], true, 3), "{$tag}: filter examples load");
+            $filter = static function (string $value) use (&$page): void {
+                ibb($page, '(function () { var i = document.getElementById("ui-session-filter"); i.value = ' . json_encode($value) . '; i.dispatchEvent(new Event("input")); return true; }())');
+            };
+            $shown = static fn (): mixed => ibb($page, "Array.prototype.map.call(document.querySelectorAll('#ui-cards .ui-card[data-session]'), function (c) { return c.hidden ? null : c.getAttribute('data-session'); }).filter(Boolean).sort()");
+            $filter('  NORTH  ');
+            assert_equal('1', ibb($page, "document.getElementById('ui-round-open').getAttribute('data-count')"), "{$tag}: answer round counts only matching sessions");
+            if (getenv('SESSIONEER_UI_SCREENSHOTS') === '1') {
+                cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', 'light')");
+                file_put_contents('/tmp/sessioneer-2710-' . $tag . '-light.png', cdp_screenshot($page));
+                cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', 'dark')");
+                file_put_contents('/tmp/sessioneer-2710-' . $tag . '-dark.png', cdp_screenshot($page));
+                cdp_evaluate($page, "document.documentElement.removeAttribute('data-theme')");
+            }
+            foreach (['inbox', 'projects', 'list'] as $view) {
+                assert_true(ibb_view($page, $view), "{$tag}: choose {$view}");
+                assert_equal(['session-alpha'], $shown(), "{$tag}: {$view} filters case-insensitively");
+                assert_equal('  NORTH  ', ibb($page, "document.getElementById('ui-session-filter').value"), "{$tag}: {$view} retains the typed text");
+            }
+            $rows[0]['title'] = 'North Star revised';
+            $set($rows);
+            assert_true(ibb_wait($page, "window.__ib.card('session-alpha').textContent.indexOf('North Star revised') !== -1", 8.0), "{$tag}: poll replaces the card");
+            assert_equal(['session-alpha'], $shown(), "{$tag}: poll keeps the filter applied");
+            ibb($page, "document.querySelector('[data-act=select-toggle]').click(); document.querySelector('[data-session=session-alpha] [data-select]').click(); true");
+            $filter('marmalade');
+            assert_true(strpos((string)ibb($page, "document.querySelector('.ui-select-count').textContent"), '1 selected') !== false, "{$tag}: filtering keeps the hidden selection");
+            $filter('north');
+            assert_equal(true, ibb($page, "document.querySelector('[data-session=session-alpha] [data-select]').checked"), "{$tag}: clearing the filter restores the selected checkbox");
+            ibb($page, "document.querySelector('[data-select-cancel]').click(); true");
+            $filter('01234567-89ab-4def-8123-123456789abc');
+            assert_equal(['session-beta'], $shown(), "{$tag}: full conversation id matches");
+            $filter('marmalade');
+            assert_equal(['session-beta'], $shown(), "{$tag}: last-message preview matches");
+            $filter('urgent');
+            assert_equal(['session-alpha'], $shown(), "{$tag}: tags match");
+            $filter('shop');
+            assert_equal(['session-alpha', 'session-gamma'], $shown(), "{$tag}: project and folder match");
+            ibb_view($page, 'inbox');
+            $filter('not-present-anywhere');
+            assert_equal([], ibb_section_keys($page), "{$tag}: empty Inbox groups disappear");
+            assert_equal(false, ibb($page, "document.getElementById('ui-filter-empty').hidden"), "{$tag}: empty-filter message is visible");
+            assert_equal(true, ibb($page, "document.getElementById('ui-round-open').hidden"), "{$tag}: answer round hides when no sessions match");
+            $filter('');
+            assert_equal(3, count($shown()), "{$tag}: clearing restores the cards");
+            $set(iub_rows($now));
+        });
+
         $group("{$tag}: an empty bucket has no section", static function () use (&$page, $base, $tag, $set, $now): void {
             $set([inbox_ui_row('only-1', 'needs_you', ['since' => $now - 100]), inbox_ui_row('only-2', 'idle')]);
             ibb_open($page, $base, '/', [], true, 2);

@@ -43,6 +43,10 @@
       </div>
     </div>
     <div id="ui-interactive-warning" class="ui-banner ui-banner-warn" role="status" hidden></div>
+    <label class="ui-search">
+      <span class="ui-sr">Filter current sessions</span>
+      <input type="search" id="ui-session-filter" placeholder="Filter current sessions…" autocomplete="off">
+    </label>
     <div class="ui-focusbar">
       <span class="ui-chip ui-focus-chip" data-focus-chip hidden>Focus: <span data-focus-label></span> <button type="button" class="ui-focus-clear" data-act="focus-clear" aria-label="Clear focus">&times;</button></span>
       <select id="ui-focus-select" aria-label="Focus on a project"><option value="">All projects</option></select>

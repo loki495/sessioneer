@@ -170,6 +170,12 @@ the choice and each section's open or closed state. The tag, agent and account f
 Inbox boundary in `CLAUDE.md`); the page only places the server-rendered cards, so the three views share one poll and
 one render path.
 
+The **Filter current sessions** field searches the session name, title, project,
+working directory, agent, full conversation ID, tags, current state or prompt,
+and last-message preview as you type. It applies in all three views and survives
+polls and view changes for the current page. Empty groups disappear. The separate
+Search tab searches full transcript content, including archived sessions.
+
 **Inbox** first shows an **Out of quota** section when any visible session has a
 confirmed exhausted account quota. It splits those sessions into **Wake scheduled**
 and **No wake scheduled**, regardless of their current status. The normal Inbox
