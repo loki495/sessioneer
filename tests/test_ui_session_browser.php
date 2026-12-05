@@ -58,7 +58,7 @@ function uib_patch_detail(array &$page, string $patchJs): void
 }
 
 $agentSocket = sys_get_temp_dir() . '/sessioneer-test-uib-agent.sock';
-$agentHarness = start_harness(['php', __DIR__ . '/fixtures/canned_agent.php'], $agentSocket);
+$agentHarness = start_harness(['env', 'SESSIONEER_CANNED_INBOX=1', 'php', __DIR__ . '/fixtures/canned_agent.php'], $agentSocket);
 $port = test_free_port();
 $server = proc_open(
     ['php', '-S', "127.0.0.1:{$port}", '-t', dirname(__DIR__) . '/public', dirname(__DIR__) . '/public/index.php'],
