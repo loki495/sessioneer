@@ -102,7 +102,7 @@ $bootstrap = json_encode([
           <button type="button" class="ui-icon-btn sess-attach" id="sess-attach-btn" aria-label="Attach file">+</button>
           <input type="file" id="sess-file" multiple hidden>
           <textarea id="sess-text" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message" aria-keyshortcuts="R" title="Reply (R); Esc leaves the box"></textarea>
-          <?php if (!$archived): ?><button type="button" class="ui-btn ui-btn-quiet sess-saved" data-act="saved-open" aria-haspopup="true">Saved</button><?php endif ?>
+          <?php if (!$archived): ?><button type="button" class="ui-icon-btn sess-saved" data-act="saved-open" aria-haspopup="true" aria-label="Saved messages" title="Saved messages"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg></button><?php endif ?>
           <button type="button" class="ui-icon-btn ui-mic" id="sess-mic" aria-label="Dictate a message" hidden>&#127908;</button>
           <button type="button" class="ui-btn ui-btn-danger sess-stop" id="sess-stop" hidden>Stop</button>
           <button type="button" class="ui-btn ui-btn-primary sess-send" id="sess-send" disabled>Send</button>
