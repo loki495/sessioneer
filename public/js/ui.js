@@ -362,6 +362,7 @@
     document.getElementById('ui-filter-empty').hidden = !hasCards || visible > 0;
     $all('.ui-filter').forEach(function (b) { b.classList.toggle('is-on', b.getAttribute('data-filter') === state.filter); });
     layout();
+    UiSelect.sync();
   }
 
   function refreshTags() {
@@ -1082,6 +1083,9 @@
     summaryEnabled: function () { return app.getAttribute('data-summary-enabled') !== '0'; },
     needsNames: function () { return needsCards().map(function (c) { return c.getAttribute('data-session'); }); }
   });
+
+  UiCanned.attach({ csrf: csrf, toast: toast });
+  UiSelect.attach({ csrf: csrf, toast: toast });
 
   // ---- boot ----
   $all('.ui-card[data-session]', sessionsEl).forEach(function (c, i) { c._ord = i; });

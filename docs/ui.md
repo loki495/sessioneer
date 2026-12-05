@@ -32,6 +32,23 @@ the service worker needs to answer prompts from a notification).
 
 ## Design
 
+### Select and send
+
+Choose **Select** in the Sessions toolbar, select writable headless sessions in
+any view, and open **Message…**. Selection survives filters and polls; Select
+shown adds visible cards. The sheet checks current availability, optionally
+includes working sessions or a list of other recipients, and sends one at a
+time. Results distinguish sent, queued, skipped, failed and unknown replies.
+Retry only targets known failures; check a session before retrying an unknown
+reply. Stop prevents further sends after the current request.
+
+### Saved messages
+
+The send sheet and session composer offer **Saved**. Pick an entry to insert
+its text, save the current text, or manage names, text, order and deletion.
+Entries are shared between devices. Recipient-list entries are available only
+in the multi-session sheet.
+
 - **Tokens.** Every colour, radius, tap-target size and safe-area inset is a CSS
   custom property at the top of `ui.css`. Dark mode is the same set replaced
   under `<html data-theme="dark">`. An inline script in the layout sets it

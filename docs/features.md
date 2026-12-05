@@ -23,6 +23,10 @@ tmux, agent daemons, process tables, or user configuration directly.
 
 ## Capability matrix
 
+The dashboard supports selecting up to 20 writable headless sessions and sending
+one message sequentially, with per-session results and optional recipient lists.
+Saved messages are shared across devices and available in the session composer.
+
 | Capability | Claude Code | Antigravity | OpenCode | Codex |
 |---|---:|---:|---:|---:|
 | List / open / kill | ✓ | ✓ | ✓ | ✓ (kill archives the thread) |

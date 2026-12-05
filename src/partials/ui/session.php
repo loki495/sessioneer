@@ -102,6 +102,7 @@ $bootstrap = json_encode([
           <button type="button" class="ui-icon-btn sess-attach" id="sess-attach-btn" aria-label="Attach file">+</button>
           <input type="file" id="sess-file" multiple hidden>
           <textarea id="sess-text" rows="1" placeholder="Message" enterkeyhint="enter" aria-label="Message" aria-keyshortcuts="R" title="Reply (R); Esc leaves the box"></textarea>
+          <?php if (!$archived): ?><button type="button" class="ui-btn ui-btn-quiet sess-saved" data-act="saved-open" aria-haspopup="true">Saved</button><?php endif ?>
           <button type="button" class="ui-icon-btn ui-mic" id="sess-mic" aria-label="Dictate a message" hidden>&#127908;</button>
           <button type="button" class="ui-btn ui-btn-danger sess-stop" id="sess-stop" hidden>Stop</button>
           <button type="button" class="ui-btn ui-btn-primary sess-send" id="sess-send" disabled>Send</button>
@@ -230,7 +231,7 @@ $bootstrap = json_encode([
   <pre id="sess-fullscreen-text" class="sess-fullscreen-text"></pre>
 </div>
 
-<?php if (!$archived): ?><?= $this->insert('ui/context-dialog') ?><?php endif ?>
+<?php if (!$archived): ?><?= $this->insert('ui/context-dialog') ?><?= $this->insert('ui/canned-dialog') ?><?php endif ?>
 <div class="ui-toast" id="ui-toast" role="status" hidden></div>
 
 <script>window.UiSession = <?= $bootstrap ?>;</script>
@@ -246,6 +247,7 @@ $bootstrap = json_encode([
 <script src="<?= \App\Assets::versioned_url('/js/ui-quota.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-flow.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-inbox.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-canned.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-wakes.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session-sheets.js') ?>"></script>

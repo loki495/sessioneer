@@ -89,8 +89,10 @@ final class ClaudeHeadlessChild
     /** @var array<string, array{client: resource, deadline: float, reset_context: bool, kind: string, value: ?string}> control_request id => client awaiting the control_response */
     public array $controlWaiters = [];
 
-    /** @var list<array{client: resource, deadline: float, reply: array<string, mixed>}> sendInput callers waiting to learn whether the prompt got past the UserPromptSubmit hooks */
+    /** @var list<array{client: resource, deadline: float, reply: array<string, mixed>, initEligible: bool}> sendInput callers waiting to learn whether the prompt got past the UserPromptSubmit hooks */
     public array $promptWaiters = [];
+
+    public bool $promptHookPassed = false;
 
     /** The Claude account (agents.php profile name) this child runs under; null is the default account. */
     public ?string $profile = null;

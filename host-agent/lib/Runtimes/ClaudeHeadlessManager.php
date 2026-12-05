@@ -50,6 +50,9 @@ final class ClaudeHeadlessManager
     /** Longest a sendInput caller waits to hear whether a UserPromptSubmit hook blocked its prompt; silence means accepted. */
     private const PROMPT_HOOK_WAIT_SECONDS = 3.0;
 
+    /** The same wait for a process this send started: a cold resume can need over 3 s to reach its hooks. Must stay under ClaudeHeadlessManagerClient's timeout. */
+    private const COLD_PROMPT_HOOK_WAIT_SECONDS = 15.0;
+
     /** Starts the `last_turn_error` of a prompt a hook refused; callers and the UI recognise it by this. */
     public const PROMPT_HELD_PREFIX = 'Prompt not sent: ';
 
@@ -473,6 +476,7 @@ final class ClaudeHeadlessManager
         }
 
         $child = $this->children[$session] ?? null;
+        $hookWait = $child === null ? self::COLD_PROMPT_HOOK_WAIT_SECONDS : self::PROMPT_HOOK_WAIT_SECONDS;
 
         if ($child === null) {
             // Dormant: bring the process back with --resume (or a fresh pinned
@@ -530,7 +534,7 @@ final class ClaudeHeadlessManager
         // and the stream gives no other sign: hold the reply until the hooks
         // have run so the caller is told instead of assuming delivery.
         if (!empty($params['await_hooks'])) {
-            $child->promptWaiters[] = ['client' => $stream, 'deadline' => microtime(true) + self::PROMPT_HOOK_WAIT_SECONDS, 'reply' => $reply];
+            $child->promptWaiters[] = ['client' => $stream, 'deadline' => microtime(true) + $hookWait, 'reply' => $reply, 'initEligible' => $child->openTurns === 1];
 
             return null;
         }
@@ -977,9 +981,13 @@ final class ClaudeHeadlessManager
                 continue;
             }
 
-            if ($child->promptWaiters !== [] && $now > $child->promptWaiters[0]['deadline']) {
-                $this->release_prompt_waiters($child);
+            foreach ($child->promptWaiters as $key => $waiter) {
+                if ($now > $waiter['deadline']) {
+                    unset($child->promptWaiters[$key]);
+                    $this->reply($waiter['client'], $waiter['reply']);
+                }
             }
+            $child->promptWaiters = array_values($child->promptWaiters);
 
             foreach ($child->controlWaiters as $requestId => $waiter) {
                 if ($now > $waiter['deadline']) {
@@ -1124,10 +1132,11 @@ final class ClaudeHeadlessManager
         $type = $event['type'] ?? null;
         $child->lastActivity = time();
 
-        // Only a turn that has really started proves the prompt got past the
-        // hooks; init, status and rate-limit events can arrive before them.
+        // A turn event proves the prompt got past the hooks. Init is checked
+        // separately after its credential guard and only after a passing hook.
         if ($child->promptWaiters !== [] && in_array($type, ['assistant', 'user', 'result', 'control_request'], true)) {
             $this->release_prompt_waiters($child);
+            $child->promptHookPassed = false;
         }
 
         if ($type === 'assistant') {
@@ -1159,6 +1168,12 @@ final class ClaudeHeadlessManager
                 'hook_response' => $this->on_hook_response($child, $event),
                 default => null,
             };
+            if (($event['subtype'] ?? null) === 'init') {
+                if ($child->promptHookPassed && !$child->guarded) {
+                    $this->release_prompt_waiters($child);
+                }
+                $child->promptHookPassed = false;
+            }
         } elseif ($type === 'control_request') {
             if (($event['request']['subtype'] ?? null) === 'can_use_tool') {
                 $child->turnUsedTools = true;
@@ -1386,8 +1401,11 @@ final class ClaudeHeadlessManager
         $out = json_decode(is_string($event['stdout'] ?? null) ? $event['stdout'] : '', true);
 
         if (!is_array($out) || ($out['decision'] ?? null) !== 'block') {
+            $child->promptHookPassed = ($child->promptWaiters[0]['initEligible'] ?? false) === true;
             return;
         }
+
+        $child->promptHookPassed = false;
 
         $reason = self::PROMPT_HELD_PREFIX . (is_string($out['reason'] ?? null) && $out['reason'] !== '' ? $out['reason'] : 'a UserPromptSubmit hook blocked it');
 

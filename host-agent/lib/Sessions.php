@@ -499,6 +499,24 @@ function sessioneer_dispatch_action(array $request): array
         case 'session_summary':
             return \HostAgent\Services\InboxActionService::session_summary($request);
 
+        case 'bulk_check':
+            return \HostAgent\Services\BulkSendService::check($request);
+
+        case 'bulk_send':
+            return \HostAgent\Services\BulkSendService::send($request);
+
+        case 'canned_list':
+            return \HostAgent\Stores\CannedMessageStore::list_items();
+
+        case 'canned_save':
+            return \HostAgent\Stores\CannedMessageStore::save($request);
+
+        case 'canned_move':
+            return \HostAgent\Stores\CannedMessageStore::move($request);
+
+        case 'canned_delete':
+            return \HostAgent\Stores\CannedMessageStore::delete($request);
+
         case 'list':
             $list = ['ok' => true] + SessionService::list_all_sessions();
             $list['sessions'] = sessioneer_merge_headless_sessions($list['sessions']);
