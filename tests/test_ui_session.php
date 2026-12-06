@@ -102,10 +102,7 @@ try {
     $flowDetail = ['ok' => true, 'name' => 'cc-x', 'runtime' => 'headless', 'agent' => 'claude', 'status' => 'idle', 'flow' => ['state' => 'ROTATE', 'why' => 'cache is cold', 'trigger' => 'cold_cache', 'close_call' => false, 'receiver' => null, 'reset_at' => null, 'needs_approval' => false, 'warnings' => []]];
     $flowPage = static fn (array $detail): string => \App\Views\UiView::session_page(['sessionName' => 'cc-x', 'csrfToken' => 'tok', 'found' => true, 'detail' => $detail, 'jumpLine' => null]);
     $withFlow = $flowPage($flowDetail);
-    assert_contains('data-flow-host', $withFlow, 'page: a ROTATE overlay in the detail renders the flow band');
-    assert_contains('data-flow-where="session"', $withFlow, 'page: the band under the conversation is the session band');
-    assert_contains('data-flow-where="popup"', $withFlow, 'page: the details popup carries the same band');
-    assert_equal(1, substr_count($withFlow, 'data-flow-where="popup"'), 'page: exactly one popup band');
+    assert_true(!str_contains($withFlow, 'data-flow-host'), 'page: a ROTATE overlay does not show duplicate action buttons');
     assert_true(!str_contains($flowPage(array_diff_key($flowDetail, ['flow' => 1])), 'data-flow-host'), 'page: no overlay, no band');
     assert_true(!str_contains($flowPage(['flow' => ['state' => 'GO'] + $flowDetail['flow']] + $flowDetail), 'data-flow-host'), 'page: GO shows no band');
     assert_contains('ui-flow.js', $body, 'page: loads the flow script');
