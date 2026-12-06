@@ -751,8 +751,22 @@ try {
         cdp_evaluate($page, "UiSession.api.pollNow(); true");
         assert_true(uib_wait($page, "!document.getElementById('sess-quota-wake').hidden"), 'quota wake: an idle quota reply offers a wake-up');
         assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-archive-offer').hidden"), 'quota wake: a quota reply is not an archive offer');
+        cdp_evaluate($page, <<<'JS'
+        (function () {
+            var previous = window.fetch;
+            window.__knownReset = Math.floor(Date.now() / 60000) * 60 + 5400 + 37;
+            window.fetch = function (u, o) {
+                if (String(u).indexOf('/quota.php') === 0) {
+                    window.fetch = previous;
+                    return Promise.resolve(new Response(JSON.stringify({ ok: true, agents: { claude: { quota: { session: { resets_at: window.__knownReset } } } } }), { status: 200 }));
+                }
+                return previous(u, o);
+            };
+        }())
+        JS);
         cdp_evaluate($page, "document.getElementById('sess-quota-schedule').click()");
         assert_true(uib_wait($page, "document.getElementById('sess-info').open && !document.getElementById('sess-wake-form').hidden"), 'quota wake: the button opens the wake form');
+        assert_equal(true, cdp_evaluate($page, "new Date(document.getElementById('sess-wake-at').value).getTime() / 1000 >= window.__knownReset + 60"), 'quota wake: stored reset including seconds gets at least a minute of buffer');
         $resetMinutes = cdp_evaluate($page, "(new Date(document.getElementById('sess-wake-at').value).getTime() - Date.now()) / 60000");
         assert_true(is_numeric($resetMinutes) && $resetMinutes > 85 && $resetMinutes < 95, 'quota wake: the form is prefilled from the stored reset, about 90 minutes away');
         assert_equal('continue, quota refreshed', cdp_evaluate($page, "document.getElementById('sess-wake-text').value"), 'quota wake: the prompt keeps the refresh default');
@@ -772,7 +786,7 @@ try {
         }())
         JS);
         assert_true(uib_wait($page, "!document.getElementById('sess-wake-form').hidden"), 'quota wake: without a stored reset the form still opens');
-        assert_equal('17:00', cdp_evaluate($page, "new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(document.getElementById('sess-wake-at').value))"), 'quota wake: the message clock time is used in its named zone');
+        assert_equal('17:01', cdp_evaluate($page, "new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(document.getElementById('sess-wake-at').value))"), 'quota wake: the message clock time plus one minute is used in its named zone');
         cdp_evaluate($page, "(function () { window.fetch = window.__origQuota; document.getElementById('sess-info').close(); }())");
         uib_patch_detail($page, <<<'JS'
         d.working = true; d.status = 'working'; d.blocked_reason = null;

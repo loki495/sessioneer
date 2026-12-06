@@ -49,9 +49,12 @@
     </label>
     <div class="ui-focusbar">
       <span class="ui-chip ui-focus-chip" data-focus-chip hidden>Focus: <span data-focus-label></span> <button type="button" class="ui-focus-clear" data-act="focus-clear" aria-label="Clear focus">&times;</button></span>
-      <select id="ui-focus-select" aria-label="Focus on a project"><option value="">All projects</option></select>
       <button type="button" class="ui-btn ui-btn-warn" id="ui-round-open" data-count="0" hidden>Answer round (0)</button>
     </div>
+    <details class="ui-filter-fold" id="ui-session-filters">
+    <summary>Filters</summary>
+    <div class="ui-col">
+    <select id="ui-focus-select" aria-label="Focus on a project"><option value="">All projects</option></select>
     <div class="ui-filters" role="tablist" aria-label="Filter sessions">
       <button type="button" class="ui-filter is-on" data-filter="all">All <b id="ui-n-all"><?= (int)$counts['total'] ?></b></button>
       <button type="button" class="ui-filter" data-filter="blocked">Needs input <b id="ui-n-blocked"><?= (int)$counts['blocked'] ?></b></button>
@@ -64,6 +67,8 @@
       <select id="ui-agent-filter" aria-label="Filter by agent"><option value="">All agents</option></select>
       <select id="ui-profile-filter" aria-label="Filter by profile"><option value="">All profiles</option></select>
     </div>
+    </div>
+    </details>
     <div id="ui-cards">
       <div id="ui-sessions" class="ui-stack"><?= $sessionsHtml ?></div>
       <div id="ui-inbox" class="ui-groups" hidden></div>
@@ -94,10 +99,13 @@
       <span class="ui-sr">Filter archived sessions</span>
       <input type="search" id="ui-archived-filter" placeholder="Filter archived by title or folder&hellip;" autocomplete="off">
     </label>
+    <details class="ui-filter-fold" id="ui-archived-filters">
+    <summary>Filters</summary>
     <div class="ui-filter-selects">
       <select id="ui-archived-agent-filter" aria-label="Filter archived by agent"><option value="">All agents</option></select>
       <select id="ui-archived-profile-filter" aria-label="Filter archived by profile"><option value="">All profiles</option></select>
     </div>
+    </details>
     <div id="ui-archived" class="ui-stack"><p class="ui-muted ui-center">Loading&hellip;</p></div>
     <button type="button" class="ui-btn ui-btn-quiet ui-block" id="ui-archived-more" hidden>Show more</button>
   </section>

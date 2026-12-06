@@ -168,8 +168,8 @@ $group = static function (string $title, callable $body) use (&$page): void {
     });
 };
 
-$sectionTitles = ['Needs you (3)', 'Running (2)', 'Problems (1)', 'Waiting (2)', 'Ready for you (2)', 'Idle (2)'];
-$buckets = ['needs_you', 'running', 'problem', 'waiting', 'your_move', 'idle'];
+$sectionTitles = ['Needs you (3)', 'Ready for you (2)', 'Running (2)', 'Waiting (2)', 'Idle (2)', 'Problems (1)'];
+$buckets = ['needs_you', 'your_move', 'running', 'waiting', 'idle', 'problem'];
 
 try {
     foreach (ibb_viewports() as [$width, $height, $mobile]) {
@@ -182,12 +182,17 @@ try {
             $read = ibb_sections($page) ?? ['groups' => [], 'orphans' => ['unreadable']];
             assert_equal($buckets, ibb_section_keys($page), "{$tag}: the six sections, in bucket order");
             assert_equal($sectionTitles, ibb_section_texts($page), "{$tag}: each headed \"<Label> (N)\"");
-            assert_equal([3, 2, 1, 2, 2, 2], array_map(static fn (array $s): mixed => $s['count'], $read['groups']), "{$tag}: with data-count");
+            assert_equal([3, 2, 2, 2, 2, 1], array_map(static fn (array $s): mixed => $s['count'], $read['groups']), "{$tag}: with data-count");
             assert_equal([], $read['orphans'], "{$tag}: no card sits outside a section");
             assert_equal(true, ibb($page, "window.__ib.viewOn().indexOf('inbox') !== -1 || document.querySelectorAll('[data-inbox-section]').length > 0"), "{$tag}: the Inbox view is on");
+            assert_equal(false, ibb($page, "document.getElementById('ui-session-filters').open"), "{$tag}: filters are collapsed initially");
+            assert_equal(true, ibb($page, "window.__ib.shown(document.getElementById('ui-session-filter'))"), "{$tag}: search remains visible");
+            ibb($page, "document.querySelector('#ui-session-filters summary').click(); true");
+            assert_equal(true, ibb($page, "window.__ib.shown(document.getElementById('ui-agent-filter'))"), "{$tag}: filters open when tapped");
+            ibb($page, "document.querySelector('#ui-session-filters summary').click(); true");
             assert_equal(true, ibb($page, "(function () { var g = document.querySelector('[data-inbox-section=needs_you]'); return !!g && getComputedStyle(g).borderLeftWidth !== '0px' && g.scrollWidth <= g.clientWidth; }())"), "{$tag}: status group has a visible edge and no horizontal overflow");
             if ($tag === '1440px') {
-                assert_equal(true, ibb($page, "(function () { var a = document.querySelector('[data-inbox-section=needs_you]').getBoundingClientRect(); var b = document.querySelector('[data-inbox-section=running]').getBoundingClientRect(); return b.left > a.right && Math.abs(a.top - b.top) < 2; }())"), 'desktop: status groups sit side by side');
+                assert_equal(true, ibb($page, "(function () { var a = document.querySelector('[data-inbox-section=needs_you]').getBoundingClientRect(); var b = document.querySelector('[data-inbox-section=your_move]').getBoundingClientRect(); return b.left > a.right && Math.abs(a.top - b.top) < 2; }())"), 'desktop: status groups sit side by side');
             }
             if (getenv('SESSIONEER_VISUAL_SCREENSHOTS') === '1') {
                 foreach (['light', 'dark'] as $theme) {
@@ -247,7 +252,7 @@ try {
                 inbox_ui_row('unknown', 'problem', ['quota_exhausted' => null]),
             ]);
             assert_true(ibb_open($page, $base, '/', [], true, 7), "{$tag}: quota examples load");
-            assert_equal(['quota', 'problem', 'idle'], ibb_section_keys($page), "{$tag}: quota has its own group and unknown/available remain in their buckets");
+            assert_equal(['idle', 'quota', 'problem'], ibb_section_keys($page), "{$tag}: quota precedes problems and unknown/available remain in their buckets");
             assert_equal(5, ibb_section($page, 'quota')['count'] ?? null, "{$tag}: all five exhausted sessions are grouped");
             $names = static fn (string $wakeState): mixed => ibb($page, "Array.prototype.map.call(document.querySelectorAll('[data-quota-wake=\"{$wakeState}\"] .ui-card'), function (c) { return c.getAttribute('data-session'); }).sort()");
             assert_equal(['quota-idle', 'quota-status'], $names('1'), "{$tag}: sessions with a wake are together");
@@ -350,6 +355,7 @@ try {
         assert_true(ibb_view($page, 'list'), 'List is chosen');
         iub_reload($page, $base, 12);
         assert_equal('list', iub_mode($page), 'after a reload the List view is shown');
+        ibb($page, "document.getElementById('ui-session-filters').open = true; true");
         assert_equal(true, ibb($page, "(function () { var f = document.querySelector('.ui-filters'); return !!f && window.__ib.shown(f); }())"), 'with the All / Needs input / Working / Idle filters');
     });
 

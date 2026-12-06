@@ -247,9 +247,10 @@
         section.appendChild(rows);
         body.appendChild(section);
       });
-      inboxEl.appendChild(quotaGroup);
     }
-    BUCKETS.forEach(function (b) {
+    ['needs_you', 'your_move', 'running', 'waiting', 'idle', 'problem'].forEach(function (key) {
+      if (key === 'problem' && out.length) { inboxEl.appendChild(quotaGroup); }
+      var b = BUCKETS.filter(function (bucket) { return bucket.key === key; })[0];
       var list = cards.filter(function (c) { return c.getAttribute('data-quota') !== 'out' && c.getAttribute('data-bucket') === b.key; }).sort(inboxOrder);
       if (!list.length) { return; }
       var group = buildGroup('ui-group', groupHead(b.label + ' (' + list.length + ')'), list, isOpen('s:' + b.key, b.open), 's:' + b.key);
