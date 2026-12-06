@@ -202,7 +202,7 @@ select { background-image: linear-gradient(45deg, transparent 50%, var(--text-mu
 
 /* ---- cards ---- */
 .ui-card {
-  position: relative; display: flex; gap: 10px; justify-content: space-between;
+  position: relative; display: flex; gap: 10px; justify-content: space-between; min-width: 0;
   padding: 14px 14px 14px 18px;
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -512,7 +512,7 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
   .ui-main.ui-main-wide { max-width: 2000px; }
   .ui-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); align-items: start; }
   .ui-group-body { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }
-  .ui-group .ui-group-body, .ui-group .ui-quota-part-cards { display: flex; flex-direction: column; }
+  .ui-group .ui-group-body, .ui-group .ui-quota-part-cards { display: flex; flex-direction: column; align-items: stretch; }
   .ui-groups:has(> .ui-group:only-child) .ui-group-body,
   .ui-groups:has(> .ui-group:only-child) .ui-quota-part-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
   .ui-quota-part-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); align-items: start; }

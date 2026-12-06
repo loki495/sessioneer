@@ -249,33 +249,17 @@ try {
         assert_equal(null, cdp_evaluate($page, 'window.__flowXss === undefined ? null : window.__flowXss'), 'the reason never runs as markup');
         assert_contains('<img src=x', (string)cdp_evaluate($page, 'document.querySelector("[data-flow-where=card]").textContent'), 'it is shown as text');
 
-        echo "session page: the same band twice, both themes, both widths\n";
+        echo "session page: rotation bands hidden, both themes, both widths\n";
         $setState($decision('ROTATE'), $offer(['handoff_id' => '4486', 'prompt' => 'Use the handoff 4486']));
         foreach ([[390, true], [1280, false]] as [$width, $mobile]) {
             cdp_set_viewport($page, $width, 900, 1.0, $mobile);
             foreach (['light', 'dark'] as $theme) {
                 $load('/session?session=' . FBB_SESSION);
                 cdp_evaluate($page, 'document.documentElement.setAttribute("data-theme", ' . json_encode($theme) . ')');
-                assert_true(fbb_wait($page, 'document.querySelector("[data-flow-where=session] [data-flow-act]") !== null'), "$theme $width: the conversation column carries the band");
-                assert_equal(1, cdp_evaluate($page, 'document.querySelectorAll("[data-flow-where=popup]").length'), "$theme $width: the details sheet carries one too");
+                assert_equal(0, cdp_evaluate($page, 'document.querySelectorAll("[data-flow-where=session], [data-flow-where=popup]").length'), "$theme $width: no rotation bands on the page");
                 assert_equal(true, cdp_evaluate($page, 'document.documentElement.scrollWidth <= window.innerWidth'), "$theme $width: no horizontal overflow");
-                assert_equal(true, cdp_evaluate($page, 'Array.prototype.every.call(document.querySelectorAll("[data-flow-where=session] [data-flow-act]"), function (b) { var r = b.getBoundingClientRect(); return r.height >= 32 && r.right <= window.innerWidth; })'), "$theme $width: buttons are touch-sized and inside the screen");
-                assert_equal(true, cdp_evaluate($page, 'Array.prototype.every.call(document.querySelectorAll("[data-flow-where=session] [data-flow-act]"), function (b) { var c = getComputedStyle(b); return c.color !== c.backgroundColor; })'), "$theme $width: button text differs from its background");
             }
         }
-        $setState($decision('ROTATE'), $offer(['handoff_id' => '4486', 'prompt' => 'Use the handoff 4486']));
-        $load('/session?session=' . FBB_SESSION);
-        fbb_wait($page, 'document.querySelector("[data-flow-where=session] [data-flow-act=continue]") !== null');
-        cdp_evaluate($page, $click('[data-flow-where="session"] [data-flow-act="continue"]'));
-        $entries = fbb_logged($log);
-        assert_equal(['flow_offer_dismiss', FBB_SESSION], [$entries[0]['action'] ?? null, $entries[0]['self'] ?? null], 'session page: continue dismisses the offer of this session');
-        file_put_contents($log, '');
-        $load('/session?session=' . FBB_SESSION);
-        fbb_wait($page, 'document.querySelector("[data-flow-where=popup] [data-flow-act=start]") !== null');
-        cdp_evaluate($page, $click('[data-flow-where="popup"] [data-flow-act="start"]'));
-        $entries = fbb_logged($log);
-        assert_equal(['flow_rotate', '4486'], [$entries[0]['action'] ?? null, (string)($entries[0]['handoff_id'] ?? '')], 'session page: the details sheet band starts the receiver with the same handoff');
-
         cdp_set_viewport($page, 390, 844, 1.0, true);
         echo "quota reset scheduling: one Wait for reset button per profile, a job only after the tap\n";
         $R1 = intdiv(time(), 60) * 60 + 7200;

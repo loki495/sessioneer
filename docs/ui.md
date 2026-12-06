@@ -126,9 +126,8 @@ the host agent's JSON result, and forwards to `tags_set`; `POST /action` with
 
 ## The session-flow band
 
-A session with a context or quota decision shows a band: on its dashboard card, under the conversation on the
-session page, and in the session details sheet. That is one band per place, two on the session page, and both act
-the same. The band draws a decision the host agent has already stored: the `flow` the `list` overlay attaches to
+A session with a context or quota decision can show a band on its dashboard card. Reset-wait decisions can also
+show on the session page and in its details sheet; rotation actions are omitted there. The band draws a decision the host agent has already stored: the `flow` the `list` overlay attaches to
 an idle row whose cache is cold or whose context is at `CTX_GO_MAX` tokens or more, or the decision a live offer
 carries when the row has none. The overlay reads stored Claude and Codex context snapshots in a batch, so an idle row at the context threshold gets a band even while its cache is warm. Missing or malformed readings stay unknown; this list path does not read transcripts or query live managers for context. Nothing is sent to the host and no model runs until someone taps a button.
 
