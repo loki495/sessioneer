@@ -180,6 +180,10 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 }
 select { background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 18px) 50%, calc(100% - 13px) 50%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 32px; }
 .ui-search { display: block; }
+.ui-filter-fold > summary { cursor: pointer; min-height: var(--tap); display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-weight: 600; }
+.ui-filter-fold > summary::before { content: '▸'; }
+.ui-filter-fold[open] > summary::before { content: '▾'; }
+.ui-filter-fold > summary::-webkit-details-marker { display: none; }
 .ui-field { display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; color: var(--text-muted); }
 .ui-check { display: flex; align-items: center; gap: 10px; min-height: var(--tap); font-size: 0.95rem; }
 .ui-check input { width: 20px; height: 20px; accent-color: var(--accent); }

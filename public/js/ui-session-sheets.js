@@ -371,10 +371,11 @@
       var at = earliestReset(data, d.agent || 'claude');
       if (at === null) { at = resetFromText(api.quotaText()); }
       openSheet('sess-info');
-      openWakeForm(at);
+      openWakeForm(at === null ? null : Math.ceil((at + 60) / 60) * 60);
     }).catch(function () {
       openSheet('sess-info');
-      openWakeForm(resetFromText(api.quotaText()));
+      var at = resetFromText(api.quotaText());
+      openWakeForm(at === null ? null : Math.ceil((at + 60) / 60) * 60);
     });
   }
 

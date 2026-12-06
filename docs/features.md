@@ -465,7 +465,7 @@ deliberately narrow.
   deferred in `docs/ui.md`). The old classic UI is gone (its URLs answer 404); the old `/v2` page
   URLs redirect to the plain ones.
 - Dashboard Inbox: the Sessions tab opens on an Inbox that sorts every session by what you have to do with
-  it (Needs you, Running, Problems, Waiting, Ready for you, Idle), with Projects (one color-coded lane per
+  it (Needs you, Ready for you, Running, Waiting, Idle, Out of quota, Problems), with Projects (one color-coded lane per
   project) and List views one tap away and a project focus that narrows all three. Cards show the recorded
   goal, now line, task, last commit and last test, how long a prompt has waited, how many sessions it blocks,
   and what changed since you last looked. Read state is stored on the server and shared by your devices;
