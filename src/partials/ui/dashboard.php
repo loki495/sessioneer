@@ -81,6 +81,7 @@
       <span class="ui-select-count" role="status">0 selected</span>
       <button type="button" class="ui-btn ui-btn-quiet" data-select-shown>Select shown</button>
       <button type="button" class="ui-btn ui-btn-primary" data-select-message disabled>Message&hellip;</button>
+      <button type="button" class="ui-btn ui-btn-quiet" data-select-schedule disabled>Schedule&hellip;</button>
       <button type="button" class="ui-btn ui-btn-quiet" data-select-cancel>Cancel</button>
     </div>
     <details id="ui-wakes" class="ui-card ui-card-flat ui-col ui-fold" hidden><summary class="ui-section-title">Scheduled wake-ups (<span id="ui-wakes-n">0</span>)</summary><div id="ui-wakes-body" class="ui-stack"></div></details>
@@ -231,6 +232,7 @@
 <?= $this->insert('ui/away-dialogs') ?>
 <?= $this->insert('ui/canned-dialog') ?>
 <?= $this->insert('ui/send-dialog') ?>
+<?= $this->insert('ui/bulk-wake-dialog') ?>
 
 <div id="ui-toast" class="ui-toast" role="status" aria-live="polite" hidden></div>
 </div>

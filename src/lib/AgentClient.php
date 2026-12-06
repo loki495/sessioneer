@@ -50,6 +50,71 @@ class AgentClient
 
         return $decoded;
     }
+
+    /**
+     * A mutation that may have completed must not turn a lost host response
+     * into a definite refusal. Only use for the bulk wake scheduling action.
+     *
+     * @param array<string,mixed> $request
+     * @return array<string,mixed>
+     */
+    public static function agent_call_wake_schedule(array $request): array
+    {
+        $at = $request['at'] ?? null;
+        if (!(is_int($at) || (is_string($at) && preg_match('/^[0-9]+$/D', $at) === 1))) {
+            return ['ok' => false, 'message' => 'Invalid schedule time'];
+        }
+        $timestamp = filter_var($at, FILTER_VALIDATE_INT);
+        if ($timestamp === false) {
+            return ['ok' => false, 'message' => 'Invalid schedule time'];
+        }
+        $expectedAt = intdiv($timestamp, 60) * 60;
+        $payload = json_encode($request);
+        if ($payload === false) {
+            return ['ok' => false, 'message' => 'Could not encode the scheduling request'];
+        }
+        $socket = @stream_socket_client('unix://' . self::agent_socket_path(), $errno, $errstr, 5);
+        if ($socket === false) {
+            return ['ok' => false, 'message' => 'Cannot reach host agent; no scheduling request was sent'];
+        }
+        $unknown = ['ok' => false, 'noReply' => true, 'message' => 'The wake-up may have been scheduled. Check scheduled wake-ups before retrying.'];
+        try {
+            if (!stream_set_timeout($socket, 30)) {
+                return ['ok' => false, 'message' => 'Could not configure the host connection; no scheduling request was sent'];
+            }
+            $offset = 0;
+            $length = strlen($payload);
+            while ($offset < $length) {
+                $written = @fwrite($socket, substr($payload, $offset));
+                if ($written === false || $written === 0) {
+                    // Once a write is attempted we cannot prove what the host received.
+                    return $unknown;
+                }
+                $offset += $written;
+            }
+            if (!@stream_socket_shutdown($socket, STREAM_SHUT_WR)) {
+                return $unknown;
+            }
+            $raw = @stream_get_contents($socket, 1048577);
+            $meta = stream_get_meta_data($socket);
+            if ($raw === false || strlen($raw) > 1048576 || $meta['timed_out']) {
+                return $unknown;
+            }
+            $response = json_decode($raw, true);
+            if (!is_array($response) || !is_bool($response['ok'] ?? null)) {
+                return $unknown;
+            }
+            if ($response['ok'] === true) {
+                return is_int($response['job'] ?? null) && $response['job'] > 0
+                    && is_int($response['at'] ?? null) && $response['at'] === $expectedAt
+                    && is_bool($response['existing'] ?? null)
+                    ? $response : $unknown;
+            }
+            return is_string($response['message'] ?? null) && $response['message'] !== '' ? $response : $unknown;
+        } finally {
+            fclose($socket);
+        }
+    }
     /** A deadline across connect/write/read, used by Quick Prompt only.
      * Closing this client socket never cancels a managed agent session.
      * @param array<string, mixed> $request

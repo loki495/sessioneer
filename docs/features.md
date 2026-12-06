@@ -25,6 +25,8 @@ tmux, agent daemons, process tables, or user configuration directly.
 
 The dashboard supports selecting up to 20 writable headless sessions and sending
 one message sequentially, with per-session results and optional recipient lists.
+It can also schedule a shared message for selected sessions at a chosen time,
+checking conversation identity and reporting each scheduling result.
 Saved messages are shared across devices and available in the session composer.
 
 | Capability | Claude Code | Antigravity | OpenCode | Codex |

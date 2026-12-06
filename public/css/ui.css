@@ -617,6 +617,11 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 }
 .ui-select-bar .ui-btn { padding: 0 6px; white-space: nowrap; }
 .ui-select-count { font-weight: 650; font-size: 0.8rem; white-space: nowrap; }
+@media (max-width: 480px) {
+  .ui-select-bar { gap: 2px; }
+  .ui-select-bar .ui-btn { padding: 0 3px; font-size: 0.76rem; }
+  .ui-select-count { font-size: 0.74rem; }
+}
 
 .ui-bulk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .ui-bulk-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }

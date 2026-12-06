@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace HostAgent\SessionFlow;
 
 use HostAgent\Launch\SessionControl;
-use HostAgent\Services\Config;
 use HostAgent\Services\QuotaService;
 use HostAgent\Services\SessionWakeService;
 use HostAgent\Stores\SidecarStore;
@@ -107,7 +106,7 @@ final class ResetSchedule
         }
 
         // The find and the create are one step, or two identical taps could both miss and queue two jobs.
-        return self::locked(fn (): array => $context['kind'] === 'session'
+        return SessionWakeService::with_schedule_lock(fn (): array => $context['kind'] === 'session'
             ? self::schedule_wake($context['name'], $at, $now)
             : self::schedule_start($agent, $profile, $context['prompt'], is_string($request['workdir'] ?? null) ? $request['workdir'] : '', $at, $now));
     }
@@ -125,30 +124,6 @@ final class ResetSchedule
         $profile = is_string($sidecar['profile'] ?? null) && $sidecar['profile'] !== '' ? $sidecar['profile'] : 'personal';
 
         return [$agent, $agent === 'claude' ? $profile : 'default'];
-    }
-
-    /**
-     * Runs `$step` under an exclusive lock on a file in the cache directory.
-     *
-     * @param callable(): array{ok:bool, message?:string, job?:int, at?:int, existing?:bool} $step
-     * @return array{ok:bool, message?:string, job?:int, at?:int, existing?:bool}
-     */
-    private static function locked(callable $step): array
-    {
-        $dir = Config::cache_dir();
-        is_dir($dir) || @mkdir($dir, 0700, true);
-        $handle = @fopen($dir . '/reset-schedule.lock', 'c');
-
-        if ($handle === false || !flock($handle, LOCK_EX)) {
-            return self::refuse('Could not take the scheduling lock in ' . $dir);
-        }
-
-        try {
-            return $step();
-        } finally {
-            flock($handle, LOCK_UN);
-            fclose($handle);
-        }
     }
 
     /**

@@ -392,6 +392,8 @@ class UiController extends Controller
             'ask_context' => AgentClient::agent_call(['action' => 'ask_context', 'session' => is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '']),
             'bulk_check' => $this->bulk_check(),
             'bulk_send' => $this->bulk_send(),
+            'bulk_wake_check' => $this->bulk_wake_check(),
+            'bulk_wake_schedule' => $this->bulk_wake_schedule(),
             'canned_list' => AgentClient::agent_call(['action' => 'canned_list']),
             'canned_save' => $this->canned_save(),
             'canned_move' => $this->canned_move(),
@@ -461,6 +463,28 @@ class UiController extends Controller
         }
 
         return AgentClient::agent_call(['action' => 'bulk_send', 'session' => $session, 'text' => $text, 'roster' => array_values($roster), 'include_working' => $includeWorking]);
+    }
+
+    /** @return array<string, mixed> */
+    private function bulk_wake_check(): array
+    {
+        $sessions = $_POST['sessions'] ?? null;
+        return is_array($sessions)
+            ? AgentClient::agent_call(['action' => 'bulk_wake_check', 'sessions' => array_values($sessions)])
+            : ['ok' => false, 'message' => 'Select at least one session'];
+    }
+
+    /** @return array<string, mixed> */
+    private function bulk_wake_schedule(): array
+    {
+        $session = $_POST['session'] ?? null;
+        $conversation = $_POST['conversation'] ?? null;
+        $at = $_POST['at'] ?? null;
+        $text = $_POST['text'] ?? null;
+        if (!is_string($session) || !is_string($conversation) || !is_string($at) || !is_string($text)) {
+            return ['ok' => false, 'message' => 'Malformed schedule request'];
+        }
+        return AgentClient::agent_call_wake_schedule(['action' => 'bulk_wake_schedule', 'session' => $session, 'conversation' => $conversation, 'at' => $at, 'text' => $text]);
     }
 
     /** @return array<string, mixed> */
