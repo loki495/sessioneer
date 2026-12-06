@@ -505,6 +505,12 @@ function sessioneer_dispatch_action(array $request): array
         case 'bulk_send':
             return \HostAgent\Services\BulkSendService::send($request);
 
+        case 'bulk_wake_check':
+            return \HostAgent\Services\BulkWakeService::check($request);
+
+        case 'bulk_wake_schedule':
+            return \HostAgent\Services\BulkWakeService::schedule($request);
+
         case 'canned_list':
             return \HostAgent\Stores\CannedMessageStore::list_items();
 

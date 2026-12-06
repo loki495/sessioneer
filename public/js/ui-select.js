@@ -49,6 +49,7 @@
     if (toggle) { toggle.setAttribute('aria-pressed', active ? 'true' : 'false'); }
     bar.querySelector('.ui-select-count').textContent = selected.length + ' selected';
     /** @type {HTMLButtonElement} */ (bar.querySelector('[data-select-message]')).disabled = selected.length === 0;
+    /** @type {HTMLButtonElement} */ (bar.querySelector('[data-select-schedule]')).disabled = selected.length === 0;
     cards().forEach(function (card) {
       var on = selected.indexOf(card.getAttribute('data-session')) !== -1;
       card.classList.toggle('is-selected', active && on);
@@ -105,6 +106,7 @@
     if (target.closest('[data-act="select-toggle"]')) { setMode(!active); }
     else if (target.closest('[data-select-cancel]')) { setMode(false); }
     else if (target.closest('[data-select-message]')) { openSheet(); }
+    else if (target.closest('[data-select-schedule]')) { openWakeSheet(); }
     else if (target.closest('[data-select-shown]')) {
       var shown = cards().filter(function (card) { return writable(card) && card.getClientRects().length > 0; });
       for (var i = 0; i < shown.length; i++) {
@@ -329,6 +331,115 @@
   textEl.addEventListener('input', function () { draft(textEl.value); update(); });
   workingBox.addEventListener('change', update);
   listBox.addEventListener('change', update);
+
+  // ---- schedule a shared message, preserving the identities checked on opening ----
+  var wakeDialog = /** @type {HTMLDialogElement} */ (document.getElementById('ui-bulk-wake'));
+  var wakeRowsEl = wakeDialog.querySelector('[data-wake-rows]');
+  var wakeAt = /** @type {HTMLInputElement} */ (document.getElementById('ui-bulk-wake-at'));
+  var wakeText = /** @type {HTMLTextAreaElement} */ (document.getElementById('ui-bulk-wake-text'));
+  var wakeSubmit = /** @type {HTMLButtonElement} */ (wakeDialog.querySelector('[data-wake-submit]'));
+  var wakeStop = /** @type {HTMLButtonElement} */ (wakeDialog.querySelector('[data-wake-stop]'));
+  var wakeDone = /** @type {HTMLButtonElement} */ (wakeDialog.querySelector('[data-wake-done]'));
+  var wakeClose = /** @type {HTMLButtonElement} */ (wakeDialog.querySelector('[data-wake-close]'));
+  var wakeStatus = wakeDialog.querySelector('[data-wake-status]');
+  var wakeRows = [], wakeRunning = false, wakeChecking = false, wakeFinished = false, wakeCancelled = false, wakeToken = 0;
+
+  wakeDialog.close = function () { if (!wakeRunning) { HTMLDialogElement.prototype.close.call(wakeDialog); } };
+  wakeDialog.addEventListener('cancel', function (e) { if (wakeRunning) { e.preventDefault(); } });
+  wakeDialog.addEventListener('close', function () { wakeToken++; });
+  wakeClose.addEventListener('click', function () { wakeDialog.close(); });
+  wakeDone.addEventListener('click', function () { wakeDialog.close(); });
+
+  function wakeEligible(row) {
+    return row.info.eligible === true && typeof row.info.conversation === 'string' && row.info.conversation !== '';
+  }
+  function wakeTime() {
+    var ms = wakeAt.value ? new Date(wakeAt.value).getTime() : NaN;
+    var now = Date.now();
+    return isFinite(ms) && Math.floor(ms / 60000) > Math.floor(now / 60000) && ms <= now + 30 * 86400000 ? Math.floor(ms / 1000) : null;
+  }
+  function updateWake() {
+    var validText = wakeText.value.trim() !== '' && length(wakeText.value.trim()) <= 30000;
+    wakeSubmit.disabled = wakeRunning || wakeChecking || wakeFinished || !wakeRows.some(wakeEligible) || wakeTime() === null || !validText;
+    wakeSubmit.hidden = wakeFinished || wakeRunning;
+    wakeStop.hidden = !wakeRunning;
+    wakeDone.hidden = !wakeFinished || wakeRunning;
+    wakeDone.disabled = !wakeFinished || wakeRunning;
+    wakeAt.disabled = wakeFinished || wakeRunning;
+    wakeText.disabled = wakeFinished || wakeRunning;
+    wakeClose.disabled = wakeRunning;
+  }
+  wakeAt.addEventListener('input', updateWake);
+  wakeText.addEventListener('input', updateWake);
+  wakeStop.addEventListener('click', function () { wakeCancelled = true; wakeStop.disabled = true; });
+
+  function openWakeSheet() {
+    if (!selected.length) { return; }
+    var snapshot = selected.slice();
+    var token = ++wakeToken;
+    wakeRows = []; wakeRunning = false; wakeChecking = true; wakeFinished = false; wakeCancelled = false;
+    wakeRowsEl.textContent = '';
+    wakeAt.value = ''; wakeText.value = '';
+    wakeStatus.textContent = 'Checking sessions…';
+    updateWake();
+    wakeDialog.showModal();
+    UiCanned.post({ action: 'bulk_wake_check', sessions: snapshot }).then(function (res) {
+      if (token !== wakeToken || !wakeDialog.open) { return; }
+      wakeChecking = false;
+      if (!res || res.ok !== true || !Array.isArray(res.rows)) {
+        wakeStatus.textContent = (res && res.message) || 'Could not check sessions.';
+        updateWake();
+        return;
+      }
+      // Keep every original selection visible even if a malformed check omits it.
+      wakeRows = snapshot.map(function (name) {
+        var info = res.rows.filter(function (r) { return r && r.session === name; })[0] || { session: name, eligible: false, reason: 'unavailable' };
+        var node = document.createElement('li');
+        node.className = 'ui-bulk-row'; node.setAttribute('data-wake-row', name);
+        node.appendChild(line('', info.title || name));
+        var out = line('ui-bulk-result', wakeEligible({ info: info }) ? 'Ready to schedule' : 'Unavailable: ' + reasonLabel(info.reason || 'no conversation'));
+        node.appendChild(out); wakeRowsEl.appendChild(node);
+        return { info: info, out: out };
+      });
+      wakeStatus.textContent = '';
+      updateWake();
+    });
+  }
+
+  wakeSubmit.addEventListener('click', function () {
+    var at = wakeTime();
+    var text = wakeText.value.trim();
+    if (wakeSubmit.disabled || at === null || !text || length(text) > 30000) { return; }
+    var queue = wakeRows.filter(wakeEligible);
+    var index = 0;
+    wakeRunning = true; wakeFinished = false; wakeCancelled = false; wakeStop.disabled = false;
+    updateWake();
+    queue.forEach(function (row) { row.out.textContent = 'Waiting…'; });
+    function next() {
+      if (wakeCancelled || index >= queue.length) {
+        queue.slice(index).forEach(function (row) { row.out.textContent = 'Not scheduled: stopped'; });
+        wakeRunning = false; wakeFinished = true;
+        wakeStatus.textContent = wakeCancelled ? 'Stopped.' : 'Scheduling finished.';
+        updateWake();
+        return;
+      }
+      var row = queue[index];
+      wakeStatus.textContent = 'Scheduling ' + (index + 1) + ' of ' + queue.length + '…';
+      UiCanned.post({ action: 'bulk_wake_schedule', session: row.info.session, conversation: row.info.conversation, at: at, text: text }).then(function (res) {
+        if (res && res.ok === true && typeof res.job === 'number' && isFinite(res.job) && res.job > 0 && Math.floor(res.job) === res.job && typeof res.existing === 'boolean' && res.at === at) {
+          row.out.textContent = res.existing === true ? 'Already scheduled (job ' + res.job + ')' : 'Scheduled (job ' + res.job + ')';
+        } else if (res && res.ok === false && !res.noReply && !res.unknown && typeof res.message === 'string' && res.message !== '') {
+          row.out.textContent = 'Not scheduled: ' + res.message;
+          row.out.className = 'ui-bulk-result is-bad';
+        } else {
+          row.out.textContent = 'Unknown: it may have been scheduled. Check the wake-ups list.';
+          row.out.className = 'ui-bulk-result is-bad';
+        }
+        index++; next();
+      });
+    }
+    next();
+  });
 
   window['UiSelect'] = { sync: sync, attach: function (options) {
     opts = options;
