@@ -26,6 +26,7 @@ final class SessionWakeService
     // The continuation prompts PromptBuilder writes; the only ones a fresh-start job is recognised by.
     private const START_PROMPT = '/^Continue (?:from the handoff in Dibs task|Dibs plan) [0-9]+[ .]/';
     private const CHIP_CACHE_TTL_DEFAULT = 15;
+    private static bool $scheduleLockHeld = false;
     // One single-quoted shell word, the exact inverse of escapeshellarg().
     private const QUOTED = "/\\G'([^']*(?:'\\\\''[^']*)*)'/";
 
@@ -41,6 +42,13 @@ final class SessionWakeService
         if ($refusal !== null) {
             return ['ok' => false, 'message' => $refusal];
         }
+
+        return self::with_schedule_lock(static fn (): array => self::schedule_unlocked($name, $when, $prompt));
+    }
+
+    /** @return array{ok:bool, message:string, job?:int, at?:int} */
+    private static function schedule_unlocked(string $name, int $when, string $prompt): array
+    {
 
         $sidecar = SidecarStore::read_sidecar($name);
         $agentSessionId = is_string($sidecar['agent_session_id'] ?? null) ? $sidecar['agent_session_id'] : '';
@@ -61,6 +69,119 @@ final class SessionWakeService
     }
 
     /**
+     * Idempotently schedule a message for the conversation that was checked by the caller.
+     *
+     * @return array{ok:bool, message:string, job?:int, at?:int, existing?:bool}
+     */
+    public static function schedule_once(string $name, string $expectedConversation, int $when, string $prompt, ?int $now = null): array
+    {
+        $usesRealClock = $now === null;
+        $now ??= time();
+        $prompt = trim($prompt);
+        $refusal = self::refuse_prompt_or_time($prompt, $when, $now);
+        if ($refusal !== null) {
+            return ['ok' => false, 'message' => $refusal];
+        }
+        if ($expectedConversation === '') {
+            return ['ok' => false, 'message' => 'A checked conversation is required'];
+        }
+
+        $at = intdiv($when, 60) * 60;
+        if (self::ambiguous_local_minute($at)) {
+            return ['ok' => false, 'message' => 'This local time occurs twice during a clock change; choose another minute'];
+        }
+        return self::with_schedule_lock(static function () use ($name, $expectedConversation, $at, $when, $prompt, $now, $usesRealClock): array {
+            // A long wait for the lock can put a previously future minute in the past.
+            $refusal = self::refuse_prompt_or_time($prompt, $when, $usesRealClock ? time() : $now);
+            if ($refusal !== null) {
+                return ['ok' => false, 'message' => $refusal];
+            }
+            $sidecar = SidecarStore::read_sidecar($name);
+            if (!is_array($sidecar) || ($sidecar['agent_session_id'] ?? null) !== $expectedConversation) {
+                return ['ok' => false, 'message' => 'The session conversation changed or is no longer available'];
+            }
+
+            $agent = (string)($sidecar['agent'] ?? 'claude');
+            $pending = self::find_pending(['agent' => $agent, 'agent_session_id' => $expectedConversation, 'prompt' => $prompt], $at, true);
+            if (!$pending['ok']) {
+                return ['ok' => false, 'message' => $pending['message'] ?? 'Could not inspect the at queue'];
+            }
+            if (isset($pending['job'])) {
+                return ['ok' => true, 'message' => 'Wake-up already scheduled', 'job' => $pending['job'], 'at' => $at, 'existing' => true];
+            }
+
+            $refusal = self::refuse_prompt_or_time($prompt, $when, $usesRealClock ? time() : $now);
+            if ($refusal !== null) {
+                return ['ok' => false, 'message' => $refusal];
+            }
+
+            // Use the identity already checked above, not a second sidecar read:
+            // a concurrent session replacement must never redirect this wake.
+            $script = self::script(
+                $agent,
+                $expectedConversation,
+                is_string($sidecar['workdir'] ?? null) ? $sidecar['workdir'] : '',
+                is_string($sidecar['profile'] ?? null) ? $sidecar['profile'] : '',
+                $prompt
+            );
+            return self::create_job($at, $script, true) + ['existing' => false];
+        });
+    }
+
+    /**
+     * Serialize all Sessioneer wake and reset scheduling. Nested calls in the same
+     * request reuse the held lock so reset scheduling can call schedule safely.
+     *
+     * @param callable():array<string,mixed> $step
+     * @return array<string,mixed>
+     */
+    public static function with_schedule_lock(callable $step): array
+    {
+        if (self::$scheduleLockHeld) {
+            return $step();
+        }
+        $dir = Config::cache_dir();
+        is_dir($dir) || @mkdir($dir, 0700, true);
+        $handle = @fopen($dir . '/reset-schedule.lock', 'c');
+        if ($handle === false) {
+            return ['ok' => false, 'message' => 'Could not take the scheduling lock in ' . $dir];
+        }
+        if (!flock($handle, LOCK_EX)) {
+            fclose($handle);
+            return ['ok' => false, 'message' => 'Could not take the scheduling lock in ' . $dir];
+        }
+        self::$scheduleLockHeld = true;
+        try {
+            return $step();
+        } finally {
+            self::$scheduleLockHeld = false;
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    /** `at -t` accepts wall time without an offset, so repeated clock minutes are ambiguous. */
+    private static function ambiguous_local_minute(int $at): bool
+    {
+        $zone = new \DateTimeZone(self::system_timezone());
+        $transitions = $zone->getTransitions($at - 172800, $at + 172800);
+        if (!$transitions || count($transitions) < 2) {
+            return false;
+        }
+        $previousOffset = $transitions[0]['offset'];
+        foreach (array_slice($transitions, 1) as $transition) {
+            $offset = $transition['offset'];
+            $repeated = $previousOffset - $offset;
+            $changeAt = $transition['ts'];
+            if ($repeated > 0 && $at >= $changeAt - $repeated && $at < $changeAt + $repeated) {
+                return true;
+            }
+            $previousOffset = $offset;
+        }
+        return false;
+    }
+
+    /**
      * A one-shot fresh session of `$agent` (under `$profile` when given) that starts with `$prompt`, for a
      * continuation that has no live conversation to wake. The job is the `--agent A [--workdir W] [--profile P]
      * PROMPT` command start_script() emits; list() and cancel() recognise it by that shape.
@@ -77,7 +198,7 @@ final class SessionWakeService
             return ['ok' => false, 'message' => $refusal];
         }
 
-        return self::create_job($when, self::start_script($agent, $workdir, $profile, $prompt));
+        return self::with_schedule_lock(static fn (): array => self::create_job($when, self::start_script($agent, $workdir, $profile, $prompt)));
     }
 
     private static function refuse_prompt_or_time(string $prompt, int $when, int $now): ?string
@@ -99,14 +220,25 @@ final class SessionWakeService
     }
 
     /** @return array{ok:bool, message:string, job?:int, at?:int} */
-    private static function create_job(int $when, string $script): array
+    private static function create_job(int $when, string $script, bool $conservative = false): array
     {
         $local = (new \DateTimeImmutable('@' . $when))->setTimezone(new \DateTimeZone(self::system_timezone()));
         $result = self::at(['-t', $local->format('YmdHi')], $script . "\n");
         $output = $result['stdout'] . "\n" . $result['stderr'];
 
-        if ($result['exit'] !== 0 || !preg_match('/^job (\d+) at /m', $output, $m)) {
+        if ($result['exit'] !== 0) {
+            if ($conservative) {
+                // A program can create a job before failing; its exit code alone
+                // does not prove that the request had no effect.
+                self::forget_chip_cache();
+                return ['ok' => false, 'unknown' => true, 'noReply' => true, 'message' => 'The job may have been scheduled. Check scheduled wake-ups before retrying.'];
+            }
             return ['ok' => false, 'message' => 'Could not schedule the job: ' . (trim($result['stderr']) !== '' ? trim($result['stderr']) : 'at failed')];
+        }
+
+        if (!preg_match('/^job (\d+) at /m', $output, $m)) {
+            self::forget_chip_cache();
+            return ['ok' => false, 'unknown' => true, 'noReply' => true, 'message' => 'The job may have been scheduled, but its ID was not returned. Check scheduled wake-ups.'];
         }
 
         self::forget_chip_cache();
@@ -157,9 +289,9 @@ final class SessionWakeService
      * @param array<string, string|null> $expect keys of a parsed job: agent, agent_session_id, workdir, profile, prompt
      * @return array{ok:bool, message?:string, job?:int|null}
      */
-    public static function find_pending(array $expect, int $at): array
+    public static function find_pending(array $expect, int $at, bool $strict = false): array
     {
-        $queue = self::read_queue();
+        $queue = self::read_queue($strict);
 
         if (!isset($queue['rows'])) {
             return $queue;
@@ -171,6 +303,9 @@ final class SessionWakeService
             }
 
             $body = self::at(['-c', (string)$row['job']]);
+            if ($strict && $body['exit'] !== 0) {
+                return ['ok' => false, 'message' => 'Could not inspect at job ' . $row['job']];
+            }
             $parsed = $body['exit'] === 0 ? self::parse_any($body['stdout']) : null;
 
             if ($parsed !== null && array_intersect_key($parsed, $expect) === $expect) {
@@ -569,7 +704,7 @@ final class SessionWakeService
     }
 
     /** @return array{ok:bool, message?:string, rows?:list<array{job:int, at:int, queue:string}>} */
-    private static function read_queue(): array
+    private static function read_queue(bool $strict = false): array
     {
         $result = self::at(['-l']);
 
@@ -581,7 +716,14 @@ final class SessionWakeService
             return ['ok' => false, 'message' => 'Could not read the at queue: ' . self::first_line($result['stderr'])];
         }
 
-        return ['ok' => true, 'rows' => self::parse_queue($result['stdout'], self::system_timezone())];
+        $rows = self::parse_queue($result['stdout'], self::system_timezone());
+        if ($strict) {
+            $lines = array_filter(explode("\n", $result['stdout']), static fn (string $line): bool => trim($line) !== '');
+            if (count($lines) !== count($rows)) {
+                return ['ok' => false, 'message' => 'Could not interpret the at queue'];
+            }
+        }
+        return ['ok' => true, 'rows' => $rows];
     }
 
     /**

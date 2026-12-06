@@ -18,6 +18,7 @@ $root = sys_get_temp_dir() . '/sessioneer-test-wake-' . getmypid();
 @mkdir($root, 0700, true);
 putenv('SIDECAR_DIR=' . $root . '/sidecars');
 putenv('SESSIONS_SQLITE_FILE=' . $root . '/sessions.sqlite');
+putenv('CACHE_DIR=' . $root . '/cache');
 putenv('SESSIONEER_AGENT_SOCKET=');
 
 $fakeAt = $root . '/fake-at';

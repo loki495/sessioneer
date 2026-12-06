@@ -13,7 +13,9 @@ declare(strict_types=1);
  *   send         {session: [reply, ...]}  the Nth bulk_send to that session uses entry N (the last one repeats)
  *   canned       initial saved messages (default: the two preloaded ones); changes live in <state>.canned
  *   replies      {canned_save|canned_move|canned_delete|canned_list: reply}  used as given, nothing stored
- *   delay_ms     {bulk_send: ms, ...}
+ *   wake_check_reply  a whole bulk_wake_check response, if supplied
+ *   wake_replies {session: [reply, ...]}  scripted schedule responses
+ *   delay_ms     {bulk_send|bulk_wake_schedule: ms, ...}
  */
 
 $input = (string)stream_get_contents(STDIN);
@@ -22,7 +24,7 @@ $action = is_array($request) ? ($request['action'] ?? null) : null;
 $statePath = (string)getenv('INBOX_AGENT_STATE');
 $state = is_file($statePath) ? (json_decode((string)file_get_contents($statePath), true) ?: []) : [];
 
-$owned = ['bulk_check', 'bulk_send', 'canned_list', 'canned_save', 'canned_move', 'canned_delete', 'session_history'];
+$owned = ['bulk_check', 'bulk_send', 'bulk_wake_check', 'bulk_wake_schedule', 'canned_list', 'canned_save', 'canned_move', 'canned_delete', 'session_history'];
 
 if (!in_array($action, $owned, true)) {
     $process = proc_open(['php', __DIR__ . '/inbox_agent.php'], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
@@ -98,6 +100,36 @@ if (is_array($forced)) {
     $response = ['ok' => true, 'entries' => [], 'next_before' => null, 'has_more' => false];
 } elseif ($action === 'bulk_check') {
     $response = $state['check_reply'] ?? ['ok' => true, 'rows' => array_map($check, array_values(array_unique(array_map('strval', (array)($request['sessions'] ?? [])))))];
+} elseif ($action === 'bulk_wake_check') {
+    $wakeCheck = static function (string $name) use ($rows): array {
+        $row = $rows[$name] ?? null;
+        $id = is_string($row['agent_session_id'] ?? null) ? $row['agent_session_id'] : '';
+
+        return ['session' => $name, 'title' => (string)($row['title'] ?? $name), 'conversation' => $id, 'eligible' => $row !== null && $id !== '', 'reason' => $row === null ? 'gone' : ($id === '' ? 'no_conversation' : null)];
+    };
+    $response = $state['wake_check_reply'] ?? ['ok' => true, 'rows' => array_map($wakeCheck, array_values(array_unique(array_map('strval', (array)($request['sessions'] ?? [])))))];
+} elseif ($action === 'bulk_wake_schedule') {
+    $countPath = $statePath . '.wake-sends';
+    $counts = is_file($countPath) ? (json_decode((string)file_get_contents($countPath), true) ?: []) : [];
+    $n = (int)($counts[$session] ?? 0);
+    $counts[$session] = $n + 1;
+    file_put_contents($countPath, json_encode($counts));
+    $row = $rows[$session] ?? null;
+    $expected = (string)($request['conversation'] ?? '');
+    $script = $state['wake_replies'][$session] ?? null;
+
+    if ($row === null || $expected === '' || $expected !== ($row['agent_session_id'] ?? '')) {
+        $response = ['ok' => false, 'message' => 'Session conversation changed or is unavailable'];
+    } elseif (is_array($script) && $script !== []) {
+        $response = $script[min($n, count($script) - 1)];
+        // A successful host response includes the scheduled epoch; keep scripted
+        // malformed responses (for example, one without a job) malformed.
+        if (($response['ok'] ?? false) === true && is_int($response['job'] ?? null) && !array_key_exists('at', $response)) {
+            $response['at'] = (int)($request['at'] ?? 0);
+        }
+    } else {
+        $response = ['ok' => true, 'job' => 101 + $n, 'at' => (int)($request['at'] ?? 0), 'existing' => false, 'message' => 'Scheduled'];
+    }
 } elseif ($action === 'bulk_send') {
     $countPath = $statePath . '.sends';
     $counts = is_file($countPath) ? (json_decode((string)file_get_contents($countPath), true) ?: []) : [];

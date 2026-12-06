@@ -32,7 +32,7 @@ the service worker needs to answer prompts from a notification).
 
 ## Design
 
-### Select and send
+### Select, send and schedule
 
 Choose **Select** in the Sessions toolbar, select writable headless sessions in
 any view, and open **Message…**. Selection survives filters and polls; Select
@@ -41,6 +41,14 @@ includes working sessions or a list of other recipients, and sends one at a
 time. Results distinguish sent, queued, skipped, failed and unknown replies.
 Retry only targets known failures; check a session before retrying an unknown
 reply. Stop prevents further sends after the current request.
+
+**Schedule…** uses the same selection to queue one custom message at a chosen
+local date and time. The sheet checks each conversation before confirmation,
+then schedules one at a time and reports scheduled, already scheduled, rejected
+or unknown outcomes per session. Stop prevents further requests. Check the
+wake-up list before retrying an unknown result. Matching pending jobs are reused;
+a changed conversation, unavailable job queue, stopped scheduler, or ambiguous
+repeated clock-change minute is refused.
 
 ### Saved messages
 
