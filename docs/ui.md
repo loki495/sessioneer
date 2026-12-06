@@ -53,7 +53,8 @@ in the multi-session sheet.
   custom property at the top of `ui.css`. Dark mode is the same set replaced
   under `<html data-theme="dark">`. An inline script in the layout sets it
   before first paint from the stored choice (Settings: match device / light /
-  dark, kept in `localStorage`) or `prefers-color-scheme`.
+  dark, kept in `localStorage`) or `prefers-color-scheme`. The Cool slate palette
+  uses contrasting page, group and card surfaces with compact corner radii.
 - **Desktop size.** From 1024px up the root font is 18px (every rem size scales with it), the centered
   column is 900px and sheets are about 700px wide, and the session bar's usage and
   context readout is larger. Below 1024px nothing changes.
