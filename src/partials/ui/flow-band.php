@@ -2,6 +2,11 @@
 // The session-flow band for one row: the stored decision (or the live offer's own), its one-tap
 // actions, and nothing else. It never decides by itself: a GO or UNKNOWN state draws no band.
 $state = (string)($decision['state'] ?? '');
+// Keep rotation controls available on dashboard cards, but don't crowd the
+// session page and details sheet with duplicate continuation actions.
+if ($state === 'ROTATE' && $where !== 'card') {
+    return;
+}
 $why = (string)($decision['why'] ?? '');
 $offer = is_array($offer) ? $offer : [];
 $handoff = is_string($offer['handoff_id'] ?? null) ? $offer['handoff_id'] : '';

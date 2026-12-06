@@ -659,6 +659,7 @@ try {
             assert_true(ms_selected_label($page, 2), "{$view}: \"2 selected\"");
         }
 
+        ms_need(ms_tap($page, "document.querySelector('#ui-session-filters summary')"), 'open filters');
         ms_tap($page, "document.querySelector('[data-filter=\"blocked\"]')");
         usleep(300000);
         assert_true(ms_selected_label($page, 2), 'filtered out sessions stay selected');
@@ -695,6 +696,7 @@ try {
         $set();
         ms_open($page, $base, 'list');
         ms_select_mode($page);
+        ms_need(ms_tap($page, "document.querySelector('#ui-session-filters summary')"), 'open filters');
         ms_tap($page, "document.querySelector('[data-filter=\"blocked\"]')");
         ms_tap_button($page, MS_BAR, 'Select shown');
         assert_true(ms_selected_label($page, 1), 'List filtered to Needs input: 1 selected');
@@ -1539,7 +1541,7 @@ try {
     $group('The selection bar is one row at 390px', static function () use (&$page, $base, $set, $phone): void {
         $phone();
         $set();
-        ms_open($page, $base, 'inbox');
+        ms_open($page, $base, 'list');
         ms_select_mode($page);
         ms_bar_one_row($page, '0 selected');
         ms_tick($page, 'a-idle');

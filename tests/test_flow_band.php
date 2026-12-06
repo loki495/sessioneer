@@ -140,15 +140,12 @@ assert_contains('&lt;script&gt;', $html, 'card: and shown escaped');
 $html = UiView::card_html(['name' => 'a"b<c'] + $base + ['flow' => $decision('ROTATE')], 'to"k');
 assert_true(!str_contains($html, 'data-session="a"b') && !str_contains($html, 'data-csrf="to"k'), 'card: session name and csrf are attribute-escaped');
 
-echo "session page: the same band twice\n";
+echo "session page: rotation controls are hidden\n";
 $html = $page(['flow' => $withHandoff['flow'], 'offer' => $withHandoff['offer']]);
-assert_equal(1, substr_count($html, 'data-flow-where="session"'), 'page: one session band');
-assert_equal(1, substr_count($html, 'data-flow-where="popup"'), 'page: one popup band');
-assert_contains('data-csrf="tok"', $html, 'page: csrf token on the bands');
-assert_contains('data-handoff-id="4486"', $html, 'page: the offer handoff reaches the page bands');
+assert_true(!str_contains($html, 'data-flow-where="session"') && !str_contains($html, 'data-flow-where="popup"'), 'page: neither duplicate rotation band is shown');
 assert_contains('ui-flow.js', $html, 'page: loads the flow script');
 assert_true(!str_contains($html, 'ui-advise'), 'page: nothing of the advice UI');
-assert_true($has($page(['flow' => $decision('ROTATE')]), ['handoff', 'edit']), 'page: the buttons are the card buttons');
+assert_true($none($page(['flow' => $decision('ROTATE')]), ['handoff', 'takeover', 'continue', 'edit']), 'page: no rotation buttons');
 assert_true(!str_contains($page(['flow' => $decision('WARM_TIGHT')]), 'data-flow-host'), 'page: WARM_TIGHT is a chip only');
 
 echo "static assets\n";
