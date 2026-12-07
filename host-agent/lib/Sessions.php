@@ -20,6 +20,7 @@ use HostAgent\Services\SessionService;
 use HostAgent\Services\SessionWakeService;
 use HostAgent\Services\PromptInteractionService;
 use HostAgent\Services\PlanFileService;
+use HostAgent\Services\LocalFileService;
 use HostAgent\Services\SessionLifecycleService;
 use HostAgent\Services\SessionRuntimeSwitchService;
 use HostAgent\Services\ArchivedSessionService;
@@ -1037,6 +1038,9 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'read_todo_file':
             return PlanFileService::read_todo_file((string)($request['session'] ?? ''));
+
+        case 'read_local_file':
+            return LocalFileService::read_local_file((string)($request['path'] ?? ''), (bool)($request['raw'] ?? false));
 
         case 'quota':
             $quotaSession = trim((string)($request['session'] ?? ''));

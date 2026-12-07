@@ -321,6 +321,40 @@ class SessionController extends Controller
     }
 
     /**
+     * GET-only JSON preview of a local file named by a transcript link. The
+     * browser is in the container and cannot read host paths, so the host
+     * agent reads it instead (home directory only, see LocalFileService) and
+     * returns metadata plus text; the session page renders that in its
+     * full-screen viewer. No session is involved: the link carries the path.
+     */
+    public function localFile(): void
+    {
+        $this->start_readonly_json();
+
+        echo json_encode(AgentClient::agent_call([
+            'action' => 'read_local_file',
+            'path' => (string)($_GET['path'] ?? ''),
+        ]));
+    }
+
+    /**
+     * The same file's real bytes, backing "Open original" and image previews -
+     * a PNG has no useful text preview. Text renders inline, everything else
+     * downloads, and the media type is always text/* for text (never
+     * text/html), so a local page cannot run script in this origin.
+     */
+    public function localFileRaw(): void
+    {
+        AuthService::start_app_session();
+
+        self::stream_binary_result(AgentClient::agent_call([
+            'action' => 'read_local_file',
+            'path' => (string)($_GET['path'] ?? ''),
+            'raw' => true,
+        ]), immutable: false, inlineText: true);
+    }
+
+    /**
      * POST-only JSON endpoint, shared by index.php's dashboard rows and
      * session.php's blocked-prompt card - same AJAX pattern as send()/
      * setMode() (replacing the old classic POST+redirect+flash: answering

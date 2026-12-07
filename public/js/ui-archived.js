@@ -25,7 +25,8 @@
     if (dlg && !dlg.open) { dlg.showModal(); if (name === 'sess-info' && detail.agent_session_id) { loadContinuation(); } }
     if (name === 'sess-search') { $('sess-search-input').focus(); }
   };
-  // Tapping an image opens the original: this page has no viewer layer.
+  // Tapping an image opens the original: this page has no zoomable image layer.
+  // (Text, Markdown and file links still open the shared viewer in ui-session.js.)
   api.viewImage = function (url) { window.open(url, '_blank', 'noopener'); };
 
   // The transcript has no live tail, and a "last message" stop needs the live reader.

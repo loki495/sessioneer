@@ -68,6 +68,8 @@ $router->get('/session_detail.php', [SessionController::class, 'detail']);
 $router->get('/session_plan_files.php', [SessionController::class, 'planFiles']);
 $router->get('/session_plan_file.php', [SessionController::class, 'planFileContent']);
 $router->get('/session_todo_file.php', [SessionController::class, 'todoFile']);
+$router->get('/session_file.php', [SessionController::class, 'localFile']);
+$router->get('/session_file_raw.php', [SessionController::class, 'localFileRaw']);
 $router->get('/session_attachment.php', [SessionController::class, 'attachment']);
 $router->get('/session_search.php', [SessionController::class, 'search']);
 

@@ -697,19 +697,9 @@
   vimg.addEventListener('click', function () { stage.classList.toggle('is-full'); });
   $('sess-viewer-close').addEventListener('click', closeViewer);
 
-  var fsText = '';
-  function fullscreen(title, text) {
-    fsText = text;
-    $('sess-fullscreen-title').textContent = title || '';
-    $('sess-fullscreen-text').textContent = text;
-    $('sess-fullscreen').hidden = false;
-  }
-  $('sess-fullscreen-close').addEventListener('click', function () { $('sess-fullscreen').hidden = true; });
-  $('sess-fullscreen-copy').addEventListener('click', function () { api.copy(fsText); });
-
   document.addEventListener('keydown', function (e) {
-    if (e.key !== 'Escape') { return; }
-    if (!viewer.hidden) { closeViewer(); } else if (!$('sess-fullscreen').hidden) { $('sess-fullscreen').hidden = true; }
+    if (e.key !== 'Escape' || viewer.hidden) { return; }
+    closeViewer();
   });
 
   // ======================================================================
@@ -748,7 +738,6 @@
 
   api.controlsSummary = controlsSummary;
   api.openSheet = openSheet;
-  api.fullscreen = fullscreen;
   api.viewImage = viewImage;
   api.openQuotaWake = openQuotaWake;
   // Header readout: usage windows change slowly, so they are fetched rarely; context rides on every detail poll.

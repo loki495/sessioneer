@@ -225,10 +225,16 @@ $bootstrap = json_encode([
 <div class="sess-fullscreen" id="sess-fullscreen" hidden>
   <div class="sess-viewer-bar">
     <button type="button" class="ui-btn" id="sess-fullscreen-close">Close</button>
-    <button type="button" class="ui-btn" id="sess-fullscreen-copy">Copy</button>
+    <button type="button" class="ui-btn" id="sess-fullscreen-copy" hidden>Copy</button>
+    <a class="ui-btn" id="sess-fullscreen-open" target="_blank" rel="noopener" hidden>Open original</a>
     <span class="sess-fullscreen-title ui-muted ui-small" id="sess-fullscreen-title"></span>
   </div>
-  <pre id="sess-fullscreen-text" class="sess-fullscreen-text"></pre>
+  <div class="sess-fullscreen-path ui-muted ui-small" id="sess-fullscreen-path" hidden></div>
+  <div class="sess-fullscreen-body" id="sess-fullscreen-body">
+    <pre id="sess-fullscreen-text" class="sess-fullscreen-text" hidden></pre>
+    <div class="sess-fullscreen-doc" id="sess-fullscreen-doc" hidden></div>
+    <div class="sess-fullscreen-media" id="sess-fullscreen-media" hidden><img id="sess-fullscreen-img" alt=""></div>
+  </div>
 </div>
 
 <?php if (!$archived): ?><?= $this->insert('ui/context-dialog') ?><?= $this->insert('ui/canned-dialog') ?><?php endif ?>
