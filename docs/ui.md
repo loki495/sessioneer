@@ -432,7 +432,9 @@ site opens in a new tab; a link to this app's own pages navigates in place.
 
 **File viewer.** Full screen, a file link and the archived page's file links all use one overlay:
 Close, Copy (text and Markdown only), Open original (the raw file, `/session_file_raw.php`) and the
-file's path. Markdown is rendered with the same renderer as messages, so its own file links stack.
+file's path. Markdown is rendered with the same renderer as messages, so its own file links stack: a
+relative target there (`setup.md`, `../README.md`, `notes.md#top`) resolves against the open file's
+folder and opens in the same viewer, while `#anchor`, `mailto:` and other schemes stay plain text.
 The host refuses anything outside the home directory after `realpath()` (symlinks included), expands
 `~`, caps a text preview at 2 MB (saying so) and never serves text as `text/html`.
 
