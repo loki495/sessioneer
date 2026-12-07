@@ -174,3 +174,7 @@ test_bulk_send.php 35
 test_canned_messages.php 1
 test_claude_headless_hook_wait.php 95
 test_multi_send_web.php 15
+test_bulk_wake_actions.php 4
+test_bulk_wake_reset.php 5
+test_bulk_wake_schedule.php 1
+test_bulk_wake_ui_browser.php 17

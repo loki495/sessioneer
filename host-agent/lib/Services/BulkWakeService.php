@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace HostAgent\Services;
 
 use HostAgent\Runtimes\RuntimeType;
+use HostAgent\SessionFlow\ResetSchedule;
 use HostAgent\Stores\SessionListCacheStore;
 use HostAgent\Stores\SidecarStore;
 
@@ -33,6 +34,7 @@ final class BulkWakeService
         // cached by another dashboard request immediately beforehand.
         SessionListCacheStore::clear();
         $listed = self::listing();
+        $resets = ResetSchedule::resets();
         $rows = [];
         foreach ($names as $name) {
             $row = $listed[$name] ?? null;
@@ -52,6 +54,7 @@ final class BulkWakeService
                 'conversation' => $reason === null ? $conversation : null,
                 'eligible' => $reason === null,
                 'reason' => $reason,
+                'reset' => $reason === null ? ResetSchedule::session_reset($name, $resets) : null,
             ];
         }
         return ['ok' => true, 'rows' => $rows];
@@ -84,8 +87,27 @@ final class BulkWakeService
         if ($timestamp === false) {
             return ['ok' => false, 'message' => 'Invalid schedule time'];
         }
+        $mode = $request['mode'] ?? 'custom';
+        if (!is_string($mode) || !in_array($mode, ['custom', 'reset'], true)) {
+            return ['ok' => false, 'message' => 'Invalid scheduling mode'];
+        }
+        $expectedAgent = $request['expected_agent'] ?? null;
+        $expectedProfile = $request['expected_profile'] ?? null;
+        $expectedReset = $request['expected_reset'] ?? null;
+        $checkedReset = null;
+        if ($mode === 'reset') {
+            if (!is_string($expectedAgent) || $expectedAgent === '' || !is_string($expectedProfile) || $expectedProfile === ''
+                || !(is_int($expectedReset) || (is_string($expectedReset) && preg_match('/^[0-9]+$/D', $expectedReset) === 1))) {
+                return ['ok' => false, 'message' => 'The checked account and reset time are required'];
+            }
+            $checkedReset = filter_var($expectedReset, FILTER_VALIDATE_INT);
+            if ($checkedReset === false || $checkedReset < 0 || $checkedReset > PHP_INT_MAX - 119
+                || $timestamp !== intdiv($checkedReset + 119, 60) * 60) {
+                return ['ok' => false, 'message' => 'The checked reset or preview time is invalid'];
+            }
+        }
 
-        return SessionWakeService::with_schedule_lock(static function () use ($name, $conversation, $timestamp, $text): array {
+        return SessionWakeService::with_schedule_lock(static function () use ($name, $conversation, $timestamp, $text, $mode, $expectedAgent, $expectedProfile, $checkedReset): array {
             // The request may have waited for another scheduler. Do not rely on
             // the listing captured before that wait or the short-lived cache.
             SessionListCacheStore::clear();
@@ -93,11 +115,21 @@ final class BulkWakeService
             if ($row === null || !self::writable($row) || ($row['agent_session_id'] ?? null) !== $conversation) {
                 return ['ok' => false, 'message' => 'The selected session is no longer available or its conversation changed'];
             }
+            if ($mode === 'reset') {
+                $reset = ResetSchedule::session_reset($name);
+                if ($reset === null || $reset['agent'] !== $expectedAgent || $reset['profile'] !== $expectedProfile
+                    || abs($reset['reset_at'] - $checkedReset) > 120) {
+                    return ['ok' => false, 'message' => 'The session account or quota reset changed; check it again'];
+                }
+                $timestamp = $reset['wake_at'];
+            }
             $health = SessionWakeService::atd_health();
             if (!$health['ok']) {
                 return $health;
             }
-            return SessionWakeService::schedule_once($name, $conversation, $timestamp, $text);
+            return $mode === 'reset'
+                ? SessionWakeService::schedule_once($name, $conversation, $timestamp, $text, null, $expectedAgent, $expectedProfile)
+                : SessionWakeService::schedule_once($name, $conversation, $timestamp, $text);
         });
     }
 

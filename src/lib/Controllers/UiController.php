@@ -468,7 +468,20 @@ class UiController extends Controller
         if (!is_string($session) || !is_string($conversation) || !is_string($at) || !is_string($text)) {
             return ['ok' => false, 'message' => 'Malformed schedule request'];
         }
-        return AgentClient::agent_call_wake_schedule(['action' => 'bulk_wake_schedule', 'session' => $session, 'conversation' => $conversation, 'at' => $at, 'text' => $text]);
+        $mode = $_POST['mode'] ?? 'custom';
+        if (!is_string($mode) || !in_array($mode, ['custom', 'reset'], true)) {
+            return ['ok' => false, 'message' => 'Malformed schedule request'];
+        }
+        $request = ['action' => 'bulk_wake_schedule', 'session' => $session, 'conversation' => $conversation, 'at' => $at, 'text' => $text, 'mode' => $mode];
+        if ($mode === 'reset') {
+            foreach (['expected_agent', 'expected_profile', 'expected_reset'] as $field) {
+                if (!is_string($_POST[$field] ?? null)) {
+                    return ['ok' => false, 'message' => 'Malformed schedule request'];
+                }
+                $request[$field] = $_POST[$field];
+            }
+        }
+        return AgentClient::agent_call_wake_schedule($request);
     }
 
     /** @return array<string, mixed> */
