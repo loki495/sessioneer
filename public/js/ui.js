@@ -380,7 +380,7 @@
         || (profileChoice && (card.getAttribute('data-profile') || '') !== profileChoice)
         || (state.focus && card.getAttribute('data-project') !== state.focus.key)
         || (!state.showWorkers && card.getAttribute('data-kind') === 'worker')
-        || (state.hideIdle && idle && card.getAttribute('data-starred') !== '1');
+        || (state.hideIdle && idle && card.getAttribute('data-starred') !== '1' && card.getAttribute('data-pinned') !== '1');
       card.hidden = !!hide;
       if (!hide) { visible++; }
     });
@@ -600,6 +600,20 @@
           applyFilters();
         });
         break;
+      case 'pin':
+        var pinned = card.getAttribute('data-pinned') !== '1';
+        postJson('/session_pin.php', { session: name, pinned: pinned ? '1' : '0' }).then(function (res) {
+          if (!res.ok) { toast(res.message || 'Could not pin', true); return; }
+          card.setAttribute('data-pinned', pinned ? '1' : '0');
+          el.classList.toggle('is-on', pinned);
+          el.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+          el.setAttribute('aria-label', pinned ? 'Unpin session (exempt from automatic reaping)' : 'Pin session (exempt from automatic reaping)');
+          el.setAttribute('title', pinned ? 'Pinned: automatic cleanup and rotation reaping leave it alone' : 'Pin to keep automatic cleanup and rotation reaping away');
+          toast(pinned ? 'Pinned' : 'Unpinned');
+          lastHtml = '';
+          applyFilters();
+        });
+        break;
       case 'rename':
         var title = window.prompt('Session name (empty clears it):', el.getAttribute('data-title'));
         if (title === null) { break; }
@@ -642,7 +656,7 @@
         runAction({ action: 'install_hook' }).then(function (res) { if (res && res.ok) { el.parentNode.hidden = true; } });
         break;
       case 'cleanup':
-        if (window.confirm('Kill all tracked sessions inactive for more than 12h?')) { runAction({ action: 'cleanup' }); }
+        if (window.confirm('Kill all tracked sessions inactive for more than 12h? Pinned sessions are kept.')) { runAction({ action: 'cleanup' }); }
         break;
       case 'push-interval':
         runAction({ action: 'set_push_timer_interval', seconds: document.getElementById('ui-push-interval').value });

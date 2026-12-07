@@ -25,6 +25,9 @@ sessioneer --next
 # every tracked session, one line each
 sessioneer --next --all
 
+# keep an idle session from being reaped by the 12h cleanup
+sessioneer --pin --session cc-20260101-1200
+
 # start a fresh session from a Dibs handoff or plan; the source keeps running
 sessioneer --rotate --handoff 4486
 sessioneer --rotate --plan 1762 --agent codex --profile work
@@ -77,6 +80,8 @@ sessioneer --digest --since 09:00
 | `--disallowed-tools LIST` | Same as `--allowed-tools` but passed to `claude --disallowedTools`: the rules are always denied. Same validation and restrictions. |
 | `--kill TARGET` | Stop a session, by session name or conversation id. Its conversation stays resumable (it moves to the archived list). A working or blocked session is refused, and so is one whose status cannot be read (a tmux session that does not answer, or `opencode serve` being down); `--force` skips the status check and stops it anyway. The agent is taken from the session itself, so `--agent` is only needed for an untracked OpenCode `ses_*` id. A tmux (`cc-*`, `ag-*`, ...) session is stopped too. For OpenCode the serve session is interrupted, then deleted, and the conversation stays in `opencode.db` so the id can be resumed again. A terminal process Sessioneer did not start is not killed here: `--take-over` it. |
 | `--force` | With `--kill`, stop a working, blocked or unreadable session anyway (its in-flight work is lost, and the status is not even read). |
+| `--pin` | Pin a session, so the two automatic reapers leave it alone: **Kill inactive** (sessions idle past `CLEANUP_THRESHOLD_SECONDS`) skips it, and the rotation reaper leaves a pinned source alone instead of archiving it. A manual `--kill`, **Kill session** or **Archive session** still acts on it, and that removes the pin with the row. The target is `--session TARGET` (name or conversation id), or the calling session when the flag is used inside one; prints `pinned NAME`. With `--json`, prints the host reply. Cannot be combined with any other action. |
+| `--unpin` | Remove a pin; same target rules and output (`unpinned NAME`). The next reap pass continues where it left off. |
 | `--set-name NAME` | The dashboard name for a session, the same one the Rename button sets. With a launch or resume (`--workdir DIR`, or `--resume ID`) it names the session that call starts or reuses, so it works for new and existing sessions alike. With `--session TARGET` it renames that session instead. A blank name is refused, and so is one over 120 characters. The name is applied after the launch, so a refused launch is not renamed. |
 | `--session TARGET` | With `--set-name` and no prompt, rename this tracked session, by name or conversation id, without sending it anything. Refused with a prompt, `--resume`, or any other action. Only sessions Sessioneer tracks can be renamed this way: an archived conversation has no row to name, so `--resume ID --set-name NAME` brings it back first. |
 | `--list` | List headless sessions as tab-separated name, status, conversation id, directory and tags (the last column is comma-separated and empty when there are no tags). |

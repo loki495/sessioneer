@@ -815,7 +815,12 @@ class UiController extends Controller
         $result = AgentClient::agent_call(['action' => 'cleanup']);
         $killed = $result['killed'] ?? [];
         $failed = $result['failed'] ?? [];
+        $kept = $result['kept'] ?? [];
         $message = count($killed) > 0 ? 'Killed: ' . implode(', ', $killed) : 'No sessions inactive for more than 12h';
+
+        if (!empty($kept)) {
+            $message .= ' (kept pinned: ' . implode(', ', $kept) . ')';
+        }
 
         if (!empty($failed)) {
             $message .= ' (failed to kill: ' . implode(', ', $failed) . ')';

@@ -165,6 +165,9 @@ code, pre { font-family: var(--mono); }
 }
 .ui-icon-btn::-webkit-details-marker { display: none; }
 .ui-star.is-on { color: #f59e0b; }
+.ui-pin.is-on { color: #38bdf8; }
+.ui-pin-glyph { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ui-pin.is-on .ui-pin-glyph { fill: currentColor; }
 .ui-link-btn { background: none; border: 0; color: var(--accent); font-weight: 600; padding: 6px 0 6px 12px; }
 .ui-pill-link {
   padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px;

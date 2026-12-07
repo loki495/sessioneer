@@ -1420,9 +1420,17 @@ try {
         $createdSessions = array_values(array_diff($createdSessions, [$agName]));
     }
 
-    // --- cleanup respects the (short, test-only) inactivity threshold ---
+    // --- cleanup respects the (short, test-only) inactivity threshold, and a pinned
+    // session is not reaped by it - only an unpin (or a manual Kill) lets it go ---
     $created = create_and_track(Config::www_root() . '/project-b', $createdSessions);
-    assert_true($created['ok'], 'cleanup setup: session created');
+    // Session names carry whole seconds, so two creations in the same second would collide.
+    sleep(1);
+    $pinned = create_and_track(Config::www_root() . '/project-b', $createdSessions);
+    assert_true($created['ok'] && $pinned['ok'], 'cleanup setup: two sessions created');
+    assert_true(
+        $pinned['name'] !== null && SidecarStore::set_pinned($pinned['name'], true),
+        'cleanup setup: the second session is pinned'
+    );
 
     sleep(Config::cleanup_threshold_seconds() + 1);
 
@@ -1432,8 +1440,28 @@ try {
         $created['name'] !== null && in_array($created['name'], $result['killed'] ?? [], true),
         'cleanup: killed the inactive session'
     );
+    assert_true(
+        $pinned['name'] !== null && in_array($pinned['name'], $result['kept'] ?? [], true),
+        'cleanup: reported the idle pinned session as kept'
+    );
+    assert_true(
+        $pinned['name'] !== null && !in_array($pinned['name'], $result['killed'] ?? [], true),
+        'cleanup: never killed the pinned session'
+    );
+    assert_true($pinned['name'] !== null && find_session($pinned['name']) !== null, 'cleanup: the pinned session is still tracked');
     if ($created['name'] !== null) {
         $createdSessions = array_values(array_diff($createdSessions, [$created['name']]));
+    }
+
+    SidecarStore::set_pinned((string)$pinned['name'], false);
+    sleep(Config::cleanup_threshold_seconds() + 1);
+    $again = SessionLifecycleService::cleanup_inactive_sessions();
+    assert_true(
+        $pinned['name'] !== null && in_array($pinned['name'], $again['killed'] ?? [], true),
+        'cleanup: after unpinning, the same idle session is killed'
+    );
+    if ($pinned['name'] !== null) {
+        $createdSessions = array_values(array_diff($createdSessions, [$pinned['name']]));
     }
 
     // --- bare processes: a plain (non-tmux) fake claude process must show

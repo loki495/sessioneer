@@ -32,6 +32,7 @@ Both are opened with WAL mode by one connection per request; the schemas live in
 | `title` | a title the agent or a sync supplied |
 | `rotated_from`, `rotated_to` | set when a session started as another's receiver, and on the source that rotated to it; both stay empty for a session that never rotated |
 | `rotation_closed_at` | set on a source when the `sessioneer-flow-reap` timer (`host-agent/flow_reap.php`, every 30 seconds; `install.sh` enables it when `SESSIONEER_CLAIMS_CMD` is set in `.env`) has archived it or found it or its receiver gone, or `--replaces` or a rotate attempted it right away with the same result; a new link for the source clears it; NULL means the reaper still visits it |
+| `pinned` | set while the session is pinned (`sessioneer --pin`, the pin toggle on a session card or in the session details sheet). A pinned session is exempt from the two automatic reapers - **Kill inactive** skips it and reports it as kept, and the rotation reaper leaves a pinned source alone (`waiting`, "the source is pinned") - while **Kill session**, **Archive session** and `--kill` still act on it. Unpinning lets the next pass continue, and killing or archiving removes the pin with the row |
 
 **`session_status`** - one row per tracked session, its live state: `status` (`idle`, `working`, `blocked`), `blocked_json` (the pending prompt), `mode`, `model`, `last_message`, `last_turn_error`, `token_usage_json`, `updated_at`.
 
@@ -74,7 +75,7 @@ A throttled listing cache (`$CACHE_DIR/session_list.json`, about 0.9 s) coalesce
 
 Three scans that change slowly have their own `$CACHE_DIR/cache-*.json` entries (`JsonCacheStore`): the Claude transcript listing and each Codex thread listing (30 and 55 seconds), and the archived list itself (20 seconds, keyed by the tracked conversation ids and the transcript file names, so a session that starts or stops or a new transcript is always a miss rather than a stale row). Entries older than an hour are dropped on the next write, which keeps the tmpfs cache directory bounded when the archived list's key changes as sessions come and go. They only make repeated user-triggered views cheap; the dashboard poll never reads them.
 
-**Kill inactive** removes sessions idle for longer than `CLEANUP_THRESHOLD_SECONDS` (default 12 hours).
+**Kill inactive** removes sessions idle for longer than `CLEANUP_THRESHOLD_SECONDS` (default 12 hours), except pinned sessions, which it reports as kept. A manual Kill still stops them.
 
 ## Headless Claude sessions
 

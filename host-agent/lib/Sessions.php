@@ -106,6 +106,14 @@ function dispatch_action(array $request): array
             : ['ok' => false, 'message' => 'Session not found'];
     }
 
+    if ($action === 'pin_session') {
+        $session = (string)($request['session'] ?? '');
+
+        return $session !== '' && SidecarStore::set_pinned($session, (bool)($request['pinned'] ?? false))
+            ? ['ok' => true, 'pinned' => (bool)($request['pinned'] ?? false)]
+            : ['ok' => false, 'message' => 'Session not found'];
+    }
+
     if ($action === 'waiting_on_set') {
         return sessioneer_waiting_on_set((string)($request['session'] ?? ''), $request['targets'] ?? null);
     }
@@ -302,8 +310,8 @@ function sessioneer_with_detail_hierarchy(array $detail, string $session): array
 }
 
 /**
- * Marks starred rows and orders the list: starred first, then blocked, working, idle, each newest
- * activity first. usort is stable, so equal rows keep the incoming order.
+ * Marks starred and pinned rows and orders the list: pinned first, then starred, then blocked,
+ * working, idle, each newest activity first. usort is stable, so equal rows keep the incoming order.
  *
  * @param array<string, mixed> $result
  * @return array<string, mixed>
@@ -315,15 +323,17 @@ function sessioneer_with_stars(array $result): array
     }
 
     $stars = SidecarStore::starred_names();
+    $pins = SidecarStore::pinned_names();
     $tier = static fn(array $r): int => (!empty($r['blocked_reason']) || ($r['status'] ?? '') === 'blocked') ? 0 : ((!empty($r['working']) || ($r['status'] ?? '') === 'working') ? 1 : 2);
 
     foreach ($result['sessions'] as &$row) {
         $row['starred'] = isset($stars[$row['name'] ?? '']);
+        $row['pinned'] = isset($pins[$row['name'] ?? '']);
     }
     unset($row);
 
-    usort($result['sessions'], fn(array $a, array $b) => [(int)!$a['starred'], $tier($a), -(int)($a['activity'] ?? 0)]
-        <=> [(int)!$b['starred'], $tier($b), -(int)($b['activity'] ?? 0)]);
+    usort($result['sessions'], fn(array $a, array $b) => [(int)!$a['pinned'], (int)!$a['starred'], $tier($a), -(int)($a['activity'] ?? 0)]
+        <=> [(int)!$b['pinned'], (int)!$b['starred'], $tier($b), -(int)($b['activity'] ?? 0)]);
 
     return $result;
 }
@@ -364,6 +374,7 @@ function sessioneer_with_detail_extras(array $detail, string $session): array
     }
 
     $detail['starred'] = isset(SidecarStore::starred_names()[$session]);
+    $detail['pinned'] = isset(SidecarStore::pinned_names()[$session]);
     $detail['resume_command'] = sessioneer_resume_command($detail);
 
     return $detail;

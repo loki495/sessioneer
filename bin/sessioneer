@@ -32,6 +32,8 @@ function usage(): string
       New session:       sessioneer --workdir DIR "do the thing"
       Resume / reuse:    sessioneer --resume CONVERSATION_ID ["next message"]
       Stop a session:    sessioneer --kill NAME_OR_CONVERSATION_ID [--force]
+      Pin a session:     sessioneer --pin [--session TARGET]
+      Unpin a session:   sessioneer --unpin [--session TARGET]
       List sessions:     sessioneer --list [--json]
       Show a session:    sessioneer --show TARGET [--history N] [--json]
       Answer a prompt:   sessioneer --answer TARGET --option N [--text "..."] [--expect LABEL] [--expect-request ID]
@@ -119,6 +121,11 @@ function usage(): string
                         (archived). Refuses a working or blocked session unless
                         --force.
       --force           with --kill, stop a working or blocked session anyway
+      --pin             exempt a session from automatic reaping - the 12h idle
+                        cleanup and the rotation reaper - so it survives
+                        unattended time; default target is the calling session,
+                        --session TARGET picks another
+      --unpin           remove the pin again
       --list            list headless sessions: name, status, conversation id,
                         directory
       --show TARGET     print a tracked session (name or conversation id): status,
@@ -414,7 +421,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -550,6 +557,21 @@ if (isset($opts['tag'])) {
         if (isset($opts[$other])) fail('--tag cannot be combined with --' . $other);
     }
     if (!isset($opts['list']) && !isset($opts['peers']) && !isset($opts['spawned']) && count($tagValues) > \HostAgent\Services\TagService::MAX_TAGS) fail('A session may have at most ' . \HostAgent\Services\TagService::MAX_TAGS . ' tags');
+}
+
+$pinOps = array_values(array_filter(['pin', 'unpin'], static fn (string $key): bool => isset($opts[$key])));
+if ($pinOps !== []) {
+    if (count($pinOps) !== 1 || $prompt !== '') fail('A pin edit needs one of --pin or --unpin and no prompt');
+    foreach (array_keys($opts) as $key) {
+        if (!in_array($key, [$pinOps[0], 'session', 'json'], true)) fail('A pin edit cannot be combined with --' . $key);
+    }
+    $session = $opt('session') ?? $self;
+    if ($session === null) fail('A pin edit needs --session TARGET or a calling session');
+    $reply = AgentClient::agent_call(['action' => 'pin_session', 'session' => $session, 'pinned' => $pinOps[0] === 'pin']);
+    if (isset($opts['json'])) echo json_encode($reply, JSON_UNESCAPED_SLASHES), "\n";
+    if (($reply['ok'] ?? false) !== true) fail((string)($reply['error'] ?? $reply['message'] ?? 'Pin edit failed'));
+    if (!isset($opts['json'])) echo $pinOps[0] === 'pin' ? "pinned {$session}\n" : "unpinned {$session}\n";
+    exit(0);
 }
 
 $awayActions = array_values(array_filter(['away', 'back', 'digest'], static fn (string $c): bool => isset($opts[$c])));

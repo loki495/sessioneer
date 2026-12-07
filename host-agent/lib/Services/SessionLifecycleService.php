@@ -379,16 +379,26 @@ class SessionLifecycleService
     }
 
     /**
-     * @return array{ok:bool, killed:string[], failed:string[]}
+     * Kills tracked sessions idle past the threshold, except pinned ones: a pin means
+     * automatic reaping leaves the session alone, while Kill and Archive still act on it.
+     *
+     * @return array{ok:bool, killed:string[], failed:string[], kept:string[]}
      */
     public static function cleanup_inactive_sessions(): array
     {
         $now = time();
         $killed = [];
         $failed = [];
+        $kept = [];
+        $pinned = SidecarStore::pinned_names();
 
         foreach (TmuxService::list_tracked_tmux_sessions() as $session) {
             if (($now - $session['activity']) <= Config::cleanup_threshold_seconds()) {
+                continue;
+            }
+
+            if (isset($pinned[$session['name']])) {
+                $kept[] = $session['name'];
                 continue;
             }
 
@@ -402,7 +412,7 @@ class SessionLifecycleService
             }
         }
 
-        return ['ok' => empty($failed), 'killed' => $killed, 'failed' => $failed];
+        return ['ok' => empty($failed), 'killed' => $killed, 'failed' => $failed, 'kept' => $kept];
     }
 
     /**

@@ -457,6 +457,7 @@ class UiView extends View
             'pendingWake' => is_array($s['pending_wake'] ?? null) ? $s['pending_wake'] : null,
             'parentSessionId' => $s['parent_session_id'] ?? null,
             'starred' => !empty($s['starred']),
+            'pinned' => !empty($s['pinned']),
             'quotaOut' => (($s['quota_exhausted'] ?? null) === true),
             'workdir' => $s['workdir'] ?? null,
             'relativeTime' => self::relative_time((int)($s['activity'] ?? time())),
