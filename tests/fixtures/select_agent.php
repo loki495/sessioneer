@@ -105,7 +105,7 @@ if (is_array($forced)) {
         $row = $rows[$name] ?? null;
         $id = is_string($row['agent_session_id'] ?? null) ? $row['agent_session_id'] : '';
 
-        return ['session' => $name, 'title' => (string)($row['title'] ?? $name), 'conversation' => $id, 'eligible' => $row !== null && $id !== '', 'reason' => $row === null ? 'gone' : ($id === '' ? 'no_conversation' : null)];
+        return ['session' => $name, 'title' => (string)($row['title'] ?? $name), 'conversation' => $id, 'eligible' => $row !== null && $id !== '', 'reason' => $row === null ? 'gone' : ($id === '' ? 'no_conversation' : null), 'reset' => $row['test_reset'] ?? null];
     };
     $response = $state['wake_check_reply'] ?? ['ok' => true, 'rows' => array_map($wakeCheck, array_values(array_unique(array_map('strval', (array)($request['sessions'] ?? [])))))];
 } elseif ($action === 'bulk_wake_schedule') {
