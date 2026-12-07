@@ -282,6 +282,21 @@ class SessionControl
         return SessionWakeService::cancel(self::job_number($request));
     }
 
+    /**
+     * Refused from a session for the same reason as wake(): the new prompt arrives as the user's own.
+     *
+     * @param array<string, mixed> $request
+     * @return array<string, mixed>
+     */
+    public static function wake_edit(array $request): array
+    {
+        if (self::from_session($request)) {
+            return ['ok' => false, 'message' => 'A session cannot edit a wake-up: its prompt arrives as the user\'s own'];
+        }
+
+        return SessionWakeService::edit(self::job_number($request), (int)($request['at'] ?? 0), (string)($request['message'] ?? ''));
+    }
+
     /** @param array<string, mixed> $request */
     private static function job_number(array $request): int
     {

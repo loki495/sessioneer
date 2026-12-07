@@ -155,6 +155,9 @@ try {
     assert_contains('>Old archived chat</a> <span class="ui-muted ui-small ui-wake-name">…conv-15</span>', $html, 'row 15: an archived session shows its title and the short conversation id');
     assert_contains('href="/archived-session?agent_session_id=conv-15"', $html, 'row 15: with no session the link goes to the archived page for the conversation');
     assert_contains('<p class="ui-wake-preview">scheduled later</p>', $html, 'row 11: the preview paragraph');
+    assert_contains('Claude Code · Sonnet · <code class="ui-wake-cwd">/tmp/p</code>', $html, 'row 11: agent, model and folder');
+    assert_contains('data-wake-edit="11"', $html, 'row 11: the Edit button');
+    assert_true(!str_contains($html, 'data-wake-edit="12"'), 'a running row cannot be edited');
     assert_contains('<button type="button" class="ui-btn ui-btn-quiet" data-wake-show="11">Show full prompt</button>', $html, 'row 11: the Show full prompt button');
     assert_equal(3, substr_count($html, '<pre class="ui-wake-full" hidden></pre>'), 'every row has an empty hidden pre for the full prompt');
     assert_equal(3, substr_count($html, 'class="ui-wake"'), 'three rows');

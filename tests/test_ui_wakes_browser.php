@@ -133,6 +133,21 @@ try {
         assert_equal(false, cdp_evaluate($page, "document.querySelector('[data-wake-job=\"11\"] pre.ui-wake-full').hidden"), 'shows it again');
         assert_equal($showsBefore + 1, uiw_count($log, 'launch_wake_show', 11), 'the prompt was fetched once, not on every toggle');
 
+        echo "Edit\n";
+        assert_true(cdp_click($page, '[data-wake-job="11"] [data-wake-edit]'), 'the user clicks Edit');
+        assert_true(uiw_wait($page, "!document.querySelector('[data-wake-job=\"11\"] form.ui-wake-edit').hidden"), 'the form opens');
+        assert_equal($hostilePrompt, cdp_evaluate($page, "document.querySelector('[data-wake-job=\"11\"] form.ui-wake-edit textarea').value"), 'with the full prompt');
+        assert_equal(1794756611 - 1794756611 % 60, cdp_evaluate($page, "new Date(document.querySelector('[data-wake-job=\"11\"] form.ui-wake-edit input').value).getTime() / 1000"), 'and the current time');
+        cdp_evaluate($page, "document.querySelector('[data-wake-job=\"11\"] form.ui-wake-edit textarea').value = 'changed'; document.dispatchEvent(new Event('visibilitychange'))");
+        usleep(500000);
+        assert_equal('changed', cdp_evaluate($page, "document.querySelector('[data-wake-job=\"11\"] form.ui-wake-edit textarea').value"), 'a list reload keeps unsaved typing');
+        $listsBefore = uiw_count($log, 'launch_wake_list');
+        assert_true(cdp_click($page, '[data-wake-job="11"] form.ui-wake-edit [type="submit"]'), 'the user saves');
+        assert_true(uiw_wait_more($log, 'launch_wake_list', $listsBefore), 'the list is fetched again');
+        $edits = array_values(array_filter(uiw_requests($log), static fn (array $r): bool => ($r['action'] ?? '') === 'launch_wake_edit'));
+        assert_equal([['action' => 'launch_wake_edit', 'job' => 11, 'at' => 1794756611 - 1794756611 % 60, 'message' => 'changed']], $edits, 'one edit with the job, time and prompt');
+        assert_true(uiw_wait($page, "document.querySelector('[data-wake-job=\"11\"] form.ui-wake-edit').hidden"), 'the form is closed');
+
         echo "Cancel: the confirm text, and refusing it\n";
         cdp_evaluate($page, <<<'JS'
         window.__confirms = [];

@@ -19,7 +19,7 @@ const WAKE_HOSTILE_PROMPT = "<script>alert(1)</script>\n\" onmouseover=\"alert(2
 /** @return array<string, mixed> */
 function wake_row(int $job, string $state, ?string $session, string $preview, ?string $title = null): array
 {
-    return ['job' => $job, 'at' => 1794756600 + $job, 'at_local' => '2026-11-15 10:30 EST', 'state' => $state, 'agent' => 'claude', 'agent_session_id' => 'conv-' . $job,
+    return ['job' => $job, 'at' => 1794756600 + $job, 'at_local' => '2026-11-15 10:30 EST', 'state' => $state, 'agent' => 'claude', 'agent_label' => 'Claude Code', 'model' => 'Sonnet', 'agent_session_id' => 'conv-' . $job,
         'workdir' => '/tmp/p', 'profile' => null, 'session' => $session, 'title' => $title, 'prompt_preview' => $preview, 'prompt_length' => 99];
 }
 
@@ -54,6 +54,13 @@ if ($action === 'launch_wake_show') {
         is_int($job) && $job > 0 => ['ok' => false, 'gone' => true, 'message' => "Wake-up {$job} no longer exists: it already ran or was cancelled"],
         default => ['ok' => false, 'message' => 'Needs an at job number'],
     });
+    exit;
+}
+
+if ($action === 'launch_wake_edit') {
+    echo json_encode(($request['job'] ?? null) === 11
+        ? ['ok' => true, 'job' => 40, 'message' => 'Wake-up moved to 2026-11-16 09:00 EST (at job 40)']
+        : ['ok' => false, 'message' => 'Pick a time in a later minute than now']);
     exit;
 }
 

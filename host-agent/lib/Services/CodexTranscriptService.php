@@ -51,6 +51,47 @@ class CodexTranscriptService
     }
 
     /**
+     * The model on the newest `turn_context` of the thread's rollout file. Only the last and then the first
+     * megabyte are read, so a poll never loads a whole long rollout.
+     */
+    public static function find_latest_model(string $threadId): ?string
+    {
+        if (preg_match('/^[A-Za-z0-9_-]+$/', $threadId) !== 1) {
+            return null;
+        }
+
+        $root = Config::home_root() . '/.codex/';
+        $paths = array_merge(
+            glob($root . 'sessions/*/*/*/rollout-*-' . $threadId . '.jsonl') ?: [],
+            glob($root . 'archived_sessions/rollout-*-' . $threadId . '.jsonl') ?: []
+        );
+
+        if ($paths === []) {
+            return null;
+        }
+
+        $size = (int)@filesize($paths[0]);
+
+        foreach ([max(0, $size - 1048576), 0] as $offset) {
+            $model = null;
+
+            foreach (explode("\n", (string)@file_get_contents($paths[0], false, null, $offset, 1048576)) as $line) {
+                $event = str_contains($line, '"turn_context"') ? json_decode($line, true) : null;
+
+                if (($event['type'] ?? null) === 'turn_context' && is_string($event['payload']['model'] ?? null)) {
+                    $model = $event['payload']['model'];
+                }
+            }
+
+            if ($model !== null) {
+                return $model;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Reads Codex's own archived rollout index. app-server 0.150 can move a
      * rollout here while omitting it from thread/list(archived=true), so the
      * directory is the durable source of truth for explicit archives.

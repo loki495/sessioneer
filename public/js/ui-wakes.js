@@ -1,6 +1,6 @@
 /* Sessioneer wake-up rows, shared by the dashboard fold and the session info sheet.
-   The server renders the rows (UiView::wakes_html); this wires their times, "Show full prompt"
-   and Cancel. Plain ES5 (see CLAUDE.md). */
+   The server renders the rows (UiView::wakes_html); this wires their times, "Show full prompt",
+   Edit and Cancel. Plain ES5 (see CLAUDE.md). */
 (function () {
   'use strict';
 
@@ -18,13 +18,39 @@
     }
   }
 
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function localInput(t) {
+    return t.getFullYear() + '-' + pad2(t.getMonth() + 1) + '-' + pad2(t.getDate()) + 'T' + pad2(t.getHours()) + ':' + pad2(t.getMinutes());
+  }
+
+  // A reload replaces the rows, so callers leave the list alone while a form holds unsaved typing.
+  function editing(root) { return !!root.querySelector('form.ui-wake-edit:not([hidden])'); }
+
+  function openEdit(row, button, opts) {
+    var form = row.querySelector('form.ui-wake-edit');
+    if (!form.hidden) { form.hidden = true; return; }
+    button.disabled = true;
+    opts.getJson('/wakes?job=' + encodeURIComponent(button.getAttribute('data-wake-edit'))).then(function (res) {
+      button.disabled = false;
+      if (!res || !res.ok) { opts.toast((res && res.message) || 'Could not load the prompt', true); return; }
+      form.elements.at.value = localInput(new Date(Number(row.querySelector('time[data-at]').getAttribute('data-at')) * 1000));
+      form.elements.text.value = res.prompt;
+      form.hidden = false;
+    }).catch(function () { button.disabled = false; opts.toast('Network error', true); });
+  }
+
   // opts: toast(message, bad), getJson(url), post(url, params), refresh() to reload the list.
   function attach(root, opts) {
     root.addEventListener('click', function (e) {
       var show = closest(e.target, '[data-wake-show]');
       var cancel = closest(e.target, '[data-wake-cancel]');
+      var edit = closest(e.target, '[data-wake-edit]');
+      var close = closest(e.target, '[data-wake-edit-close]');
       var row = closest(e.target, '.ui-wake');
-      if (!row || (!show && !cancel)) { return; }
+      if (!row || (!show && !cancel && !edit && !close)) { return; }
+      if (edit) { openEdit(row, edit, opts); return; }
+      if (close) { row.querySelector('form.ui-wake-edit').hidden = true; return; }
 
       if (show) {
         var pre = row.querySelector('pre.ui-wake-full');
@@ -52,7 +78,27 @@
         opts.refresh();
       }).catch(function () { cancel.disabled = false; opts.toast('Network error', true); });
     });
+
+    root.addEventListener('submit', function (e) {
+      var form = closest(e.target, 'form.ui-wake-edit');
+      if (!form) { return; }
+      e.preventDefault();
+      var when = new Date(form.elements.at.value).getTime();
+      if (!isFinite(when)) { opts.toast('Pick a time', true); return; }
+      var save = form.querySelector('[type="submit"]');
+      save.disabled = true;
+      opts.post('/action', {
+        action: 'wake_edit',
+        job: closest(form, '.ui-wake').getAttribute('data-wake-job'),
+        at: String(Math.floor(when / 1000)),
+        text: form.elements.text.value
+      }).then(function (res) {
+        save.disabled = false;
+        opts.toast(res.message || (res.ok ? 'Saved' : 'Failed'), !res.ok);
+        if (res.ok) { form.hidden = true; opts.refresh(); }
+      }).catch(function () { save.disabled = false; opts.toast('Network error', true); });
+    });
   }
 
-  window.UiWakes = { attach: attach, localize: localize };
+  window.UiWakes = { attach: attach, localize: localize, editing: editing };
 }());

@@ -375,6 +375,12 @@ class UiView extends View
                 'sessionLabel' => $conversation === '' ? 'New session' : ($session ?? ('…' . substr($conversation, -8))),
                 'title' => isset($w['title']) && $w['title'] !== '' ? (string)$w['title'] : null,
                 'preview' => (string)($w['prompt_preview'] ?? ''),
+                'details' => array_values(array_filter([
+                    (string)($w['agent_label'] ?? $w['agent'] ?? ''),
+                    (string)($w['profile'] ?? ''),
+                    (string)($w['model'] ?? ''),
+                ], static fn (string $part): bool => $part !== '')),
+                'workdir' => (string)($w['workdir'] ?? ''),
             ]);
         }
 
