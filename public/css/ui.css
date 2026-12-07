@@ -168,6 +168,15 @@ code, pre { font-family: var(--mono); }
 .ui-pin.is-on { color: #38bdf8; }
 .ui-pin-glyph { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .ui-pin.is-on .ui-pin-glyph { fill: currentColor; }
+.sess-offline {
+  position: fixed; z-index: 300; left: 50%; transform: translateX(-50%);
+  top: calc(env(safe-area-inset-top) + 8px);
+  max-width: min(92vw, 30rem); padding: 6px 12px; border-radius: 999px;
+  font-size: 0.8rem; font-weight: 600; color: #78350f;
+  background: #fde68a; border: 1px solid #f59e0b;
+  box-shadow: 0 4px 12px rgba(2, 6, 23, 0.25);
+}
+:root[data-theme="dark"] .sess-offline { color: #fde68a; background: #422006; border-color: #a16207; }
 .ui-link-btn { background: none; border: 0; color: var(--accent); font-weight: 600; padding: 6px 0 6px 12px; }
 .ui-pill-link {
   padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px;

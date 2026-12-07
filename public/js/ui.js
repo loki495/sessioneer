@@ -464,7 +464,17 @@
     inFlight = true;
     var awayGeneration = window.UiAway.generation();
     return fetch('/fragment', { credentials: 'same-origin' })
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (window.SessioneerOffline) {
+          if (r.headers.get('X-Sessioneer-Offline') === '1') {
+            window.SessioneerOffline.markOffline(r.headers.get('X-Sessioneer-Cached-At'));
+          } else {
+            window.SessioneerOffline.markOnline();
+          }
+        }
+
+        return r.json();
+      })
       .then(function (data) {
         inFlight = false;
         if (!data || !data.ok) { return; }
