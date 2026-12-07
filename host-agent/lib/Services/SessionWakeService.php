@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace HostAgent\Services;
 
+use HostAgent\Agents\AgentRegistry;
+use HostAgent\Stores\SessionStatusStore;
 use HostAgent\Stores\SidecarStore;
 
 /**
@@ -21,6 +23,8 @@ final class SessionWakeService
     private const MAX_INSPECTED = 200;
     private const OVERDUE_AFTER_SECONDS = 60;
     private const PREVIEW_CHARS = 160;
+    // The continuation prompts PromptBuilder writes; the only ones a fresh-start job is recognised by.
+    private const START_PROMPT = '/^Continue (?:from the handoff in Dibs task|Dibs plan) [0-9]+[ .]/';
     private const CHIP_CACHE_TTL_DEFAULT = 15;
     // One single-quoted shell word, the exact inverse of escapeshellarg().
     private const QUOTED = "/\\G'([^']*(?:'\\\\''[^']*)*)'/";
@@ -273,6 +277,63 @@ final class SessionWakeService
     }
 
     /**
+     * Changes a pending wake-up's time and prompt, keeping its agent, conversation, folder and account. `at`
+     * cannot change a job, so the replacement is queued first and the old job removed second: a failure never
+     * leaves the wake-up lost. When the old one cannot be removed (it just ran), the replacement is withdrawn.
+     *
+     * @return array{ok:bool, message:string, job?:int, at?:int, name?:string, gone?:bool}
+     */
+    public static function edit(int $job, int $when, string $prompt, ?int $now = null): array
+    {
+        $found = self::find($job);
+
+        if (!isset($found['wake'])) {
+            return ['ok' => false, 'message' => (string)($found['message'] ?? '')] + (isset($found['gone']) ? ['gone' => true] : []);
+        }
+
+        $wake = $found['wake'];
+        $prompt = trim($prompt);
+
+        if ($wake['state'] === 'running') {
+            return ['ok' => false, 'message' => "Wake-up {$job} is already running"];
+        }
+
+        $refusal = self::refuse_prompt_or_time($prompt, $when, $now ?? time());
+        $isStart = $wake['agent_session_id'] === '';
+
+        if ($refusal === null && $isStart && preg_match(self::START_PROMPT, $prompt) !== 1) {
+            $refusal = 'This wake-up starts a new session: keep the opening "Continue from the handoff in Dibs task N" or "Continue Dibs plan N"';
+        }
+
+        if ($refusal !== null) {
+            return ['ok' => false, 'message' => $refusal];
+        }
+
+        $workdir = (string)($wake['workdir'] ?? '');
+        $profile = (string)($wake['profile'] ?? '');
+        $created = self::create_job($when, $isStart
+            ? self::start_script($wake['agent'], $workdir, $profile, $prompt)
+            : self::script($wake['agent'], $wake['agent_session_id'], $workdir, $profile, $prompt));
+
+        if (!$created['ok']) {
+            return $created;
+        }
+
+        $removed = self::at(['-r', (string)$job]);
+
+        if ($removed['exit'] !== 0) {
+            $undone = self::at(['-r', (string)$created['job']]);
+            $reason = self::first_line($removed['stderr']);
+
+            return ['ok' => false, 'message' => $undone['exit'] === 0
+                ? "Could not replace wake-up {$job}, so nothing changed: {$reason}"
+                : "Could not replace wake-up {$job} ({$reason}), and the new job {$created['job']} is also still queued: cancel one of them"];
+        }
+
+        return ['name' => (string)($wake['session'] ?? ''), 'message' => str_replace('scheduled for', 'moved to', $created['message'])] + $created;
+    }
+
+    /**
      * The `at -l` rows as job, unix time and queue letter. `$timezone` is the zone `at` printed them in.
      *
      * @return list<array{job:int, at:int, queue:string}>
@@ -337,7 +398,7 @@ final class SessionWakeService
         $parsed = ['agent' => $rest[1], 'agent_session_id' => '', 'workdir' => null, 'profile' => null];
         $rest = self::take_options(array_slice($rest, 2), $parsed);
 
-        if (count($rest) !== 1 || preg_match('/^Continue (?:from the handoff in Dibs task|Dibs plan) [0-9]+[ .]/', $rest[0]) !== 1) {
+        if (count($rest) !== 1 || preg_match(self::START_PROMPT, $rest[0]) !== 1) {
             return null;
         }
 
@@ -596,6 +657,8 @@ final class SessionWakeService
             'at_local' => (new \DateTimeImmutable('@' . $row['at']))->setTimezone(new \DateTimeZone(self::system_timezone()))->format('Y-m-d H:i T'),
             'state' => $state,
             'agent' => $parsed['agent'],
+            'agent_label' => in_array($parsed['agent'], AgentRegistry::known_agent_ids(), true) ? AgentRegistry::get($parsed['agent'])->label() : $parsed['agent'],
+            'model' => self::model_label($parsed, $name),
             'agent_session_id' => $parsed['agent_session_id'],
             'workdir' => $parsed['workdir'],
             'profile' => $parsed['profile'],
@@ -604,6 +667,52 @@ final class SessionWakeService
             'prompt_preview' => $preview,
             'prompt_length' => mb_strlen($prompt),
         ] + ($isStart ? ['kind' => 'start'] : []) + ($includePrompt ? ['prompt' => $prompt] : []);
+    }
+
+    /**
+     * The model the woken conversation is on: a switch not yet in the transcript, then what the transcript
+     * or database records, then the launch choice. A fresh-start job passes no model, so it gets the default.
+     *
+     * @param array{agent:string, agent_session_id:string, profile:?string} $parsed
+     */
+    private static function model_label(array $parsed, ?string $name): ?string
+    {
+        $id = $parsed['agent_session_id'];
+
+        if ($id === '') {
+            return 'default model';
+        }
+
+        // Codex and OpenCode headless sessions are tracked under the conversation id itself.
+        $status = SessionStatusStore::read_status($name ?? $id);
+        $model = is_string($status['model'] ?? null) ? $status['model'] : null;
+
+        if ($model === null && $parsed['agent'] === 'claude') {
+            $path = TranscriptService::find_transcript_path($id, $parsed['profile']);
+            $model = $path !== null ? TranscriptService::find_latest_model($path) : null;
+        } elseif ($model === null && $parsed['agent'] === 'codex') {
+            $model = CodexTranscriptService::find_latest_model($id);
+        } elseif ($model === null && $parsed['agent'] === 'opencode') {
+            $model = OpenCodeTranscriptService::find_latest_model($id)['model'] ?? null;
+        }
+
+        $model ??= $name !== null ? (SidecarStore::read_sidecar($name)['model'] ?? null) : null;
+
+        if (!is_string($model) || $model === '') {
+            return null;
+        }
+
+        if ($model === 'default') {
+            return 'default model';
+        }
+
+        if ($parsed['agent'] !== 'claude') {
+            return $model;
+        }
+
+        $key = SelectableModel::family_from_raw_model($model) ?? $model;
+
+        return ClaudeModelCatalog::labels()[$key] ?? ucfirst($key);
     }
 
     /** The decoded word at `$pos` (which moves past it), or null when none starts there or it is not UTF-8. */

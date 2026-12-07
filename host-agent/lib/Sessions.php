@@ -821,6 +821,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'launch_wake_show':
             return SessionControl::wake_show($request);
 
+        case 'launch_wake_edit':
+            return SessionControl::wake_edit($request);
+
         case 'launch_wake_cancel':
             return SessionControl::wake_cancel($request);
 

@@ -307,6 +307,21 @@ class UiController extends Controller
             : $this->agent_plain(['action' => 'launch_wake_cancel', 'job' => $job]);
     }
 
+    /** @return array<string, mixed> */
+    private function wake_edit(): array
+    {
+        $job = self::wake_job($_POST['job'] ?? null);
+
+        return $job === null
+            ? ['ok' => false, 'message' => 'Needs an at job number']
+            : $this->agent_plain([
+                'action' => 'launch_wake_edit',
+                'job' => $job,
+                'at' => (int)($_POST['at'] ?? 0),
+                'message' => (string)($_POST['text'] ?? ''),
+            ]);
+    }
+
     /**
      * Lazy, like the classic one: a full transcript-directory scan is not
      * worth doing on every poll. A page at a time (100 rows) with the agent,
@@ -388,6 +403,7 @@ class UiController extends Controller
                 'message' => (string)($_POST['text'] ?? ''),
             ]),
             'wake_cancel' => $this->wake_cancel(),
+            'wake_edit' => $this->wake_edit(),
             'away_set' => $this->away_set(),
             'away_clear' => $this->away_reply(AgentClient::agent_call(['action' => 'away_clear'])),
             'digest' => AgentClient::agent_call(['action' => 'digest']),

@@ -40,7 +40,7 @@ $act = static function (array $request): array {
 };
 $noLeak = static fn (array $reply): bool => !str_contains(json_encode($reply), 'hunter2') && !str_contains(json_encode($reply), 'atrun') && !str_contains(json_encode($reply), 'Execution directory');
 $epoch = static fn (string $local): int => wake_epoch($local);
-$wakeKeys = ['agent', 'agent_session_id', 'at', 'at_local', 'job', 'profile', 'prompt_length', 'prompt_preview', 'session', 'state', 'title', 'workdir'];
+$wakeKeys = ['agent', 'agent_label', 'agent_session_id', 'at', 'at_local', 'job', 'model', 'profile', 'prompt_length', 'prompt_preview', 'session', 'state', 'title', 'workdir'];
 $withPrompt = array_merge($wakeKeys, ['prompt']);
 sort($withPrompt);
 $hostile = "it's \"quoted\" \$HOME `date` \\ back\n--workdir";
@@ -190,6 +190,60 @@ try {
     $r = $act(['action' => 'launch_wake', 'target' => 'conv-w1', 'at' => time() + 7200, 'message' => 'continue', 'from' => 'claude-headless-w2']);
     assert_equal(false, $r['ok'] ?? null, 'scheduling from a tracked session is still refused');
     assert_contains('outside any session', (string)($r['message'] ?? ''), 'with the old reason');
+
+    echo "agent, model and launch_wake_edit\n";
+    $rig->reset();
+    SidecarStore::write_sidecar('claude-headless-w1', ['workdir' => '/tmp/proj', 'spawned_at' => 1, 'agent_session_id' => 'conv-w1', 'agent' => 'claude', 'profile' => 'work']);
+    HostAgent\Stores\SessionStatusStore::update_status('claude-headless-w1', ['model' => 'claude-opus-5-5']);
+    $rig->add(31, $future(1), WakeRig::body(SessionWakeService::script('claude', 'conv-w1', '/tmp/proj', 'work', 'old prompt')));
+    $rig->add(32, $future(1), WakeRig::body(SessionWakeService::start_script('claude', '/tmp/proj', 'work', 'Continue Dibs plan 7. Go')));
+    $rig->add(33, intdiv(time(), 60) * 60 - 120, WakeRig::body(SessionWakeService::script('claude', 'conv-w1', '', '', 'running')), '=');
+    $listed = array_column($act(['action' => 'launch_wake_list'])['wakes'] ?? [], null, 'job');
+    assert_equal('Claude Code', $listed[31]['agent_label'] ?? null, 'the agent label');
+    assert_contains('Opus', (string)($listed[31]['model'] ?? ''), 'the model the session is on');
+    assert_equal('default model', $listed[32]['model'] ?? null, 'a fresh-start job runs the default model');
+
+    putenv('HOME_ROOT=' . $rig->root);
+    mkdir($rig->root . '/.codex/sessions/2026/01/02', 0700, true);
+    file_put_contents($rig->root . '/.codex/sessions/2026/01/02/rollout-2026-01-02T03-04-05-thread-1.jsonl', '{"type":"turn_context","payload":{"model":"gpt-old"}}' . "\n" . '{"type":"turn_context","payload":{"model":"gpt-new"}}' . "\n");
+    assert_equal('gpt-new', HostAgent\Services\CodexTranscriptService::find_latest_model('thread-1'), 'a Codex conversation shows the newest model of its rollout');
+    assert_equal(null, HostAgent\Services\CodexTranscriptService::find_latest_model('*'), 'a glob character is never searched');
+    putenv('HOME_ROOT');
+
+    $when = $future(5);
+    $edit = ['action' => 'launch_wake_edit', 'job' => 31, 'at' => $when, 'message' => $hostile];
+    $r = $act($edit + ['from' => 'claude-headless-w1']);
+    assert_equal(false, $r['ok'] ?? null, 'a session cannot edit a wake-up');
+    $r = $act(['at' => time() - 60] + $edit);
+    assert_equal(false, $r['ok'] ?? null, 'a past time is refused');
+    $r = $act(['message' => '  '] + $edit);
+    assert_equal(false, $r['ok'] ?? null, 'an empty prompt is refused');
+    $r = $act(['job' => 33] + $edit);
+    assert_equal(false, $r['ok'] ?? null, 'a running wake-up is refused');
+    $r = $act(['job' => 32] + $edit);
+    assert_equal(false, $r['ok'] ?? null, 'a fresh-start job keeps its continuation opening');
+    assert_equal('', $rig->removed(), 'no refusal removed anything');
+
+    $r = $act($edit);
+    assert_equal(true, $r['ok'] ?? null, 'the edit succeeds');
+    assert_equal("31\n", $rig->removed(), 'the old job is removed');
+    $new = $act(['action' => 'launch_wake_show', 'job' => $r['job'] ?? 0])['wake'] ?? [];
+    assert_equal(
+        [$when, $hostile, 'claude', 'conv-w1', '/tmp/proj', 'work'],
+        [$new['at'] ?? null, $new['prompt'] ?? null, $new['agent'] ?? null, $new['agent_session_id'] ?? null, $new['workdir'] ?? null, $new['profile'] ?? null],
+        'the new job has the new time and prompt and keeps the rest'
+    );
+    $r = $act(['job' => 32, 'message' => 'Continue Dibs plan 7. Changed'] + $edit);
+    assert_equal(true, $r['ok'] ?? null, 'a fresh-start job can be edited');
+
+    touch($rig->dir . '/fail-r');
+    $before = count($act(['action' => 'launch_wake_list'])['wakes'] ?? []);
+    $r = $act(['job' => $r['job'] ?? 0, 'message' => 'Continue Dibs plan 7. Again'] + $edit);
+    assert_equal(false, $r['ok'] ?? null, 'a failed removal of the old job is reported');
+    assert_contains('also still queued', (string)($r['message'] ?? ''), 'and says so when the replacement cannot be withdrawn');
+    unlink($rig->dir . '/fail-r');
+    $r = $act(['job' => 31] + $edit);
+    assert_equal([false, true], [$r['ok'] ?? null, $r['gone'] ?? null], 'editing a vanished job is gone');
 
     echo "only flags reach at\n";
     foreach ($rig->calls() as $line) {

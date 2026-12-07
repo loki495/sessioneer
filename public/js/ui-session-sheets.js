@@ -413,7 +413,7 @@
     api.getJson('/wakes?' + api.qs({ session: session, compact: 1 })).then(function (res) {
       if (token !== wakeToken) { return; }
       renderWakeChip(res);
-      if (!box) { return; }
+      if (!box || window.UiWakes.editing(box)) { return; }
       if (res && res.ok) {
         box.innerHTML = res.wakes_html;
         window.UiWakes.localize(box);

@@ -422,6 +422,9 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 .ui-wake:first-child { border-top: 0; }
 .ui-wake-preview { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
 .ui-wake-full { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+.ui-wake-meta { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
+.ui-wake-edit { flex-basis: 100%; }
+.ui-wake-edit[hidden] { display: none; }
 .ui-wake-state-running { color: var(--working); }
 .ui-wake-state-overdue { color: var(--blocked); }
 .ui-chip-wake { white-space: nowrap; }

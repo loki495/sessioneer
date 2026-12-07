@@ -518,6 +518,7 @@
       if (!res.count) { fold.hidden = true; return; }
       fold.hidden = false;
       n.textContent = String(res.count);
+      if (window.UiWakes.editing(body)) { return; }
       body.innerHTML = res.wakes_html;
       window.UiWakes.localize(body);
     }).catch(function () { fail(''); });

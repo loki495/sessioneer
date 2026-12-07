@@ -260,7 +260,7 @@ try {
     $rig->add(18, $stampOf('2026-11-15 13:30:00'), null);
     $rig->add(19, $stampOf('2026-11-15 09:00:00'), $wakeBody($realNoSidecar));
     $rig->add(20, $stampOf('2026-11-15 10:30:00'), $wakeBody($other));
-    $wakeKeys = ['agent', 'agent_session_id', 'at', 'at_local', 'job', 'profile', 'prompt_length', 'prompt_preview', 'session', 'state', 'title', 'workdir'];
+    $wakeKeys = ['agent', 'agent_label', 'agent_session_id', 'at', 'at_local', 'job', 'model', 'profile', 'prompt_length', 'prompt_preview', 'session', 'state', 'title', 'workdir'];
 
     echo "list returns only Sessioneer wake jobs, sorted by time then job\n";
     $r = wk('list', null, false, $now);
