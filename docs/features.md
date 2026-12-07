@@ -484,6 +484,12 @@ deliberately narrow.
   automatic reapers: "Kill inactive" (`CLEANUP_THRESHOLD_SECONDS`, 12 hours) skips it and reports
   it as kept, and the rotation reaper leaves a pinned source alone instead of archiving it.
   Manual Kill, Archive and `--kill` still act, and removing the session removes the pin.
+- Offline reading: the service worker caches the pages and reads already visited (transcripts,
+  session detail, the list, opened files) and serves them when the server or Cloudflare Access is
+  unreachable, with an "Offline - saved N ago" pill; nothing expires on its own, and an installed
+  Home Screen app is exempt from Safari's 7-day cap on unvisited sites. The details sheet's
+  **Share as Markdown** exports the loaded messages to Notes or Files, which is the copy a cleared
+  cache cannot touch. Details in `docs/ui.md`, "Offline reading".
 - Renaming: the Rename action on a session card's menu (dashboard; the session page's details
   sheet too) asks for a name and stores it in the
   session's sidecar as

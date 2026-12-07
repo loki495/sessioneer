@@ -85,11 +85,136 @@
     }).then(parse);
   }
   function getJson(url, signal) {
-    return fetch(url, { credentials: 'same-origin', signal: signal }).then(parse);
+    return fetch(url, { credentials: 'same-origin', signal: signal }).then(function (response) {
+      if (window.SessioneerOffline) {
+        if (response.headers.get('X-Sessioneer-Offline') === '1') {
+          window.SessioneerOffline.markOffline(response.headers.get('X-Sessioneer-Cached-At'));
+        } else {
+          window.SessioneerOffline.markOnline();
+        }
+      }
+
+      return parse(response);
+    }, function (error) {
+      if (window.SessioneerOffline) { window.SessioneerOffline.markOffline(); }
+      throw error;
+    });
   }
   function qs(params) {
     return Object.keys(params).filter(function (k) { return params[k] !== null && params[k] !== undefined; })
       .map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
+  }
+
+  // ---- Markdown export (Share in the details sheet; the durable copy on iOS) ----
+  var MARKDOWN_LIMIT = 60000;
+  var BLOCK_LIMIT = 2000;
+
+  function mdCap(text, limit) {
+    var body = String(text == null ? '' : text);
+    return body.length > limit ? body.slice(0, limit) + '\n… (cut)' : body;
+  }
+
+  function mdFence(text, lang) {
+    var body = mdCap(text, BLOCK_LIMIT).replace(/\s+$/, '');
+    var fence = body.indexOf('```') === -1 ? '```' : '````';
+
+    return fence + (lang || '') + '\n' + body + '\n' + fence;
+  }
+
+  function mdBlock(block, entry) {
+    var text = block.text == null ? '' : String(block.text);
+
+    switch (block.kind) {
+      case 'text':
+        return text ? text.trim() : '';
+      case 'thinking':
+        return text ? '> Reasoning: ' + mdCap(text.replace(/\s+/g, ' ').trim(), 300) : '';
+      case 'plan':
+        return text ? '**Plan**\n\n' + text.trim() : '';
+      case 'tool_use':
+        var head = block.tool_name || 'Tool';
+        var where = block.file_path ? relativize(block.file_path, detail && detail.workdir) : '';
+        return '**' + head + '**' + (block.description ? ' - ' + block.description : '')
+          + (where ? ' `' + where + '`' : '') + '\n\n' + mdFence(text);
+      case 'tool_result':
+        var answered = parseAnswered(text);
+        if (answered) {
+          return answered.map(function (p) { return '**Q:** ' + p.q + '\n\n**A:** ' + p.a; }).join('\n\n');
+        }
+        return mdFence(block.agent_type != null ? text : prettyJson(text), block.agent_type != null ? '' : 'json');
+      case 'task_notification':
+        return '**Subagent' + (block.status ? ' ' + block.status : ' finished') + '**'
+          + (block.summary ? ': ' + block.summary : '') + (text ? '\n\n' + text.trim() : '');
+      case 'agent_message':
+        return '**Message from ' + (block.summary || 'another agent') + '**' + (text ? '\n\n' + text.trim() : '');
+      case 'question':
+        var lines = ['**Waiting on input:** ' + (block.question || block.text || 'question')];
+        (block.options || []).forEach(function (option) { lines.push(option.number + '. ' + option.label); });
+        if (block.answer) { lines.push('', '**Answered:** ' + block.answer); }
+        return lines.join('\n');
+      case 'image':
+        return '[image' + (block.image && block.image.media_type ? ': ' + block.image.media_type : '') + ']';
+      default:
+        return text ? text.trim() : '';
+    }
+  }
+
+  function sessionMarkdown() {
+    var d = detail || {};
+    var entries = Object.keys(loaded).map(function (line) { return loaded[line]; })
+      .sort(function (a, b) { return a.line - b.line; });
+    var out = ['# ' + (d.title || d.name || session), ''];
+
+    out.push('- Session: ' + session);
+    if (d.agent || d.runtime) { out.push('- Agent: ' + [d.agent, d.runtime].filter(Boolean).join(' / ')); }
+    if (d.workdir) { out.push('- Working directory: ' + d.workdir); }
+    if (d.agent_session_id) { out.push('- Conversation: ' + d.agent_session_id); }
+    out.push('- Exported: ' + new Date().toISOString());
+    out.push('- Messages in this copy: ' + entries.length);
+    out.push('');
+    out.push('---');
+    out.push('');
+
+    entries.forEach(function (entry) {
+      var when = entry.timestamp ? ' - ' + entry.timestamp : '';
+      var role = entry.role === 'user' ? 'User' : (entry.role === 'assistant' ? 'Assistant' : (entry.role || 'Message'));
+      out.push('## ' + role + when);
+      out.push('');
+      (entry.blocks || []).forEach(function (block) {
+        var part = mdBlock(block, entry);
+        if (part) { out.push(part); out.push(''); }
+      });
+      (entry.blocks || []).forEach(function (block) {
+        (block.attachments || []).forEach(function (a) { out.push('[' + (a.isImage ? 'image' : 'file') + ': ' + a.filename + ']'); });
+      });
+    });
+
+    if (T.hasMore) {
+      out.push('_Older messages were not loaded on this device; export again after loading them for a longer copy._');
+    }
+
+    var text = out.join('\n').trim() + '\n';
+    if (text.length > MARKDOWN_LIMIT) { text = text.slice(0, MARKDOWN_LIMIT) + '\n\n… (export truncated)\n'; }
+
+    return text;
+  }
+
+  // navigator.share has to be called from the tap itself, so the click handler calls
+  // this directly; a dismissed share sheet is not an error, and any other failure
+  // (no share target, a desktop browser) falls back to the clipboard.
+  function shareMarkdown() {
+    var text = sessionMarkdown();
+    var title = (detail && (detail.title || detail.name)) || session;
+
+    if (navigator.share) {
+      navigator.share({ title: title, text: text }).then(function () { toast('Shared'); }, function (error) {
+        if (error && error.name === 'AbortError') { return; }
+        copyText(text, 'Copied as Markdown');
+      });
+      return;
+    }
+
+    copyText(text, 'Copied as Markdown');
   }
 
   function copyText(text, doneMessage) {
@@ -125,6 +250,9 @@
   // ---- text of each copyable block, kept here instead of in the DOM ----
   var raws = [];
   function rawRef(text) { raws.push(String(text == null ? '' : text)); return raws.length - 1; }
+
+  // Transcript entries loaded on this device, by line, for the Markdown export.
+  var loaded = {};
 
   // ======================================================================
   // transcript rendering
@@ -391,6 +519,11 @@
   function renderEntries(entries, state, container) {
     var touched = [];
     entries.forEach(function (entry) {
+      // Kept for the Markdown export: what was actually loaded on this device, which
+      // is also what the offline cache can serve.
+      if (entry && typeof entry.line === 'number' && !loaded[entry.line]) {
+        loaded[entry.line] = entry;
+      }
       if (!groupable(entry)) {
         state.pendingCall = null;
         var el = renderEntry(entry);
@@ -470,6 +603,7 @@
     listEl.innerHTML = '';
     raws = [];
     pending = [];
+    loaded = {};
     tail = newTailState();
     T.newest = null; T.nextBefore = null; T.hasMore = false;
     gen++;
@@ -1575,6 +1709,7 @@
     session: session, csrf: function () { return csrf; }, esc: esc, toast: toast, post: post, getJson: getJson, qs: qs,
     copy: copyText, fileSize: fileSize, relTime: relTime, save: save, load: load, prefs: prefs, profileChip: profileChip,
     detail: function () { return detail; }, parseAnswered: parseAnswered, answerRows: answerRows, rememberAnswers: rememberAnswers,
+    markdown: sessionMarkdown, shareMarkdown: shareMarkdown,
     sizeFooter: function () { sizeFooter(); },
     pollNow: pollNow, schedule: schedule,
     jumpTo: function (line) { resetTranscript(); return loadFirstPage(line); },

@@ -189,3 +189,153 @@ self.addEventListener('notificationclick', function (event) {
 
   event.waitUntil(Promise.all(promises));
 });
+
+// --- Offline reading -------------------------------------------------------
+// The app is read over GET only, and the transcript arrives through /history
+// rather than the page HTML, so an offline reload needs those reads cached too,
+// not just the document. Reads are network-first: the server and Cloudflare
+// Access stay authoritative while reachable, and the last successful copy is
+// served when the request fails, times out, or comes back as an Access login
+// redirect from another origin. Every served copy carries the header it was
+// saved with, and the page shows that time in its offline banner.
+var READ_CACHE = 'sessioneer-read-v1';
+var STATIC_CACHE = 'sessioneer-static-v1';
+var READ_TIMEOUT_MS = 6000;
+var STATIC_TIMEOUT_MS = 3000;
+
+function isStaticAsset(url) {
+  return url.pathname.indexOf('/css/') === 0 || url.pathname.indexOf('/js/') === 0
+    || url.pathname.indexOf('/icons/') === 0 || url.pathname === '/manifest.json';
+}
+
+// Nothing cross-origin (Access and the push service are not ours to cache),
+// nothing under /api/ (the bearer-token Shortcuts API), and the one GET that
+// changes state instead of reading.
+var UNCACHEABLE_PATHS = ['/delete_uploaded_file.php'];
+
+function cacheable(url) {
+  return url.origin === self.location.origin && url.pathname.indexOf('/api/') !== 0
+    && UNCACHEABLE_PATHS.indexOf(url.pathname) === -1;
+}
+
+function stamped(response) {
+  var headers = new Headers(response.headers);
+  headers.set('X-Sessioneer-Cached-At', new Date().toUTCString());
+
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: headers });
+}
+
+// A fetch that gives up instead of letting a dead tunnel hold the page for
+// Safari's own timeout.
+function timedFetch(request, ms) {
+  return new Promise(function (resolve, reject) {
+    var settled = false;
+    var timer = setTimeout(function () {
+      if (!settled) {
+        settled = true;
+        reject(new Error('offline timeout'));
+      }
+    }, ms);
+
+    fetch(request).then(function (response) {
+      if (settled) { return; }
+      settled = true;
+      clearTimeout(timer);
+      resolve(response);
+    }, function (error) {
+      if (settled) { return; }
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+function tellClients(cachedAt) {
+  self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    list.forEach(function (client) {
+      client.postMessage({ type: 'sessioneer-offline', at: cachedAt || null });
+    });
+  }).catch(function () {});
+}
+
+function cachedCopy(request, cacheName) {
+  return caches.open(cacheName).then(function (cache) {
+    return cache.match(request);
+  }).then(function (hit) {
+    if (!hit) { return null; }
+    var headers = new Headers(hit.headers);
+    var cachedAt = headers.get('X-Sessioneer-Cached-At');
+    // The page reads this header to tell a served copy from a live answer.
+    headers.set('X-Sessioneer-Offline', '1');
+    tellClients(cachedAt);
+
+    return new Response(hit.body, { status: hit.status, statusText: hit.statusText, headers: headers });
+  });
+}
+
+function networkFirst(event, cacheName, ms) {
+  var request = event.request;
+
+  return timedFetch(request, ms).then(function (response) {
+    var crossOrigin = response.redirected && new URL(response.url).origin !== self.location.origin;
+    var broken = crossOrigin || response.status >= 500;
+
+    if (broken) {
+      return cachedCopy(request, cacheName).then(function (hit) { return hit || response; });
+    }
+    if (!response.ok) { return response; }
+
+    // Two independent clones: cache.put() consumes the body it is given, so the
+    // page needs its own copy or it receives a locked stream and renders nothing.
+    var forPage = stamped(response.clone());
+    var forCache = stamped(response.clone());
+    caches.open(cacheName).then(function (cache) { return cache.put(request, forCache); }).catch(function () {});
+
+    return forPage;
+  }, function () {
+    return cachedCopy(request, cacheName).then(function (hit) {
+      if (hit) { return hit; }
+      if (request.mode === 'navigate') {
+        return new Response(
+          '<!DOCTYPE html><meta name="viewport" content="width=device-width, initial-scale=1">'
+          + '<title>Sessioneer offline</title><body style="font:16px system-ui;padding:2rem">'
+          + '<h1>Not saved offline yet</h1><p>This page has not been read on this device while the server was reachable.</p>',
+          { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: false, offline: true, message: 'Offline and not saved on this device' }),
+        { status: 503, headers: { 'Content-Type': 'application/json' } });
+    });
+  });
+}
+
+self.addEventListener('fetch', function (event) {
+  var request = event.request;
+
+  if (request.method !== 'GET') { return; }
+
+  var url = new URL(request.url);
+
+  if (!cacheable(url)) { return; }
+
+  event.respondWith(networkFirst(event, isStaticAsset(url) ? STATIC_CACHE : READ_CACHE,
+    isStaticAsset(url) ? STATIC_TIMEOUT_MS : READ_TIMEOUT_MS));
+});
+
+self.addEventListener('activate', function (event) {
+  event.waitUntil(caches.keys().then(function (names) {
+    return Promise.all(names.filter(function (name) {
+      return name.indexOf('sessioneer-') === 0 && name !== READ_CACHE && name !== STATIC_CACHE;
+    }).map(function (name) { return caches.delete(name); }));
+  }).then(function () { return self.clients.claim(); }));
+});
+
+// The page asks for this from Settings ("Clear offline copies") and from a saved
+// session's Remove control: the read cache is the only thing holding content.
+self.addEventListener('message', function (event) {
+  if (event.data && event.data.type === 'sessioneer-clear-reads') {
+    event.waitUntil(caches.delete(READ_CACHE));
+  }
+});

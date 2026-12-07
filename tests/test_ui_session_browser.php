@@ -104,6 +104,20 @@ try {
         assert_true((int)cdp_evaluate($page, "document.querySelectorAll('details.sess-tool').length") >= 5, 'transcript: each tool call is its own details');
         assert_equal(0, cdp_evaluate($page, "document.querySelectorAll('details.sess-tool[open]').length"), 'transcript: tool calls start collapsed');
         assert_equal('Install dependencies', cdp_evaluate($page, "Array.prototype.slice.call(document.querySelectorAll('details.sess-tool')).pop().querySelector('summary b').textContent"), 'tool call: the description is the headline');
+
+        // --- share as Markdown: the export carries the loaded transcript, and the sheet button hands it to the share target ---
+        cdp_evaluate($page, "Object.defineProperty(navigator, 'share', { configurable: true, value: function (data) { window.__shared = data; return Promise.resolve(); } })");
+        cdp_evaluate($page, "document.querySelector('.sess-titlebtn').click()");
+        assert_true(uib_wait($page, "document.getElementById('sess-info').open"), 'markdown: the details sheet opens from the header');
+        assert_true(uib_wait($page, "!!document.querySelector('#sess-info-actions [data-info=\"markdown\"]')"), 'markdown: the details sheet offers Share as Markdown');
+        cdp_evaluate($page, "document.querySelector('#sess-info-actions [data-info=\"markdown\"]').click()");
+        assert_true(uib_wait($page, "!!window.__shared"), 'markdown: the share target receives the export');
+        assert_contains('# Fix the login redirect bug', (string)cdp_evaluate($page, "window.__shared.text"), 'markdown: the export is titled with the session');
+        assert_contains('## User', (string)cdp_evaluate($page, "window.__shared.text"), 'markdown: each role is a heading');
+        assert_contains('Bash(pwd)', (string)cdp_evaluate($page, "window.__shared.text"), 'markdown: tool calls travel as fenced code');
+        assert_contains('Messages in this copy', (string)cdp_evaluate($page, "window.__shared.text"), 'markdown: the copy says how many messages it holds');
+        assert_contains('- Working directory: /home/user/www/demo-project', (string)cdp_evaluate($page, "window.__shared.text"), 'markdown: the session facts are included');
+        cdp_evaluate($page, "document.getElementById('sess-info').close()");
         assert_equal('2026-01-01T12:01:15Z', cdp_evaluate($page, "Array.prototype.slice.call(document.querySelectorAll('details.sess-tool')).pop().querySelector('.sess-tool-time').title"), 'tool call: full timestamp is available on hover');
         assert_true((string)cdp_evaluate($page, "Array.prototype.slice.call(document.querySelectorAll('details.sess-tool')).pop().querySelector('.sess-tool-time').textContent") !== '', 'tool call: relative time appears while collapsed');
         if (getenv('SESSIONEER_UI_SCREENSHOTS') === '1') {

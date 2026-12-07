@@ -220,7 +220,8 @@
       + '<button type="button" class="ui-btn" data-info="rename">Rename</button>'
       + '<button type="button" class="ui-btn ui-btn-danger" data-info="kill">Kill</button>';
 
-    var actions = '<button type="button" class="ui-btn" data-info="tags">Edit tags</button>';
+    var actions = '<button type="button" class="ui-btn" data-info="tags">Edit tags</button>'
+      + '<button type="button" class="ui-btn" data-info="markdown">Share as Markdown</button>';
     if (d.agent_session_id) {
       var rotate = '<button type="button" class="ui-btn' + (continuation.action === 'rotate' ? ' ui-btn-primary' : '') + '" data-info="rotate-new"' + (continuationBusy ? ' disabled' : '') + '>Rotate session</button>';
       var takeover = '<button type="button" class="ui-btn' + (continuation.action !== 'rotate' ? ' ui-btn-primary' : '') + '" data-info="takeover-new"' + (continuationBusy ? ' disabled' : '') + '>Take over in new session</button>';
@@ -266,6 +267,8 @@
         api.toast(pinned ? 'Pinned' : 'Unpinned');
         buildInfo(d);
       });
+    } else if (what === 'markdown') {
+      api.shareMarkdown();
     } else if (what === 'tags') {
       var tagText = window.prompt('Tags (comma separated):', (d.tags || []).join(', '));
       if (tagText === null) { return; }

@@ -28,6 +28,20 @@ declares the few globals the app adds itself.
 `public/sw.js` is excluded: a service worker runs in a different global scope
 and would need its own tsconfig with the `webworker` lib.
 
+`public/sw.js` does two jobs: Web Push, and offline reads. It registers from
+`public/js/offline.js` on every page (the push code only registered it after a
+notification opt-in) and serves a GET from its cache when the server or
+Cloudflare Access cannot be reached, which is why a page reloaded on a phone
+shows the last copy and a small offline banner instead of an error. Navigations
+and same-origin reads are network-first with a cache fallback (a cross-origin
+redirect counts as offline, because that is how Access answers); static assets
+are served from the cache with a background refresh. Cache Storage, IndexedDB
+and the saved copies are per origin, so the same site reached through two
+different hostnames has two independent offline stores. Nothing in the read
+cache expires by itself: entries stay until the user clears website data or iOS
+evicts them under storage pressure, and an installed Home Screen web app is
+exempt from the 7-day cap Safari puts on sites that are not visited.
+
 ```javascript
 /**
  * @param {string} id
