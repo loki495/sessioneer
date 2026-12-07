@@ -82,7 +82,7 @@
       <span class="ui-select-count" role="status">0 selected</span>
       <button type="button" class="ui-btn ui-btn-quiet" data-select-shown>Select shown</button>
       <button type="button" class="ui-btn ui-btn-primary" data-select-message disabled>Message&hellip;</button>
-      <button type="button" class="ui-btn ui-btn-quiet" data-select-schedule disabled>Schedule&hellip;</button>
+      <button type="button" class="ui-btn ui-btn-quiet" data-select-schedule title="Schedule&hellip;" disabled><span class="ui-select-sched-text">Schedule&hellip;</span></button>
       <button type="button" class="ui-btn ui-btn-quiet" data-select-cancel>Cancel</button>
     </div>
     <details id="ui-wakes" class="ui-card ui-card-flat ui-col ui-fold" hidden><summary class="ui-section-title">Scheduled wake-ups (<span id="ui-wakes-n">0</span>)</summary><div id="ui-wakes-body" class="ui-stack"></div></details>
