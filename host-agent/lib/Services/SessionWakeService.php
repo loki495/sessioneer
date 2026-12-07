@@ -73,7 +73,7 @@ final class SessionWakeService
      *
      * @return array{ok:bool, message:string, job?:int, at?:int, existing?:bool}
      */
-    public static function schedule_once(string $name, string $expectedConversation, int $when, string $prompt, ?int $now = null): array
+    public static function schedule_once(string $name, string $expectedConversation, int $when, string $prompt, ?int $now = null, ?string $expectedAgent = null, ?string $expectedProfile = null): array
     {
         $usesRealClock = $now === null;
         $now ??= time();
@@ -85,12 +85,15 @@ final class SessionWakeService
         if ($expectedConversation === '') {
             return ['ok' => false, 'message' => 'A checked conversation is required'];
         }
+        if (($expectedAgent === null) !== ($expectedProfile === null) || $expectedAgent === '' || $expectedProfile === '') {
+            return ['ok' => false, 'message' => 'Both checked account fields are required'];
+        }
 
         $at = intdiv($when, 60) * 60;
         if (self::ambiguous_local_minute($at)) {
             return ['ok' => false, 'message' => 'This local time occurs twice during a clock change; choose another minute'];
         }
-        return self::with_schedule_lock(static function () use ($name, $expectedConversation, $at, $when, $prompt, $now, $usesRealClock): array {
+        return self::with_schedule_lock(static function () use ($name, $expectedConversation, $at, $when, $prompt, $now, $usesRealClock, $expectedAgent, $expectedProfile): array {
             // A long wait for the lock can put a previously future minute in the past.
             $refusal = self::refuse_prompt_or_time($prompt, $when, $usesRealClock ? time() : $now);
             if ($refusal !== null) {
@@ -101,8 +104,14 @@ final class SessionWakeService
                 return ['ok' => false, 'message' => 'The session conversation changed or is no longer available'];
             }
 
-            $agent = (string)($sidecar['agent'] ?? 'claude');
-            $pending = self::find_pending(['agent' => $agent, 'agent_session_id' => $expectedConversation, 'prompt' => $prompt], $at, true);
+            $agent = is_string($sidecar['agent'] ?? null) && $sidecar['agent'] !== '' ? $sidecar['agent'] : 'claude';
+            $profile = $agent === 'claude'
+                ? (is_string($sidecar['profile'] ?? null) && $sidecar['profile'] !== '' ? $sidecar['profile'] : 'personal')
+                : 'default';
+            if ($expectedAgent !== null && ($agent !== $expectedAgent || $profile !== $expectedProfile)) {
+                return ['ok' => false, 'message' => 'The session account changed; check its quota reset again'];
+            }
+            $pending = self::find_pending(['agent' => $agent, 'agent_session_id' => $expectedConversation, 'prompt' => $prompt], $at, true, $profile);
             if (!$pending['ok']) {
                 return ['ok' => false, 'message' => $pending['message'] ?? 'Could not inspect the at queue'];
             }
@@ -284,12 +293,14 @@ final class SessionWakeService
 
     /**
      * The pending (not running) job at exactly `$at` whose parsed fields equal every key of `$expect`, or null.
-     * Only this checkout's wake and fresh-start jobs can match.
+     * Only this checkout's wake and fresh-start jobs can match. When an account
+     * profile is supplied, compare normalized account names (a blank Claude
+     * profile is personal; non-Claude agents use default).
      *
      * @param array<string, string|null> $expect keys of a parsed job: agent, agent_session_id, workdir, profile, prompt
      * @return array{ok:bool, message?:string, job?:int|null}
      */
-    public static function find_pending(array $expect, int $at, bool $strict = false): array
+    public static function find_pending(array $expect, int $at, bool $strict = false, ?string $accountProfile = null): array
     {
         $queue = self::read_queue($strict);
 
@@ -309,7 +320,10 @@ final class SessionWakeService
             $parsed = $body['exit'] === 0 ? self::parse_any($body['stdout']) : null;
 
             if ($parsed !== null && array_intersect_key($parsed, $expect) === $expect) {
-                return ['ok' => true, 'job' => $row['job']];
+                $profile = $parsed['agent'] === 'claude' ? ($parsed['profile'] ?: 'personal') : 'default';
+                if ($accountProfile === null || $profile === $accountProfile) {
+                    return ['ok' => true, 'job' => $row['job']];
+                }
             }
         }
 

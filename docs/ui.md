@@ -50,6 +50,13 @@ wake-up list before retrying an unknown result. Matching pending jobs are reused
 a changed conversation, unavailable job queue, stopped scheduler, or ambiguous
 repeated clock-change minute is refused.
 
+Choose **One minute after each session's own quota reset** instead of a time to
+wake each session after its own agent and account resets (the first whole minute
+after the reset, plus one minute). Each row shows that session's account, reset
+and wake time; a session with no known future reset is shown as unavailable and
+is not scheduled. The host checks the account and reset again before queueing and
+refuses the request if either changed; the result shows the time actually used.
+
 ### Saved messages
 
 The send sheet and session composer offer **Saved**. Pick an entry to insert

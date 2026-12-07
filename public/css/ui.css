@@ -627,6 +627,8 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 .ui-bulk-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .ui-bulk-result { font-weight: 600; font-size: 0.85rem; }
 .ui-bulk-result.is-bad { color: var(--danger); }
+.ui-bulk-wake-when { border: 0; margin: 0; padding: 0; min-width: 0; }
+.ui-bulk-wake-when .ui-check { overflow-wrap: anywhere; }
 .ui-bulk-result.is-skip { color: var(--blocked); }
 .ui-bulk-preview { margin: 0; padding: 8px 12px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.76rem; background: var(--surface-2); border-radius: var(--radius-sm); }
 .ui-bulk-actions { position: sticky; bottom: -20px; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 0 calc(8px + var(--safe-bottom)); background: var(--surface); }

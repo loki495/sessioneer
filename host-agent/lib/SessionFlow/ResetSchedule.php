@@ -46,6 +46,27 @@ final class ResetSchedule
     }
 
     /**
+     * The selected session's own account reset and corresponding wake time.
+     * Callers checking multiple sessions can pass one resets() snapshot.
+     *
+     * @param array<string,mixed>|null $snapshot
+     * @return array{agent:string,profile:string,reset_at:int,wake_at:int}|null
+     */
+    public static function session_reset(string $name, ?array $snapshot = null): ?array
+    {
+        if (SidecarStore::read_sidecar($name) === null) {
+            return null;
+        }
+        [$agent, $profile] = self::session_account($name);
+        $snapshot ??= self::resets();
+        $at = $snapshot['agents'][$agent]['profiles'][$profile]['reset_at'] ?? null;
+        if (!is_int($at) || $at <= time() || $at > PHP_INT_MAX - 119) {
+            return null;
+        }
+        return ['agent' => $agent, 'profile' => $profile, 'reset_at' => $at, 'wake_at' => intdiv($at + 119, 60) * 60];
+    }
+
+    /**
      * @param array<string, mixed> $request
      * @return array{ok:bool, message?:string, job?:int, at?:int, existing?:bool}
      */

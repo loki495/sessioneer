@@ -342,6 +342,8 @@
   var wakeDone = /** @type {HTMLButtonElement} */ (wakeDialog.querySelector('[data-wake-done]'));
   var wakeClose = /** @type {HTMLButtonElement} */ (wakeDialog.querySelector('[data-wake-close]'));
   var wakeStatus = wakeDialog.querySelector('[data-wake-status]');
+  var wakeCustom = /** @type {HTMLElement} */ (wakeDialog.querySelector('[data-wake-custom]'));
+  var wakeModes = /** @type {HTMLInputElement[]} */ (Array.prototype.slice.call(wakeDialog.querySelectorAll('input[name="ui-bulk-wake-mode"]')));
   var wakeRows = [], wakeRunning = false, wakeChecking = false, wakeFinished = false, wakeCancelled = false, wakeToken = 0;
 
   wakeDialog.close = function () { if (!wakeRunning) { HTMLDialogElement.prototype.close.call(wakeDialog); } };
@@ -350,8 +352,31 @@
   wakeClose.addEventListener('click', function () { wakeDialog.close(); });
   wakeDone.addEventListener('click', function () { wakeDialog.close(); });
 
+  function wakeMode() {
+    return wakeModes.filter(function (r) { return r.checked; }).map(function (r) { return r.value; })[0] || 'custom';
+  }
   function wakeEligible(row) {
     return row.info.eligible === true && typeof row.info.conversation === 'string' && row.info.conversation !== '';
+  }
+  function isInt(v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; }
+  // The session's own account reset as the host checked it; never another account's.
+  function wakeReset(row) {
+    var r = row.info.reset;
+    if (!r || typeof r !== 'object' || typeof r.agent !== 'string' || !r.agent || typeof r.profile !== 'string' || !r.profile
+      || !isInt(r.reset_at) || !isInt(r.wake_at) || r.wake_at !== Math.floor((r.reset_at + 119) / 60) * 60
+      || r.wake_at * 1000 <= Date.now()) { return null; }
+    return r;
+  }
+  function wakeQueued(row) { return wakeEligible(row) && (wakeMode() !== 'reset' || wakeReset(row) !== null); }
+  function wakeWhen(seconds) {
+    return new Date(seconds * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+  function wakeReadyLabel(row) {
+    if (!wakeEligible(row)) { return 'Unavailable: ' + reasonLabel(row.info.reason || 'no conversation'); }
+    if (wakeMode() !== 'reset') { return 'Ready to schedule'; }
+    var r = wakeReset(row);
+    return r ? 'Ready: ' + r.agent + ' ' + r.profile + ' resets ' + wakeWhen(r.reset_at) + ', wakes ' + wakeWhen(r.wake_at)
+      : 'Unavailable: no future quota reset is known for this account';
   }
   function wakeTime() {
     var ms = wakeAt.value ? new Date(wakeAt.value).getTime() : NaN;
@@ -360,7 +385,11 @@
   }
   function updateWake() {
     var validText = wakeText.value.trim() !== '' && length(wakeText.value.trim()) <= 30000;
-    wakeSubmit.disabled = wakeRunning || wakeChecking || wakeFinished || !wakeRows.some(wakeEligible) || wakeTime() === null || !validText;
+    var reset = wakeMode() === 'reset';
+    wakeSubmit.disabled = wakeRunning || wakeChecking || wakeFinished || !wakeRows.some(wakeQueued) || (!reset && wakeTime() === null) || !validText;
+    wakeCustom.hidden = reset;
+    wakeModes.forEach(function (r) { r.disabled = wakeFinished || wakeRunning; });
+    if (!wakeRunning && !wakeFinished) { wakeRows.forEach(function (row) { row.out.textContent = wakeReadyLabel(row); }); }
     wakeSubmit.hidden = wakeFinished || wakeRunning;
     wakeStop.hidden = !wakeRunning;
     wakeDone.hidden = !wakeFinished || wakeRunning;
@@ -371,6 +400,7 @@
   }
   wakeAt.addEventListener('input', updateWake);
   wakeText.addEventListener('input', updateWake);
+  wakeModes.forEach(function (r) { r.addEventListener('change', updateWake); });
   wakeStop.addEventListener('click', function () { wakeCancelled = true; wakeStop.disabled = true; });
 
   function openWakeSheet() {
@@ -380,6 +410,7 @@
     wakeRows = []; wakeRunning = false; wakeChecking = true; wakeFinished = false; wakeCancelled = false;
     wakeRowsEl.textContent = '';
     wakeAt.value = ''; wakeText.value = '';
+    wakeModes.forEach(function (r) { r.checked = r.value === 'custom'; });
     wakeStatus.textContent = 'Checking sessions…';
     updateWake();
     wakeDialog.showModal();
@@ -397,9 +428,10 @@
         var node = document.createElement('li');
         node.className = 'ui-bulk-row'; node.setAttribute('data-wake-row', name);
         node.appendChild(line('', info.title || name));
-        var out = line('ui-bulk-result', wakeEligible({ info: info }) ? 'Ready to schedule' : 'Unavailable: ' + reasonLabel(info.reason || 'no conversation'));
-        node.appendChild(out); wakeRowsEl.appendChild(node);
-        return { info: info, out: out };
+        var row = { info: info, out: line('ui-bulk-result', '') };
+        row.out.textContent = wakeReadyLabel(row);
+        node.appendChild(row.out); wakeRowsEl.appendChild(node);
+        return row;
       });
       wakeStatus.textContent = '';
       updateWake();
@@ -407,10 +439,11 @@
   }
 
   wakeSubmit.addEventListener('click', function () {
-    var at = wakeTime();
+    var reset = wakeMode() === 'reset';
+    var at = reset ? 0 : wakeTime();
     var text = wakeText.value.trim();
     if (wakeSubmit.disabled || at === null || !text || length(text) > 30000) { return; }
-    var queue = wakeRows.filter(wakeEligible);
+    var queue = wakeRows.filter(wakeQueued);
     var index = 0;
     wakeRunning = true; wakeFinished = false; wakeCancelled = false; wakeStop.disabled = false;
     updateWake();
@@ -425,9 +458,15 @@
       }
       var row = queue[index];
       wakeStatus.textContent = 'Scheduling ' + (index + 1) + ' of ' + queue.length + '…';
-      UiCanned.post({ action: 'bulk_wake_schedule', session: row.info.session, conversation: row.info.conversation, at: at, text: text }).then(function (res) {
-        if (res && res.ok === true && typeof res.job === 'number' && isFinite(res.job) && res.job > 0 && Math.floor(res.job) === res.job && typeof res.existing === 'boolean' && res.at === at) {
-          row.out.textContent = res.existing === true ? 'Already scheduled (job ' + res.job + ')' : 'Scheduled (job ' + res.job + ')';
+      var r = reset ? wakeReset(row) : null;
+      var expected = r ? r.wake_at : at;
+      var params = { action: 'bulk_wake_schedule', session: row.info.session, conversation: row.info.conversation, at: expected, text: text, mode: reset ? 'reset' : 'custom' };
+      if (r) { params.expected_agent = r.agent; params.expected_profile = r.profile; params.expected_reset = r.reset_at; }
+      UiCanned.post(params).then(function (res) {
+        // A rolling-window reset can move by up to two minutes before the host queues it; show the time it used.
+        var timeOk = res && isInt(res.at) && (r ? res.at % 60 === 0 && Math.abs(res.at - expected) <= 120 : res.at === expected);
+        if (res && res.ok === true && isInt(res.job) && res.job > 0 && typeof res.existing === 'boolean' && timeOk) {
+          row.out.textContent = (res.existing === true ? 'Already scheduled' : 'Scheduled') + ' (job ' + res.job + ') for ' + wakeWhen(res.at);
         } else if (res && res.ok === false && !res.noReply && !res.unknown && typeof res.message === 'string' && res.message !== '') {
           row.out.textContent = 'Not scheduled: ' + res.message;
           row.out.className = 'ui-bulk-result is-bad';

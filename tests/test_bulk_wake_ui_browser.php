@@ -68,6 +68,21 @@ function bw_row_text(array &$page, string $title): string
     return is_string($value) ? $value : '';
 }
 
+/** Select reset mode using its accessible radio label or an equivalent button. */
+function bw_choose_reset(array &$page): bool
+{
+    return bw_tap($page, <<<'JS'
+    (function(){var d=document.querySelector('dialog[open]');if(!d)return null;
+      var radio=d.querySelector('input[type=radio][value=reset]');
+      if(radio)return radio;
+      var labels=Array.prototype.slice.call(d.querySelectorAll('label'));
+      var label=labels.find(function(l){return /reset/i.test(l.textContent)&&l.control;});
+      if(label)return label.control;
+      return Array.prototype.find.call(d.querySelectorAll('button,[role=button]'),function(b){return /reset/i.test(b.textContent);});
+    }())
+    JS);
+}
+
 $rows = [
     inbox_ui_row('a-idle', 'your_move', ['title' => 'Alpha', 'agent_session_id' => 'conv-alpha']),
     inbox_ui_row('b-work', 'running', ['title' => 'Beta', 'agent_session_id' => 'conv-beta']),
@@ -153,6 +168,78 @@ try {
             $tooFar = cdp_evaluate($page, '(function(){var d=new Date(Date.now()+31*86400000);d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,16);}())');
             bw_need(is_string($tooFar) && bw_set_field($page, 'Wake up at', $tooFar), 'enter a date beyond 30 days');
             bw_invalid($page, $submit, $log, 'date beyond 30 days');
+        });
+    }
+
+    foreach ([390, 1440] as $width) {
+        $group("{$width}px: each session schedules after its own quota reset", static function () use (&$page, $reset, $rows, $log, $open, $width): void {
+            $baseReset = intdiv(time(), 60) * 60 + 3600;
+            $personal = $baseReset + 12;
+            $work = $baseReset + 1817;
+            $codex = $baseReset + 3623;
+            $stale = $baseReset + 5431;
+            $lost = $baseReset + 7249;
+            $wakeAt = static fn (int $value): int => intdiv($value + 119, 60) * 60;
+            $withReset = $rows;
+            $withReset[0]['test_reset'] = ['agent' => 'claude', 'profile' => 'personal', 'reset_at' => $personal, 'wake_at' => $wakeAt($personal)];
+            $withReset[1]['test_reset'] = ['agent' => 'claude', 'profile' => 'work', 'reset_at' => $work, 'wake_at' => $wakeAt($work)];
+            $withReset[2]['agent'] = 'codex';
+            $withReset[2]['agent_label'] = 'Codex';
+            $withReset[2]['test_reset'] = ['agent' => 'codex', 'profile' => 'default', 'reset_at' => $codex, 'wake_at' => $wakeAt($codex)];
+            $withReset[3]['test_reset'] = null;
+            $withReset[4]['test_reset'] = ['agent' => 'claude', 'profile' => 'work', 'reset_at' => $stale, 'wake_at' => $wakeAt($stale)];
+            $withReset[] = inbox_ui_row('f-lost', 'your_move', ['title' => 'Foxtrot', 'agent_session_id' => 'conv-foxtrot', 'test_reset' => ['agent' => 'codex', 'profile' => 'default', 'reset_at' => $lost, 'wake_at' => $wakeAt($lost)]]);
+            $actualCodex = $wakeAt($codex) + 120;
+            $reset(['rows' => $withReset, 'wake_replies' => [
+                'a-idle' => [['ok' => true, 'job' => 41, 'at' => $wakeAt($personal), 'existing' => false, 'message' => 'Scheduled personal']],
+                'b-work' => [['ok' => true, 'job' => 42, 'at' => $wakeAt($work), 'existing' => true, 'message' => 'Already scheduled work']],
+                'c-ready' => [['ok' => true, 'job' => 43, 'at' => $actualCodex, 'existing' => false, 'message' => 'Scheduled Codex']],
+                'e-ready' => [['ok' => false, 'message' => 'The reset changed; refresh it']],
+            ]]);
+            $open(['a-idle', 'b-work', 'c-ready', 'd-ready', 'e-ready', 'f-lost'], $width);
+            bw_need(bw_wait($page, 'document.querySelector("dialog[open]").innerText.includes("Foxtrot")'), 'fresh check lists selected recipients');
+            bw_need(bw_choose_reset($page), 'choose each account reset');
+            assert_equal(false, cdp_evaluate($page, 'document.documentElement.scrollWidth > innerWidth + 1'), 'reset mode does not cause horizontal overflow');
+            bw_need(bw_set_field($page, 'Message', 'Continue each original task'), 'set a shared custom message');
+            assert_true((bool)preg_match('/unavailable|no reset|unknown|not available/i', bw_row_text($page, 'Delta')), 'a missing account reset is visible as unavailable');
+            cdp_evaluate($page, <<<'JS'
+            (function(){var original=window.fetch;window.fetch=function(u,o){var p=new URLSearchParams(String((o&&o.body)||''));var lost=p.get('action')==='bulk_wake_schedule'&&p.get('session')==='f-lost';return original.apply(this,arguments).then(function(r){if(!lost)return r;return r.text().then(function(){throw new TypeError('Lost response');});});};}())
+            JS);
+            bw_need(bw_tap($page, bw_button('dialog[open]', '^Schedule(?:\\s|$)')), 'confirm reset scheduling');
+            bw_need(bw_wait($page, "Array.prototype.some.call(document.querySelectorAll('dialog[open] button'),function(b){return /done/i.test(b.textContent)&&!b.disabled;})", 20), 'reset scheduling finishes');
+            $requests = bw_requests($log, 'bulk_wake_schedule');
+            assert_equal(5, count($requests), 'only sessions with a reset are submitted');
+            $bySession = [];
+            foreach ($requests as $request) { $bySession[$request['session'] ?? ''] = $request; }
+            assert_true(!isset($bySession['d-ready']), 'missing reset never creates a request');
+            foreach ([
+                'a-idle' => ['conv-alpha', 'claude', 'personal', $personal],
+                'b-work' => ['conv-beta', 'claude', 'work', $work],
+                'c-ready' => ['conv-gamma', 'codex', 'default', $codex],
+                'e-ready' => ['conv-epsilon', 'claude', 'work', $stale],
+                'f-lost' => ['conv-foxtrot', 'codex', 'default', $lost],
+            ] as $name => [$conversation, $agent, $profile, $when]) {
+                $request = $bySession[$name] ?? [];
+                assert_equal('reset', $request['mode'] ?? null, "{$name}: reset mode is sent");
+                assert_equal($conversation, $request['conversation'] ?? null, "{$name}: checked conversation is preserved");
+                assert_equal($agent, $request['expected_agent'] ?? null, "{$name}: agent matches its own account");
+                assert_equal($profile, $request['expected_profile'] ?? null, "{$name}: profile matches its own account");
+                assert_equal($when, is_numeric($request['expected_reset'] ?? null) ? (int)$request['expected_reset'] : null, "{$name}: checked reset is sent");
+                assert_equal($wakeAt($when), is_numeric($request['at'] ?? null) ? (int)$request['at'] : null, "{$name}: preview is at least one minute after its own reset");
+                assert_equal('Continue each original task', $request['text'] ?? null, "{$name}: custom prompt is preserved");
+            }
+            assert_true((bool)preg_match('/scheduled/i', bw_row_text($page, 'Alpha')), 'personal session reports scheduling');
+            assert_true((bool)preg_match('/already|existing/i', bw_row_text($page, 'Beta')), 'work session reports an existing wake');
+            assert_true((bool)preg_match('/changed|stale|refresh/i', bw_row_text($page, 'Epsilon')), 'a stale reset is reported for that session');
+            assert_true((bool)preg_match('/unknown|may have|check/i', bw_row_text($page, 'Foxtrot')), 'a lost reply is reported as unknown');
+            $localTime = cdp_evaluate($page, '(function(){var d=new Date(' . $actualCodex . '*1000);return [d.getHours(),d.getMinutes()];}())');
+            $codexText = bw_row_text($page, 'Gamma');
+            $hour = is_array($localTime) ? (int)$localTime[0] : -1;
+            $minute = is_array($localTime) ? (int)$localTime[1] : -1;
+            $timePattern = $hour >= 0 && $minute >= 0 ? '/\\b(?:0?' . $hour . '|0?' . (($hour % 12) ?: 12) . '):' . sprintf('%02d', $minute) . '\\b/' : '/(?!)/';
+            assert_true((bool)preg_match($timePattern, $codexText), 'Codex result displays the actual server time after the reset moves');
+            usleep(700000);
+            assert_equal(5, count(bw_requests($log, 'bulk_wake_schedule')), 'the unknown result is not automatically retried');
         });
     }
 

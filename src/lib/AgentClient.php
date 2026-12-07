@@ -60,6 +60,10 @@ class AgentClient
      */
     public static function agent_call_wake_schedule(array $request): array
     {
+        $mode = $request['mode'] ?? 'custom';
+        if (!is_string($mode) || !in_array($mode, ['custom', 'reset'], true)) {
+            return ['ok' => false, 'message' => 'Invalid scheduling mode'];
+        }
         $at = $request['at'] ?? null;
         if (!(is_int($at) || (is_string($at) && preg_match('/^[0-9]+$/D', $at) === 1))) {
             return ['ok' => false, 'message' => 'Invalid schedule time'];
@@ -105,8 +109,12 @@ class AgentClient
                 return $unknown;
             }
             if ($response['ok'] === true) {
+                $actualAt = $response['at'] ?? null;
+                $matchesTime = is_int($actualAt) && ($mode === 'reset'
+                    ? $actualAt % 60 === 0 && abs($actualAt - $expectedAt) <= 120
+                    : $actualAt === $expectedAt);
                 return is_int($response['job'] ?? null) && $response['job'] > 0
-                    && is_int($response['at'] ?? null) && $response['at'] === $expectedAt
+                    && $matchesTime
                     && is_bool($response['existing'] ?? null)
                     ? $response : $unknown;
             }
@@ -115,6 +123,7 @@ class AgentClient
             fclose($socket);
         }
     }
+
     /** A deadline across connect/write/read, used by Quick Prompt only.
      * Closing this client socket never cancels a managed agent session.
      * @param array<string, mixed> $request
