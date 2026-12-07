@@ -476,9 +476,14 @@ deliberately narrow.
   without a tap. Details in `docs/ui.md`; settings (`INBOX_*`, `TASK_URL_TEMPLATE`) in
   `host-agent/.env.example`.
 - Starring: the star on a session card (dashboard and session page) stores a `starred` flag in the
-  session's sidecar. The list orders starred sessions first, then blocked, working and idle, each
-  newest activity first. "Hide idle unstarred" (dashboard, kept in localStorage) hides
-  idle sessions that are not starred. Starred cards get a faint amber background.
+  session's sidecar. The list orders pinned sessions first, then starred, then blocked, working and
+  idle, each newest activity first. "Hide idle unstarred" (dashboard, kept in localStorage) hides
+  idle sessions that are neither starred nor pinned. Starred cards get a faint amber background.
+- Pinning: the pin toggle (session card, sessions popup row, details sheet, or `sessioneer --pin`
+  / `--unpin`) stores a `pinned` flag in the sidecar. A pinned session is exempt from the two
+  automatic reapers: "Kill inactive" (`CLEANUP_THRESHOLD_SECONDS`, 12 hours) skips it and reports
+  it as kept, and the rotation reaper leaves a pinned source alone instead of archiving it.
+  Manual Kill, Archive and `--kill` still act, and removing the session removes the pin.
 - Renaming: the Rename action on a session card's menu (dashboard; the session page's details
   sheet too) asks for a name and stores it in the
   session's sidecar as

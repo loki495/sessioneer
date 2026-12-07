@@ -48,6 +48,7 @@ class SidecarStore
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'allowed_tools', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'disallowed_tools', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'starred', 'INTEGER');
+        SqliteDb::add_column_if_missing($pdo, 'sidecars', 'pinned', 'INTEGER');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'rotated_from', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'rotated_to', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'rotation_closed_at', 'INTEGER');
@@ -73,11 +74,11 @@ class SidecarStore
     }
 
     /**
-     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>}|null
+     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, starred:bool, pinned:bool}|null
      */
     public static function read_sidecar(string $sessionName): ?array
     {
-        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model FROM sidecars WHERE session_name = ?');
+        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model, starred, pinned FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -128,6 +129,10 @@ class SidecarStore
                 'waiting_on' => self::decode_waiting($row['waiting_on']),
                 'tags' => self::decode_tags($row['tags']),
                 'model' => $row['model'],
+                'starred' => $row['starred'] !== null,
+                // Its own column, like starred: a pinned session is left alone by every
+                // automatic reaper (the 12h idle cleanup and the rotation reaper).
+                'pinned' => $row['pinned'] !== null,
             ];
         }
 
@@ -328,6 +333,27 @@ class SidecarStore
     {
         $stmt = self::db()->prepare('UPDATE sidecars SET starred = :s WHERE session_name = :name');
         $stmt->execute([':s' => $starred ? 1 : null, ':name' => $sessionName]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Own column like starred, so the sync that rewrites a sidecar keeps the pin.
+     *
+     * @return array<string, true>
+     */
+    public static function pinned_names(): array
+    {
+        $names = self::db()->query('SELECT session_name FROM sidecars WHERE pinned = 1')->fetchAll(\PDO::FETCH_COLUMN);
+
+        return array_fill_keys(array_map('strval', $names), true);
+    }
+
+    /** False when no such session is tracked. */
+    public static function set_pinned(string $sessionName, bool $pinned): bool
+    {
+        $stmt = self::db()->prepare('UPDATE sidecars SET pinned = :p WHERE session_name = :name');
+        $stmt->execute([':p' => $pinned ? 1 : null, ':name' => $sessionName]);
 
         return $stmt->rowCount() > 0;
     }

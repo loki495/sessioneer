@@ -65,7 +65,8 @@ in the multi-session sheet.
   accent (`--accent`, with `--accent-soft` and `--accent-line` derived from it) draws
   structure: bar and footer rules, card and sheet borders, section titles, buttons and
   chips. Sheet headers stay fixed while the body scrolls. Each agent has a colour
-  (`--agent-*`) used for its usage group tint. Starred sessions get a faint amber tint.
+  (`--agent-*`) used for its usage group tint. Starred sessions get a faint amber tint; pinned
+  ones carry a blue pin
 - **Cards.** One card per session: status dot and left accent (needs input,
   working, idle), title, agent/account/runtime/worker chips, folder, age,
   context %, worktree, a one-line message preview. The agent chip also names the
@@ -200,7 +201,8 @@ The remaining Inbox cards have one section per non-empty bucket, titled `<label>
 A session lands in the first bucket that matches, so a working session is **Running** even when its status line
 still says it waits on you. Every section except **Needs you** sorts newest activity first. Worker sessions are not
 nested under their parent in Inbox or Projects; a card shows a "spawned by" line instead. **Hide idle unstarred**
-hides only unstarred cards in the **Idle** bucket here.
+hides only unstarred, unpinned cards in the **Idle** bucket here: a pinned idle card stays visible, because a pin
+exists to keep that session in sight.
 
 **Projects** has one lane per project, sorted by label without regard to case. Inside a lane, cards retain their existing bucket
 priority (Needs you, Running, Problems, Waiting, Ready for you, Idle), then sort as in the Inbox. The lane header shows `<label> (N)` and `N need you` when that count is not zero. A
@@ -516,8 +518,9 @@ with Ctrl, Alt, Cmd or Shift held are left to the browser. The archived page has
 
 **Sessions and usage popups.** The header's title opens the details sheet and its usage readout (an icon
 when there is nothing to read out) opens the usage popup. The bar's list button (or a swipe left) opens a
-popup of every session: starred first, then needs-input, working and idle, newest
-activity first within each tier (starred rows are faintly amber), a filter box, a star toggle per row,
+popup of every session: pinned first, then starred, then needs-input, working and idle, newest
+activity first within each tier (pinned rows show a blue pin, starred rows are faintly amber), a filter box,
+a star toggle and a pin toggle per row,
 tap to switch. The Sessions and Usage popups open at full height and do not
 resize once their content arrives. Each row shows agent (with its model and
 reasoning level when known),
@@ -529,7 +532,7 @@ finger may be scrolling (a code block, a field), need 80px of mostly horizontal
 travel, ignore the outer 24px (left to the browser's own back/forward gestures) and
 are ignored while a popup is open. Every sheet (`public/js/ui-sheets.js`, both pages)
 closes on a tap outside it, a swipe down from its fixed header, or a swipe right anywhere inside it (not over a field, code block or sideways-scrolling area, nor from the screen edges).
-The session details popup header has icon-only Sessions (swaps to the sessions popup) and Star buttons plus Rename and Kill; the open session is highlighted and flagged "Current" in the sessions popup. Other sessions are grouped using the host's Inbox buckets, with empty groups hidden by the filter. Each row also shows the session's working directory, with the home directory written as `~`. Two dropdowns under the filter box narrow the other sessions by agent and by profile (Claude accounts); their options come from the rows, and the choice is kept in `localStorage` so it survives reopening the popup and reloading the page. The open session stays pinned whatever the dropdowns say. Collapsed tool calls show their relative time and expose the full timestamp on hover; an expanded result shows its own time when available.
+The session details popup header has icon-only Sessions, Star and Pin buttons plus Rename and Kill; the open session is highlighted and flagged "Current" in the sessions popup. Other sessions are grouped using the host's Inbox buckets, with empty groups hidden by the filter. Each row also shows the session's working directory, with the home directory written as `~`. Two dropdowns under the filter box narrow the other sessions by agent and by profile (Claude accounts); their options come from the rows, and the choice is kept in `localStorage` so it survives reopening the popup and reloading the page. The open session stays at the top whatever the dropdowns say. Collapsed tool calls show their relative time and expose the full timestamp on hover; an expanded result shows its own time when available.
 The details popup's Actions section has **Wake up session at…** for any session with a conversation id: it opens a form with a date-time picker and a prompt prefilled with `continue, quota refreshed`, converts the time to a unix time in the browser, and posts `wake` to `/action`, which sends the CLI's `launch_wake` (an `at` job, see docs/cli.md `--wake`). A quota-finished reply offers the same form: when an idle session's newest assistant message reports an exhausted quota (Claude's "You've hit your usage limit", Codex's upgrade notice, OpenCode's rate-limit or 429 text), or when one of the account's windows is 5% or less from full, a **Schedule wake-up at reset** button appears under the transcript; tapping it opens the wake form prefilled at least one minute after the earliest future reset among that account's quota windows, or the clock time in the message when the account has no stored reset. While that note is up it owns the reset action, so the session-flow band's own Wait for reset buttons hide, and the details sheet's copy of the band never shows them at all: one schedule action on screen.
 
 A scheduled wake-up is visible without opening a sheet: a clock chip sits just above the

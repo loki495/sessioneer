@@ -305,6 +305,25 @@ foreach (['Idle (capitalised)' => ['status' => 'Idle', 'mode' => 'plan'], 'idle 
     assert_equal(null, $closedAt('s7'), "source $label: stays a candidate");
 }
 
+echo "d. a pinned source is left alone until it is unpinned\n";
+$reset();
+$mk('s7p', 'r7p');
+assert_true(SidecarStore::set_pinned('s7p', true), 'pinned setup: the source is pinned');
+[$deps, $log] = $make();
+$r = $run($deps);
+assert_equal('waiting', $outcome($r, 's7p'), 'pinned source: waiting, not archived');
+assert_contains('the source is pinned', (string) (($bySource($r))['s7p']['detail'] ?? ''), 'pinned source: the detail says so');
+assert_equal([], $log->kill, 'pinned source: never killed');
+assert_equal([], $log->runner, 'pinned source: the claims command is not even run');
+assert_equal(null, $closedAt('s7p'), 'pinned source: the rotation stays open');
+assert_true(SidecarStore::set_pinned('s7p', false), 'unpin: the pin is cleared');
+assert_equal('archived', $outcome($run($deps), 's7p'), 'unpin: the next pass archives the source as usual');
+$reset();
+$mk('s7q', 'r7q');
+SidecarStore::set_pinned('r7q', true);
+[$deps, $log] = $make();
+assert_equal('archived', $outcome($run($deps), 's7q'), 'a pinned receiver does not hold its source back; the pin belongs to the source');
+
 echo "d. the source must hold no claim\n";
 $cases = [
     'a claim' => ['[{"id":3}]'], 'a claims object' => ['{"claims":[{"id":3}]}'], 'command failed' => [['exit' => 1, 'stdout' => '[]']],

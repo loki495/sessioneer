@@ -109,7 +109,7 @@
         if (profileChoice && rowProfile(x) !== profileChoice) { return false; }
         return x.name !== session && (!q || (String(x.title || '') + ' ' + x.name + ' ' + String(x.workdir || '')).toLowerCase().indexOf(q) !== -1);
       }).sort(function (a, b) {
-        return ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) || (order[statusOfRow(a)] - order[statusOfRow(b)]) || ((b.activity || 0) - (a.activity || 0));
+        return ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) || ((b.starred ? 1 : 0) - (a.starred ? 1 : 0)) || (order[statusOfRow(a)] - order[statusOfRow(b)]) || ((b.activity || 0) - (a.activity || 0));
       });
       var rowHtml = function (x, depth, parent) {
         var st = statusOfRow(x);
@@ -123,6 +123,7 @@
           + (rowPreview(x) ? '<small class="sess-srow-preview">' + esc(rowPreview(x)) + '</small>' : '')
           + (st === 'working' ? '<span class="ui-thinking" aria-label="Thinking"><i></i><i></i><i></i></span>' : '') + '</span></a>'
           + '<button type="button" class="ui-icon-btn" data-star="' + esc(x.name) + '" aria-pressed="' + (x.starred ? 'true' : 'false') + '" aria-label="' + (x.starred ? 'Unstar' : 'Star') + '">' + (x.starred ? '&#9733;' : '&#9734;') + '</button>'
+          + '<button type="button" class="ui-icon-btn ui-pin' + (x.pinned ? ' is-on' : '') + '" data-pin="' + esc(x.name) + '" aria-pressed="' + (x.pinned ? 'true' : 'false') + '" aria-label="' + (x.pinned ? 'Unpin' : 'Pin') + ' session (exempt from automatic reaping)"><svg class="ui-pin-glyph" aria-hidden="true"><use href="#ui-pin-glyph"></use></svg></button>'
           + ((x.waiting_on || []).length ? '<div class="sess-srow-wait">' + waitBadges(x.waiting_on) + '</div>' : '') + '</div>';
       };
       // A row launched by another listed row sits under it (depth capped at 3, the real parent kept in data-parent);
@@ -182,6 +183,21 @@
         return;
       }
       var b = closest(e.target, '[data-star]');
+      var p = closest(e.target, '[data-pin]');
+      if (p) {
+        var pinName = p.getAttribute('data-pin');
+        var pinRow = sessionRows.filter(function (x) { return x.name === pinName; })[0];
+        if (!pinRow) { return; }
+        var pinOn = !pinRow.pinned;
+        api.post('/session_pin.php', { session: pinName, pinned: pinOn ? '1' : '0' }).then(function (res) {
+          if (!res || !res.ok) { api.toast((res && res.message) || 'Could not pin', true); return; }
+          pinRow.pinned = pinOn;
+          api.toast(pinOn ? 'Pinned' : 'Unpinned');
+          if (pinName === session) { api.detail().pinned = pinOn; }
+          renderSessionRows();
+        }).catch(function () { api.toast('Network error', true); });
+        return;
+      }
       if (!b) { return; }
       var name = b.getAttribute('data-star');
       var row = sessionRows.filter(function (x) { return x.name === name; })[0];

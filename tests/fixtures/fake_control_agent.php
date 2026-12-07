@@ -128,6 +128,10 @@ switch ($request['action'] ?? '') {
         echo json_encode(['ok' => true, 'name' => $target, 'message' => "Session {$target} stopped; its conversation can be resumed"]);
         break;
 
+    case 'pin_session':
+        echo json_encode(['ok' => true, 'session' => (string)($request['session'] ?? ''), 'pinned' => (bool)($request['pinned'] ?? false)]);
+        break;
+
     default:
         echo json_encode(['ok' => false, 'message' => 'unexpected']);
 }

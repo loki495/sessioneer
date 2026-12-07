@@ -457,6 +457,11 @@ final class FlowService
         if ($new === null) {
             return $close('closed', 'the receiver no longer exists; the source was left as it is');
         }
+        if (!empty($old['pinned'])) {
+            // A pin holds off automatic archival; the rotation stays open, so unpinning
+            // lets the next pass archive the source as usual.
+            return ['waiting', 'the source is pinned'];
+        }
 
         $command = Config::sessioneer_config('SESSIONEER_CLAIMS_CMD', '');
         if ($command === '') {

@@ -216,6 +216,7 @@
 
     $('sess-info-head-actions').innerHTML = '<button type="button" class="ui-icon-btn" data-info="sessions" aria-label="Sessions">&#9776;</button>'
       + '<button type="button" class="ui-icon-btn" data-info="star" aria-pressed="' + (d.starred ? 'true' : 'false') + '" aria-label="' + (d.starred ? 'Unstar' : 'Star') + '">' + (d.starred ? '&#9733;' : '&#9734;') + '</button>'
+      + '<button type="button" class="ui-icon-btn ui-pin' + (d.pinned ? ' is-on' : '') + '" data-info="pin" aria-pressed="' + (d.pinned ? 'true' : 'false') + '" aria-label="' + (d.pinned ? 'Unpin' : 'Pin') + ' session (exempt from automatic reaping)" title="' + (d.pinned ? 'Pinned: automatic cleanup and rotation reaping leave it alone' : 'Pin to keep automatic cleanup and rotation reaping away') + '"><svg class="ui-pin-glyph" aria-hidden="true"><use href="#ui-pin-glyph"></use></svg></button>'
       + '<button type="button" class="ui-btn" data-info="rename">Rename</button>'
       + '<button type="button" class="ui-btn ui-btn-danger" data-info="kill">Kill</button>';
 
@@ -256,6 +257,14 @@
       api.post('/session_star.php', { session: session, starred: on ? '1' : '0' }).then(function (res) {
         if (!res.ok) { api.toast(res.message || 'Could not star', true); return; }
         d.starred = on; buildInfo(d);
+      });
+    } else if (what === 'pin') {
+      var pinned = !d.pinned;
+      api.post('/session_pin.php', { session: session, pinned: pinned ? '1' : '0' }).then(function (res) {
+        if (!res.ok) { api.toast(res.message || 'Could not pin', true); return; }
+        d.pinned = pinned;
+        api.toast(pinned ? 'Pinned' : 'Unpinned');
+        buildInfo(d);
       });
     } else if (what === 'tags') {
       var tagText = window.prompt('Tags (comma separated):', (d.tags || []).join(', '));

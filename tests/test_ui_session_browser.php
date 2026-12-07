@@ -516,6 +516,11 @@ try {
         assert_true(uib_wait($page, "document.querySelectorAll('#sess-sessions-list [aria-pressed=\"true\"]').length === 1"), 'sessions popup: the star toggle marks the row');
         assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-sessions').open"), 'sessions popup: stays open after starring');
         assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#sess-sessions-list .is-starred').length"), 'sessions popup: a starred row is highlighted');
+        cdp_evaluate($page, "document.querySelector('#sess-sessions-list [data-pin]').click()");
+        assert_true(uib_wait($page, "window.__posted.filter(function (p) { return p.url.indexOf('session_pin') >= 0; }).length === 1"), 'sessions popup: the pin toggle posts to session_pin');
+        assert_contains('pinned=1', (string)cdp_evaluate($page, "window.__posted.filter(function (p) { return p.url.indexOf('session_pin') >= 0; })[0].body"), 'sessions popup: it sends the pinned state');
+        assert_true(uib_wait($page, "document.querySelectorAll('#sess-sessions-list .ui-pin.is-on').length === 1"), 'sessions popup: a pinned row shows the pin on');
+        assert_equal('true', cdp_evaluate($page, "document.querySelector('#sess-sessions-list [data-pin]').getAttribute('aria-pressed')"), 'sessions popup: the pin button reports its state');
         assert_equal('sticky', cdp_evaluate($page, "getComputedStyle(document.querySelector('#sess-sessions .ui-sheet-head')).position"), 'popups: the header stays fixed while the body scrolls');
         cdp_evaluate($page, "document.getElementById('sess-sessions').close()");
         cdp_evaluate($page, <<<'JS'

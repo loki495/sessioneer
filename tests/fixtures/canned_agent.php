@@ -636,6 +636,7 @@ $response = match ($action) {
             : ['ok' => true, 'matches' => []])
         : ['ok' => false, 'message' => 'Transcript file not found'],
     'star_session' => ['ok' => true],
+    'pin_session' => ['ok' => true, 'pinned' => (bool)($request['pinned'] ?? false)],
     'health_check' => ['ok' => true, 'checks' => [
         ['key' => 'tmux', 'section' => 'Services', 'label' => 'tmux server', 'ok' => true],
         ['key' => 'hook', 'section' => 'Hooks', 'label' => 'Session hook', 'ok' => false, 'detail' => 'not installed'],

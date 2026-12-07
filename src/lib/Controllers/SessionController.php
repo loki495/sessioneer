@@ -136,6 +136,18 @@ class SessionController extends Controller
         ]));
     }
 
+    /** POST-only JSON endpoint for the pin toggle: a pinned session is exempt from automatic reaping. */
+    public function pin(): void
+    {
+        $this->require_post_json();
+
+        echo json_encode(AgentClient::agent_call([
+            'action' => 'pin_session',
+            'session' => trim((string)($_POST['session'] ?? '')),
+            'pinned' => ($_POST['pinned'] ?? '') === '1',
+        ]));
+    }
+
     /**
      * POST-only JSON endpoint for session.php's mode toggle. Same AJAX
      * pattern as send() above - clicked often enough that a full page

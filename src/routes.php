@@ -81,6 +81,7 @@ $router->post('/session_send.php', [SessionController::class, 'send']);
 $router->post('/session_rename.php', [SessionController::class, 'rename']);
 $router->post('/session_tags.php', [SessionController::class, 'tags']);
 $router->post('/session_star.php', [SessionController::class, 'star']);
+$router->post('/session_pin.php', [SessionController::class, 'pin']);
 $router->get('/session_mode.php', [SessionController::class, 'setMode']);
 $router->post('/session_mode.php', [SessionController::class, 'setMode']);
 $router->get('/session_effort.php', [SessionController::class, 'setEffort']);
