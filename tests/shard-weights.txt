@@ -174,3 +174,7 @@ test_bulk_send.php 35
 test_canned_messages.php 1
 test_claude_headless_hook_wait.php 95
 test_multi_send_web.php 15
+test_cli_pin.php 2
+test_local_file_service.php 1
+test_offline_browser.php 40
+test_session_pin.php 1
