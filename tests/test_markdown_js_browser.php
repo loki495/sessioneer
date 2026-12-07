@@ -74,6 +74,16 @@ $cases = [
     ["```\n| a |\n|---|\n```", '<pre class="whitespace-pre overflow-auto rounded border border-slate-800 bg-slate-950/60 px-2 py-1.5 text-xs text-slate-300 my-1"><code>| a |' . "\n" . '|---|</code></pre>'],
 ];
 
+$relativeCases = [
+    ['[Next step](02-install.md)', '/home/andres/www/site/docs', '<p class="whitespace-pre-wrap break-words"><a class="md-file-link" href="/session_file_raw.php?path=%2Fhome%2Fandres%2Fwww%2Fsite%2Fdocs%2F02-install.md" data-file="/home/andres/www/site/docs/02-install.md">Next step</a></p>'],
+    ['[Readme](../README.md)', '/home/andres/www/site/docs', '<p class="whitespace-pre-wrap break-words"><a class="md-file-link" href="/session_file_raw.php?path=%2Fhome%2Fandres%2Fwww%2Fsite%2FREADME.md" data-file="/home/andres/www/site/README.md">Readme</a></p>'],
+    ['[Section](notes.md#top)', '/home/andres/www/site/docs', '<p class="whitespace-pre-wrap break-words"><a class="md-file-link" href="/session_file_raw.php?path=%2Fhome%2Fandres%2Fwww%2Fsite%2Fdocs%2Fnotes.md" data-file="/home/andres/www/site/docs/notes.md">Section</a></p>'],
+    ['[Top](#top)', '/home/andres/www/site/docs', '<p class="whitespace-pre-wrap break-words">[Top](#top)</p>'],
+    ['[Remote](https://example.test/)', '/home/andres/www/site/docs', '<p class="whitespace-pre-wrap break-words"><a href="https://example.test/" target="_blank" rel="noopener noreferrer">Remote</a></p>'],
+    ['[Absolute](/home/andres/www/site/docs/x.md)', '/home/andres/www/site', '<p class="whitespace-pre-wrap break-words"><a class="md-file-link" href="/session_file_raw.php?path=%2Fhome%2Fandres%2Fwww%2Fsite%2Fdocs%2Fx.md" data-file="/home/andres/www/site/docs/x.md">Absolute</a></p>'],
+    ['[Next step](02-install.md)', '', '<p class="whitespace-pre-wrap break-words">[Next step](02-install.md)</p>'],
+];
+
 $browser = null;
 $page = null;
 
@@ -94,6 +104,10 @@ try {
         if ($setupOk === true) {
             foreach ($cases as $i => [$input, $expected]) {
                 assert_equal($expected, cdp_evaluate($page, 'renderMarkdown(' . json_encode($input) . ');'), "renderMarkdown: case #{$i} (" . substr(json_encode($input), 0, 40) . ')');
+            }
+
+            foreach ($relativeCases as $i => [$input, $base, $expected]) {
+                assert_equal($expected, cdp_evaluate($page, 'renderMarkdown(' . json_encode($input) . ', null, ' . json_encode($base) . ');'), "renderMarkdown from a file folder: case #{$i} (" . substr(json_encode($input), 0, 40) . ')');
             }
         }
     }

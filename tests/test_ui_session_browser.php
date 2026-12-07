@@ -203,6 +203,10 @@ try {
         assert_true(uib_wait($page, "!document.getElementById('sess-fullscreen').hidden && !!document.querySelector('#sess-fullscreen-doc .md-heading')"), 'file links: clicking opens the viewer with rendered markdown');
         assert_contains('~/www/demo-project/docs/ansible.md', (string)cdp_evaluate($page, "document.getElementById('sess-fullscreen-path').textContent"), 'file links: the viewer names the file');
         assert_contains('/session_file_raw.php?path=', (string)cdp_evaluate($page, "document.getElementById('sess-fullscreen-open').getAttribute('href')"), 'file links: Open original points at the raw file');
+        assert_equal('/home/user/www/demo-project/docs/setup.md', cdp_evaluate($page, "document.querySelector('#sess-fullscreen-doc a.md-file-link').getAttribute('data-file')"), 'file links: a relative link inside the open file resolves against its folder');
+        cdp_evaluate($page, "document.querySelector('#sess-fullscreen-doc a.md-file-link').click()");
+        assert_true(uib_wait($page, "!document.getElementById('sess-fullscreen').hidden && document.getElementById('sess-fullscreen-path').textContent.indexOf('setup.md') !== -1"), 'file links: the linked file opens in the same viewer');
+        assert_contains('Run make setup.', (string)cdp_evaluate($page, "document.getElementById('sess-fullscreen-doc').textContent"), 'file links: the second file is rendered too');
         cdp_evaluate($page, "document.getElementById('sess-fullscreen-close').click()");
         assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-fullscreen').hidden"), 'file links: Close hides the viewer');
         cdp_evaluate($page, "document.querySelector('#sess-list .sess-code [data-act=\"fullscreen\"]').click()");

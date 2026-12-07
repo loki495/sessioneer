@@ -599,6 +599,38 @@ function mdIsExternalUrl(url) {
   }
 }
 
+// A link inside a local file means the file next to it, so renderMarkdown sets
+// the folder it is rendering from and relative targets resolve against it.
+var mdLinkBase = '';
+
+function mdJoinPath(base, target) {
+  var parts = String(base + '/' + target).split('/');
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var part = parts[i];
+    if (part === '' || part === '.') { continue; }
+    if (part === '..') { out.pop(); continue; }
+    out.push(part);
+  }
+  return '/' + out.join('/');
+}
+
+// The absolute path a relative link inside an open file points at, or null for
+// an anchor, another scheme, or when no file context is active.
+function mdResolveRelative(target) {
+  if (!mdLinkBase || !target || target.charAt(0) === '#' || target.charAt(0) === '/'
+    || target.indexOf('~/') === 0 || target.indexOf('//') === 0) { return null; }
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(target)) { return null; }
+  var cut = target.search(/[?#]/);
+  var path = cut === -1 ? target : target.slice(0, cut);
+  return path ? mdJoinPath(mdLinkBase, path) : null;
+}
+
+function mdFileLinkHtml(text, target) {
+  return '<a class="md-file-link" href="/session_file_raw.php?path=' + encodeURIComponent(target)
+    + '" data-file="' + escapeHtml(target) + '">' + text + '</a>';
+}
+
 function mdLinkHtml(label, target) {
   var text = escapeHtml(label.replace(/\\([\[\]\\])/g, '$1'));
 
@@ -610,10 +642,8 @@ function mdLinkHtml(label, target) {
     return '<a href="' + escapeHtml(url.href) + '"' + (external ? ' target="_blank" rel="noopener noreferrer"' : '') + '>' + text + '</a>';
   }
 
-  if (!mdLooksLikeFilePath(target)) { return null; }
-
-  return '<a class="md-file-link" href="/session_file_raw.php?path=' + encodeURIComponent(target)
-    + '" data-file="' + escapeHtml(target) + '">' + text + '</a>';
+  var file = mdLooksLikeFilePath(target) ? target : mdResolveRelative(target);
+  return file ? mdFileLinkHtml(text, file) : null;
 }
 
 // Protect code and links from the emphasis passes, then escape all text
@@ -712,7 +742,17 @@ function mdRenderTable(table) {
 }
 
 // renderCode(code, lang) may return HTML for a fenced block, or null to keep the plain <pre>.
-function renderMarkdown(text, renderCode) {
+function renderMarkdown(text, renderCode, baseDir) {
+  var previous = mdLinkBase;
+  mdLinkBase = typeof baseDir === 'string' ? baseDir : '';
+  try {
+    return mdRenderSegments(text, renderCode);
+  } finally {
+    mdLinkBase = previous;
+  }
+}
+
+function mdRenderSegments(text, renderCode) {
   var extracted = mdExtractFencedCodeBlocks(text);
   var segments = mdSplitIntoSegments(extracted.text);
 

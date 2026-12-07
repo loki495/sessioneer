@@ -1320,6 +1320,12 @@
 
   function viewerRawUrl(path) { return '/session_file_raw.php?' + qs({ path: path }); }
 
+  // A markdown file's own links are relative to the folder it sits in.
+  function mdFileBase(path) {
+    var slash = String(path || '').lastIndexOf('/');
+    return slash > 0 ? String(path).slice(0, slash) : '';
+  }
+
   function showFile(file) {
     var path = file.path || '';
     var name = file.name || path;
@@ -1344,7 +1350,7 @@
 
     if (file.kind === 'markdown') {
       viewerDoc.hidden = false;
-      viewerDoc.innerHTML = renderMarkdown(viewerValue);
+      viewerDoc.innerHTML = renderMarkdown(viewerValue, null, mdFileBase(path));
     } else if (file.kind === 'text') {
       viewerText.hidden = false;
       var lang = mdGuessLanguage(file.lang, viewerValue);
