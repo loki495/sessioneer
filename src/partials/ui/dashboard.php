@@ -42,6 +42,7 @@
         <button type="button" class="ui-btn ui-btn-quiet" data-act="mark-all-read" id="ui-mark-all">Mark all read</button>
       </div>
     </div>
+    <div class="ui-toolbar-actions"><button type="button" class="ui-btn ui-btn-quiet" id="ui-review-sessions">Review sessions</button></div>
     <div id="ui-interactive-warning" class="ui-banner ui-banner-warn" role="status" hidden></div>
     <label class="ui-search">
       <span class="ui-sr">Filter current sessions</span>
@@ -168,6 +169,11 @@
 <dialog id="ui-new-dialog" class="ui-sheet">
   <form method="dialog" id="ui-new-form" class="ui-sheet-body">
     <div class="ui-sheet-head"><h2>New session</h2><button type="button" class="ui-icon-btn" data-close aria-label="Close">&times;</button></div>
+    <div id="ui-review-result" class="ui-banner ui-banner-warn" role="alert" hidden>
+      <span id="ui-review-result-text"></span>
+      <a id="ui-review-result-link" class="ui-inline-link" hidden>Open the created session</a>
+      <button type="button" class="ui-btn" id="ui-review-reset" hidden>I checked; allow another launch</button>
+    </div>
     <div id="ui-new-interactive-warning" class="ui-banner ui-banner-warn" role="status" hidden></div>
 
     <label class="ui-field">Agent
