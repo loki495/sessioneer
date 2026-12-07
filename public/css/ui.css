@@ -621,6 +621,14 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
   .ui-select-bar { gap: 2px; }
   .ui-select-bar .ui-btn { padding: 0 3px; font-size: 0.76rem; }
   .ui-select-count { font-size: 0.74rem; }
+  /* Five controls do not fit one 390px row with every font; Schedule becomes a clock icon. */
+  .ui-select-bar [data-select-schedule] { position: relative; padding: 0 8px; }
+  .ui-select-sched-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .ui-select-bar [data-select-schedule]::before {
+    content: ""; display: block; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%;
+    background: linear-gradient(currentColor, currentColor) 4px 0 / 2px 5px no-repeat,
+      linear-gradient(currentColor, currentColor) 5px 4px / 4px 2px no-repeat;
+  }
 }
 
 .ui-bulk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
