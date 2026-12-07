@@ -124,6 +124,50 @@ class AgentClient
         }
     }
 
+    /**
+     * Reviewer creation and first-message delivery must never be replayed after
+     * dispatch: both the host socket and the runtime's own socket can lose a reply.
+     *
+     * @param array<string,mixed> $request
+     * @return array<string,mixed>
+     */
+    public static function agent_call_reviewer(array $request): array
+    {
+        $payload = json_encode($request);
+        if ($payload === false) {
+            return ['ok' => false, 'unknown' => false, 'message' => 'Could not encode the request; nothing was sent'];
+        }
+        $socket = @stream_socket_client('unix://' . self::agent_socket_path(), $errno, $errstr, 5);
+        if ($socket === false) {
+            return ['ok' => false, 'unknown' => false, 'message' => 'Cannot reach the host agent; nothing was sent'];
+        }
+        $unknown = ['ok' => false, 'unknown' => true, 'message' => 'The request may have completed. Check the session before trying again.'];
+        try {
+            if (!stream_set_timeout($socket, 30)) {
+                return ['ok' => false, 'unknown' => false, 'message' => 'Could not configure the connection; nothing was sent'];
+            }
+            $offset = 0;
+            while ($offset < strlen($payload)) {
+                $written = @fwrite($socket, substr($payload, $offset));
+                if ($written === false || $written === 0) { return $unknown; }
+                $offset += $written;
+            }
+            if (!@stream_socket_shutdown($socket, STREAM_SHUT_WR)) { return $unknown; }
+            $raw = @stream_get_contents($socket, 1048577);
+            $meta = stream_get_meta_data($socket);
+            if ($raw === false || strlen($raw) > 1048576 || $meta['timed_out']) { return $unknown; }
+            $response = json_decode($raw, true);
+            // A host refusal can itself be an obscured manager-socket failure.
+            // Retain a known name even if the runtime could not confirm launch.
+            if (!is_array($response)) { return $unknown; }
+            if (($response['ok'] ?? null) !== true) {
+                return is_string($response['name'] ?? null) ? $unknown + ['name' => $response['name']] : $unknown;
+            }
+            return $response;
+        } finally {
+            fclose($socket);
+        }
+    }
     /** A deadline across connect/write/read, used by Quick Prompt only.
      * Closing this client socket never cancels a managed agent session.
      * @param array<string, mixed> $request

@@ -381,6 +381,9 @@ class UiController extends Controller
 
         $result = match ((string)($_POST['action'] ?? '')) {
             'new' => $this->create_session(),
+            'reviewer_new' => $this->create_reviewer(),
+            'reviewer_status' => $this->reviewer_status(),
+            'reviewer_reset' => $this->reviewer_reset(),
             'tags' => AgentClient::agent_call(['action' => 'tags_set', 'session' => (string)($_POST['session'] ?? ''), 'mode' => (string)($_POST['mode'] ?? ''), 'tags' => $_POST['tags'] ?? []]),
             'resume' => $this->resume_session(),
             'switch_runtime' => $this->agent_with_redirect([
@@ -793,6 +796,190 @@ class UiController extends Controller
         }
 
         return $created;
+    }
+
+    /** @return array<string,mixed> */
+    private function create_reviewer(): array
+    {
+        $workdir = $_POST['workdir'] ?? null;
+        $agent = $_POST['agent'] ?? null;
+        $prompt = $_POST['prompt'] ?? null;
+        if (!is_string($workdir) || trim($workdir) === '' || !str_starts_with(trim($workdir), '/') || str_contains($workdir, "\0")
+            || !is_string($agent) || !isset(UiView::AGENT_OPTIONS[$agent]) || $agent === 'antigravity'
+            || !is_string($prompt) || trim($prompt) === '' || !mb_check_encoding($prompt, 'UTF-8')) {
+            return ['ok' => false, 'unknown' => false, 'message' => 'Choose a valid agent and working directory and write a review prompt'];
+        }
+        foreach (['profile', 'model', 'model_provider', 'starting_mode', 'tags'] as $field) {
+            if (isset($_POST[$field]) && !is_string($_POST[$field])) {
+                return ['ok' => false, 'unknown' => false, 'message' => 'Malformed reviewer settings'];
+            }
+        }
+        $tools = self::posted_flag('enable_task_tools');
+        if ($tools === null) {
+            return ['ok' => false, 'unknown' => false, 'message' => 'Malformed reviewer settings'];
+        }
+        $params = [
+            'action' => 'create', 'workdir' => trim($workdir), 'agent' => $agent,
+            'tags' => $_POST['tags'] ?? '', 'starting_mode' => trim((string)($_POST['starting_mode'] ?? '')),
+            'enable_task_tools' => $tools,
+        ];
+        if ($agent === 'claude') { $params['runtime'] = 'headless'; }
+        foreach (['profile', 'model', 'model_provider'] as $field) {
+            $value = trim((string)($_POST[$field] ?? ''));
+            if ($value !== '') { $params[$field] = $value; }
+        }
+
+        // Reserve under the browser session lock, then release it before any
+        // host call so other requests can inspect the in-flight launch.
+        $reserved = self::reviewer_reserve();
+        if (!is_string($reserved['token'] ?? null)) {
+            return $reserved;
+        }
+        $token = $reserved['token'];
+        // A disconnected browser must not prevent final state from being saved.
+        ignore_user_abort(true);
+        $created = AgentClient::agent_call_reviewer($params);
+        if (($created['ok'] ?? null) !== true) {
+            $failedLink = self::reviewer_session_link($created['name'] ?? null);
+            $out = [
+                'ok' => false, 'unknown' => (bool)($created['unknown'] ?? false),
+                'message' => (string)($created['message'] ?? 'Could not create the reviewer'),
+            ];
+            if ($failedLink !== null) {
+                $out['redirect'] = $failedLink;
+                $out['message'] = 'The reviewer may have been created. Open the session and check before trying again.';
+            }
+            if ($out['unknown'] === true || $failedLink !== null) {
+                self::reviewer_save($token, ['state' => 'unknown', 'unknown' => true, 'message' => $out['message']] + ($failedLink !== null ? ['redirect' => $failedLink] : []));
+            } else {
+                self::reviewer_clear($token);
+            }
+            return $out;
+        }
+        $name = $created['name'] ?? null;
+        $redirect = self::reviewer_session_link($name);
+        if ($redirect === null || !is_string($name)) {
+            $message = 'A reviewer may have started, but its session name was not returned. Check sessions before trying again.';
+            self::reviewer_save($token, ['state' => 'unknown', 'unknown' => true, 'message' => $message]);
+            return ['ok' => false, 'unknown' => true, 'message' => $message];
+        }
+
+        $pendingMessage = 'The reviewer was created; its first message may still be sending. Open the session and check before retrying.';
+        if (!self::reviewer_save($token, ['state' => 'created', 'unknown' => true, 'redirect' => $redirect, 'message' => $pendingMessage])) {
+            // A reset fences this worker, and an unpersisted link must never be
+            // followed by a first-message dispatch.
+            return ['ok' => false, 'unknown' => true, 'redirect' => $redirect, 'message' => 'The reviewer was created, but its launch record changed or could not be saved. Open the session and check it.'];
+        }
+        $sent = AgentClient::agent_call_reviewer(['action' => 'send_message', 'session' => $name, 'text' => $prompt, 'attachment_paths' => []]);
+        if (($sent['ok'] ?? null) !== true) {
+            $out = [
+                'ok' => false, 'unknown' => (bool)($sent['unknown'] ?? false), 'redirect' => $redirect,
+                'message' => ($sent['unknown'] ?? false)
+                    ? 'The reviewer was created, but its first message may not have been delivered. Open the session and check before retrying.'
+                    : 'The reviewer was created, but its first message was not sent. Open the session to continue.',
+            ];
+            self::reviewer_save($token, ['state' => ($out['unknown'] ? 'unknown' : 'failed'), 'unknown' => $out['unknown'], 'redirect' => $redirect, 'message' => $out['message']]);
+            return $out;
+        }
+        if (!self::reviewer_save($token, ['state' => 'sent', 'unknown' => false, 'redirect' => $redirect, 'message' => 'Created reviewer'])) {
+            return ['ok' => false, 'unknown' => true, 'redirect' => $redirect, 'message' => 'The reviewer was created; open the session to check its first message.'];
+        }
+        return ['ok' => true, 'redirect' => $redirect, 'message' => 'Created reviewer'];
+    }
+
+    /** @return array<string,mixed> */
+    private static function reviewer_reserve(): array
+    {
+        @AuthService::start_app_session();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return ['ok' => false, 'unknown' => false, 'message' => 'Could not save a reviewer launch record; nothing was sent'];
+        }
+        $current = $_SESSION['reviewer_launch'] ?? null;
+        if (is_array($current)) {
+            $out = ['ok' => false, 'unknown' => true, 'message' => 'A reviewer launch is already recorded. Check it before starting another.'];
+            if (is_string($current['redirect'] ?? null)) { $out['redirect'] = $current['redirect']; }
+            session_write_close();
+            return $out;
+        }
+        try {
+            $token = bin2hex(random_bytes(16));
+        } catch (\Throwable) {
+            session_write_close();
+            return ['ok' => false, 'unknown' => false, 'message' => 'Could not reserve the reviewer launch; nothing was sent'];
+        }
+        $_SESSION['reviewer_launch'] = ['token' => $token, 'state' => 'pending', 'unknown' => true, 'message' => 'A reviewer may be starting. Check sessions before trying again.'];
+        if (!session_write_close()) {
+            return ['ok' => false, 'unknown' => false, 'message' => 'Could not save a reviewer launch record; nothing was sent'];
+        }
+        return ['token' => $token];
+    }
+
+    /** @param array<string,mixed> $state */
+    private static function reviewer_save(string $token, array $state): bool
+    {
+        @AuthService::start_app_session();
+        if (session_status() !== PHP_SESSION_ACTIVE) { return false; }
+        $current = $_SESSION['reviewer_launch'] ?? null;
+        if (!is_array($current) || ($current['token'] ?? null) !== $token) {
+            session_write_close();
+            return false;
+        }
+        $_SESSION['reviewer_launch'] = ['token' => $token] + $state;
+        return session_write_close();
+    }
+
+    private static function reviewer_clear(string $token): bool
+    {
+        @AuthService::start_app_session();
+        if (session_status() !== PHP_SESSION_ACTIVE) { return false; }
+        $current = $_SESSION['reviewer_launch'] ?? null;
+        if (!is_array($current) || ($current['token'] ?? null) !== $token) {
+            session_write_close();
+            return false;
+        }
+        unset($_SESSION['reviewer_launch']);
+        return session_write_close();
+    }
+
+    /** @return array<string,mixed> */
+    private function reviewer_status(): array
+    {
+        header('Cache-Control: no-store');
+        @AuthService::start_app_session();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return ['ok' => false, 'message' => 'Could not read the reviewer launch record'];
+        }
+        $current = $_SESSION['reviewer_launch'] ?? null;
+        if (is_array($current)) { unset($current['token']); }
+        if (!session_write_close()) {
+            return ['ok' => false, 'message' => 'Could not read the reviewer launch record'];
+        }
+        return ['ok' => true, 'launch' => is_array($current) ? $current : null];
+    }
+
+    /** @return array<string,mixed> */
+    private function reviewer_reset(): array
+    {
+        if (($_POST['confirmed'] ?? null) !== '1') {
+            return ['ok' => false, 'message' => 'Confirm that you checked the previous reviewer launch'];
+        }
+        @AuthService::start_app_session();
+        if (session_status() !== PHP_SESSION_ACTIVE) {
+            return ['ok' => false, 'message' => 'Could not reset the reviewer launch record'];
+        }
+        unset($_SESSION['reviewer_launch']);
+        return session_write_close()
+            ? ['ok' => true, 'message' => 'Reviewer launch record cleared']
+            : ['ok' => false, 'message' => 'Could not reset the reviewer launch record'];
+    }
+
+    private static function reviewer_session_link(mixed $name): ?string
+    {
+        if (!is_string($name) || trim($name) === '' || strlen($name) > 200
+            || !mb_check_encoding($name, 'UTF-8') || preg_match('/[\x00-\x1f\x7f]/', $name)) {
+            return null;
+        }
+        return '/session?session=' . urlencode($name);
     }
 
     /** @return array<string, mixed> */
