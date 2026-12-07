@@ -169,6 +169,20 @@ try {
     $plan = json_decode(curl_request('GET', "{$base}/session_plan_files.php?session=" . UIS_SESSION, [], $jar)['body'], true);
     assert_equal(['PLAN.md', 'handoff-2026-08-08.md'], array_column($plan['files'] ?? [], 'name'), 'files: plan/handoff list');
 
+    // --- local file links: JSON preview + the raw bytes ---
+    $localPath = '/home/user/www/demo-project/docs/ansible.md';
+    $local = json_decode(curl_request('GET', "{$base}/session_file.php?path=" . rawurlencode($localPath), [], $jar)['body'], true);
+    assert_equal(true, $local['ok'] ?? null, 'session file: a local markdown path is read through the agent');
+    assert_equal('markdown', $local['kind'] ?? null, 'session file: markdown is classified for rendering');
+    assert_contains('ansible-playbook site.yml', $local['text'] ?? '', 'session file: the text is returned for the viewer');
+    assert_equal('~/www/demo-project/docs/ansible.md', $local['display_path'] ?? null, 'session file: the home prefix is shown as ~');
+    $localMissing = json_decode(curl_request('GET', "{$base}/session_file.php?path=" . rawurlencode('/etc/passwd'), [], $jar)['body'], true);
+    assert_equal(false, $localMissing['ok'] ?? null, 'session file: an unknown path is refused, not an error page');
+    $localRaw = curl_request('GET', "{$base}/session_file_raw.php?path=" . rawurlencode($localPath), [], $jar);
+    assert_equal(200, $localRaw['status'], 'session file raw: streams the file');
+    assert_contains('text/markdown', $localRaw['headers']['content-type'] ?? '', 'session file raw: markdown is served as text, never html');
+    assert_contains('ansible-playbook site.yml', $localRaw['body'], 'session file raw: the bytes are the file');
+
     // --- archived-session page ---
     $arch = curl_request('GET', "{$base}/archived-session?agent_session_id=" . UIS_ARCHIVED . '&jump_line=5', [], $jar);
     assert_equal(200, $arch['status'], 'GET /archived-session: 200');

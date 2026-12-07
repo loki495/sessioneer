@@ -10,6 +10,19 @@
   --sub: #7c3aed;
   --sub-bg: #ede9fe;
   --footer-h: 120px;
+  --tok-kw: #9333ea;
+  --tok-str: #15803d;
+  --tok-num: #b45309;
+  --tok-com: #64748b;
+  --tok-key: #0e7490;
+  --tok-var: #b91c1c;
+  --tok-lit: #c2410c;
+  --tok-tag: #1d4ed8;
+  --tok-attr: #7c3aed;
+  --tok-meta: #475569;
+  --tok-hunk: #7c3aed;
+  --tok-ins: #15803d;
+  --tok-del: #b91c1c;
 }
 :root[data-theme="dark"] {
   --user-bg: #27306b;
@@ -19,6 +32,19 @@
   --plan-bg: #3a2a0a;
   --sub: #c4b5fd;
   --sub-bg: #2a1f4d;
+  --tok-kw: #c4b5fd;
+  --tok-str: #86efac;
+  --tok-num: #fcd34d;
+  --tok-com: #94a3b8;
+  --tok-key: #67e8f9;
+  --tok-var: #fca5a5;
+  --tok-lit: #fdba74;
+  --tok-tag: #93c5fd;
+  --tok-attr: #d8b4fe;
+  --tok-meta: #cbd5e1;
+  --tok-hunk: #d8b4fe;
+  --tok-ins: #86efac;
+  --tok-del: #fca5a5;
 }
 
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
@@ -204,6 +230,52 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .sess-viewer-stage img { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
 .sess-viewer-stage.is-full img { max-width: none; max-height: none; cursor: zoom-out; }
 .sess-fullscreen-text { flex: 1; min-height: 0; margin: 0; padding: 12px; overflow: auto; font-size: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sess-fullscreen-path { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; font-family: var(--mono); }
+.sess-fullscreen-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.sess-fullscreen-doc { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px 40px; font-size: 0.92rem; line-height: 1.55; overflow-wrap: anywhere; }
+.sess-fullscreen-media { flex: 1; min-height: 0; display: flex; overflow: auto; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
+.sess-fullscreen-media img { margin: auto; max-width: 100%; }
+
+/* Markdown inside a rendered file: same shapes as the transcript, framed to read as a document. */
+.sess-fullscreen-doc > * + * { margin-top: 0.6em; }
+.sess-fullscreen-doc p { margin: 0; white-space: pre-wrap; }
+.sess-fullscreen-doc code { padding: 1px 5px; border-radius: 5px; background: var(--code-bg); font-size: 0.88em; }
+.sess-fullscreen-doc pre { margin: 0.6em 0; padding: 9px 11px; border-radius: 8px; background: var(--code-bg); overflow-x: auto; font-size: 0.8rem; white-space: pre; overflow-wrap: normal; }
+.sess-fullscreen-doc pre code { padding: 0; background: none; font-size: inherit; }
+.sess-fullscreen-doc ul, .sess-fullscreen-doc ol { margin: 0.5em 0; padding-left: 1.4em; }
+.sess-fullscreen-doc li { white-space: pre-wrap; }
+.sess-fullscreen-doc .md-table { max-width: 100%; max-height: none; }
+
+/* ---- markdown extras: headings, quotes, rules, task lists ---- */
+.md-heading { margin: 0.2em 0 0; font-weight: 650; line-height: 1.25; }
+.md-heading-1 { font-size: 1.3rem; }
+.md-heading-2 { font-size: 1.15rem; }
+.md-heading-3 { font-size: 1.02rem; }
+.md-heading-4, .md-heading-5, .md-heading-6 { font-size: 0.94rem; }
+.md-quote { margin: 0.5em 0; padding: 2px 0 2px 10px; border-left: 3px solid var(--border); color: var(--text-muted); }
+.md-hr { margin: 0.9em 0; border: 0; border-top: 1px solid var(--border); }
+.md-task { display: flex; align-items: flex-start; gap: 6px; list-style: none; }
+.md-task input { margin: 4px 0 0; }
+
+/* ---- syntax highlighting tokens ---- */
+.tok-kw { color: var(--tok-kw); font-weight: 600; }
+.tok-str { color: var(--tok-str); }
+.tok-num { color: var(--tok-num); }
+.tok-com { color: var(--tok-com); font-style: italic; }
+.tok-key { color: var(--tok-key); }
+.tok-var { color: var(--tok-var); }
+.tok-lit { color: var(--tok-lit); }
+.tok-tag { color: var(--tok-tag); }
+.tok-attr { color: var(--tok-attr); }
+.tok-meta { color: var(--tok-meta); font-weight: 600; }
+.tok-hunk { color: var(--tok-hunk); }
+.tok-ins { color: var(--tok-ins); }
+.tok-del { color: var(--tok-del); }
+/* The user bubble has its own palette; keep code there in the bubble's own text colour. */
+.sess-user .tok-kw, .sess-user .tok-str, .sess-user .tok-num, .sess-user .tok-com,
+.sess-user .tok-key, .sess-user .tok-var, .sess-user .tok-lit, .sess-user .tok-tag,
+.sess-user .tok-attr, .sess-user .tok-meta, .sess-user .tok-hunk, .sess-user .tok-ins,
+.sess-user .tok-del { color: inherit; }
 
 @media (min-width: 760px) { .sess-user { max-width: 75%; } }
 

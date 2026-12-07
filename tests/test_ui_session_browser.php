@@ -192,6 +192,25 @@ try {
         cdp_evaluate($page, "window.fetch = window.__beforeHistoryPatch; UiSession.api.reload()");
         assert_true(uib_wait($page, "document.querySelectorAll('#sess-list > *').length > 5"), 'code: the canned transcript is back after the check');
 
+        // --- a local file link opens in the viewer, rendered by kind; a fence with a language highlights ---
+        $linkText = "See [Ansible commands](/home/user/www/demo-project/docs/ansible.md) for the playbook.\n\n```json\n{\"step\": \"install\", \"ok\": true}\n```";
+        cdp_evaluate($page, "(function () { var prev = window.fetch; window.__beforeFilePatch = prev; window.fetch = function (u, o) { if (String(u).indexOf('/history?') === 0) { return Promise.resolve(new Response(JSON.stringify({ ok: true, entries: [{ type: 'assistant', role: 'assistant', timestamp: '2026-01-01T12:00:05Z', blocks: [{ kind: 'text', text: " . json_encode($linkText) . " }], line: 3 }], has_more: false, next_before: null }), { status: 200 })); } return prev(u, o); }; true; }())");
+        cdp_evaluate($page, "UiSession.api.jumpTo(0)");
+        assert_true(uib_wait($page, "document.querySelectorAll('#sess-list a.md-file-link').length === 1"), 'file links: the transcript link is recognised');
+        assert_equal('/home/user/www/demo-project/docs/ansible.md', cdp_evaluate($page, "document.querySelector('#sess-list a.md-file-link').getAttribute('data-file')"), 'file links: the path travels for the host to read');
+        assert_true(cdp_evaluate($page, "!!document.querySelector('#sess-list .sess-code pre .tok-key')"), 'code: a json fence is highlighted in the transcript');
+        cdp_evaluate($page, "document.querySelector('#sess-list a.md-file-link').click()");
+        assert_true(uib_wait($page, "!document.getElementById('sess-fullscreen').hidden && !!document.querySelector('#sess-fullscreen-doc .md-heading')"), 'file links: clicking opens the viewer with rendered markdown');
+        assert_contains('~/www/demo-project/docs/ansible.md', (string)cdp_evaluate($page, "document.getElementById('sess-fullscreen-path').textContent"), 'file links: the viewer names the file');
+        assert_contains('/session_file_raw.php?path=', (string)cdp_evaluate($page, "document.getElementById('sess-fullscreen-open').getAttribute('href')"), 'file links: Open original points at the raw file');
+        cdp_evaluate($page, "document.getElementById('sess-fullscreen-close').click()");
+        assert_equal(true, cdp_evaluate($page, "document.getElementById('sess-fullscreen').hidden"), 'file links: Close hides the viewer');
+        cdp_evaluate($page, "document.querySelector('#sess-list .sess-code [data-act=\"fullscreen\"]').click()");
+        assert_true(cdp_evaluate($page, "!!document.querySelector('#sess-fullscreen-text .tok-key') && document.getElementById('sess-fullscreen-text').textContent.indexOf('\"step\"') !== -1"), 'code: Full screen keeps the highlighting and the readable text');
+        cdp_evaluate($page, "document.getElementById('sess-fullscreen-close').click()");
+        cdp_evaluate($page, "window.fetch = window.__beforeFilePatch; UiSession.api.reload()");
+        assert_true(uib_wait($page, "document.querySelectorAll('#sess-list > *').length > 5"), 'file links: the canned transcript is back after the check');
+
         // --- blocked prompt: no repeated "Waiting on" line, options, the agent's words before it ---
         $panel = (string)cdp_evaluate($page, "document.getElementById('sess-prompt').textContent");
         assert_contains('Do you want to proceed?', $panel, 'prompt: the question is shown once');

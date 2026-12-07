@@ -415,7 +415,26 @@ View section has **Wrap long lines in code blocks** (off by default, kept in `lo
 `v2s-wrapcode`) to wrap them instead.
 
 **Code blocks.** Every fenced block in message text gets Copy and Full screen, however short.
-Inline code and quotes are not fenced and get no buttons.
+Inline code and quotes are not fenced and get no buttons. A fence's info string (` ```json `), or the
+content itself when it has none, picks a highlighter: JSON, JavaScript/TypeScript, PHP, Python, shell,
+YAML, CSS, HTML/XML, SQL, INI/TOML and diff. Highlighting is a small tokenizer in `markdown.js` (no
+build step, no dependency) and stops at 20,000 characters, above which the block stays plain text.
+
+**Headings, quotes, rules and task lists.** `#`–`######` lines become headings, `>` lines a quote,
+`---`/`***`/`___` a horizontal rule, and `- [ ]`/`- [x]` list items render as disabled checkboxes.
+
+**File links.** A link whose target is an absolute path (`/home/andres/project/doc.md`) or starts with
+`~/` opens in the in-app viewer rather than the browser: the host reads the file (home directory only,
+see below) and the page renders it by type — Markdown as a document, other text highlighted by
+extension, images as the image, and anything binary with a download link. The same rules turn app
+routes (`/session?session=…`) away, so only real file paths are treated as files. A link to another
+site opens in a new tab; a link to this app's own pages navigates in place.
+
+**File viewer.** Full screen, a file link and the archived page's file links all use one overlay:
+Close, Copy (text and Markdown only), Open original (the raw file, `/session_file_raw.php`) and the
+file's path. Markdown is rendered with the same renderer as messages, so its own file links stack.
+The host refuses anything outside the home directory after `realpath()` (symlinks included), expands
+`~`, caps a text preview at 2 MB (saying so) and never serves text as `text/html`.
 
 **Tables.** A Markdown pipe table in message text (a header row, a `|---|` delimiter row with the same
 number of cells, then rows) is drawn as a table in its own scroll box: sideways when it is wider than the
@@ -436,8 +455,8 @@ session detail, hex-escaped so transcript text cannot close the `<script>`); the
 transcript comes from `/history` (the `session_history` action plus
 `include_thinking`) and is drawn by one client renderer for the first page,
 "Load older", and the live tail. An archived page opened on a search hit (`jump_line`) ends at the hit and has a **Load newer** button that calls `/archived-history` with `after` set to the last line shown (50 at a time; a short page hides the button, since `after` carries no `has_more`). Archived pages never poll. Each user and assistant message is a bubble or
-free text with Markdown (`markdown.js`). Links written as `[title](URL)` open HTTP or HTTPS destinations,
-including live and archived session pages. Every tool
+free text with Markdown (`markdown.js`). Links written as `[title](URL)` render as anchors (see
+**File links** above for which ones open a file, this app, or a new tab). Every tool
 call and its result is one collapsed `<details>` whose headline is the call's
 description; pretty-printed JSON results; plan, question, subagent,
 task-notification and agent-message cards; inline images and attachments as thumbnails. Polling is

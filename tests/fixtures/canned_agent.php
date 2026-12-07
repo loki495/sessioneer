@@ -30,6 +30,10 @@ const CANNED_TEST_IMAGE_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAA
 const CANNED_VAPID_PUBLIC_KEY = 'BAhRdSrCIQS6QqCKKxkfmfSQ_DyQk63-8zoSMWlb2PXjhuTym7Lxyboe7HSFwi79IJN7-wqbUbZmYR1CkLvXZSc';
 const CANNED_ATTACHMENT_FILE_UUID = 'canned-file-uuid-1';
 const CANNED_ATTACHMENT_BYTES = 'canned attachment bytes';
+// A markdown file named by a transcript link - the browser is in the container
+// and never reads it; read_local_file answers for exactly this path.
+const CANNED_LOCAL_FILE_PATH = '/home/user/www/demo-project/docs/ansible.md';
+const CANNED_LOCAL_FILE_TEXT = "# Ansible commands\n\n- `ansible-playbook site.yml`\n";
 const CANNED_IMAGE_ATTACHMENT_FILE_UUID = 'canned-file-uuid-2';
 const CANNED_ARCHIVED_CLAUDE_SESSION_ID = '99999999-8888-4777-a666-555555555555';
 // A non-default account, so the archived-list row/detail/resume fixtures
@@ -336,6 +340,23 @@ $response = match ($action) {
         : ['ok' => false, 'message' => 'Unknown working directory for this session'],
     'read_plan_file' => ($request['session'] ?? null) === CANNED_SESSION_NAME && ($request['filename'] ?? null) === 'PLAN.md'
         ? ['ok' => true, 'data' => base64_encode(CANNED_ATTACHMENT_BYTES), 'media_type' => 'text/markdown; charset=utf-8', 'filename' => 'PLAN.md']
+        : ['ok' => false, 'message' => 'File not found'],
+    'read_local_file' => (string)($request['path'] ?? '') === CANNED_LOCAL_FILE_PATH
+        ? (($request['raw'] ?? false) === true
+            ? ['ok' => true, 'data' => base64_encode(CANNED_LOCAL_FILE_TEXT), 'media_type' => 'text/markdown; charset=utf-8', 'filename' => 'ansible.md']
+            : [
+                'ok' => true,
+                'path' => CANNED_LOCAL_FILE_PATH,
+                'display_path' => '~/www/demo-project/docs/ansible.md',
+                'name' => 'ansible.md',
+                'size' => strlen(CANNED_LOCAL_FILE_TEXT),
+                'mtime' => 1700000000,
+                'kind' => 'markdown',
+                'lang' => '',
+                'media_type' => 'text/markdown; charset=utf-8',
+                'text' => CANNED_LOCAL_FILE_TEXT,
+                'truncated' => false,
+            ])
         : ['ok' => false, 'message' => 'File not found'],
     'session_attachment' => (string)($request['session'] ?? null) === CANNED_SESSION_NAME
         ? match ($request['file_uuid'] ?? null) {

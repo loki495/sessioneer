@@ -153,20 +153,22 @@
     return path.indexOf(prefix) === 0 ? path.slice(prefix.length) : path;
   }
 
-  function codeBlock(text, tag) {
+  function codeBlock(text, tag, lang) {
     var ref = rawRef(text);
+    var name = mdGuessLanguage(lang, text);
     return '<div class="sess-code">' + (tag ? '<div class="sess-code-tag">' + esc(tag) + '</div>' : '')
-      + '<pre>' + esc(text) + '</pre>'
+      + '<pre>' + highlightCode(text, name) + '</pre>'
       + '<div class="sess-code-actions"><button type="button" class="sess-link" data-act="copy" data-raw="' + ref + '">Copy</button>'
-      + '<button type="button" class="sess-link" data-act="fullscreen" data-raw="' + ref + '" data-title="' + esc(tag || 'Output') + '">Full screen</button></div></div>';
+      + '<button type="button" class="sess-link" data-act="fullscreen" data-raw="' + ref + '" data-title="' + esc(tag || 'Output') + '" data-lang="' + esc(name) + '">Full screen</button></div></div>';
   }
 
   // Every fenced block gets Copy and Full screen, however short. Inline code and quotes are not fenced.
-  function proseCode(code) {
+  function proseCode(code, lang) {
     var ref = rawRef(code);
-    return '<div class="sess-code"><pre><code>' + esc(code) + '</code></pre>'
+    var name = mdGuessLanguage(lang, code);
+    return '<div class="sess-code"><pre><code>' + highlightCode(code, name) + '</code></pre>'
       + '<div class="sess-code-actions"><button type="button" class="sess-link" data-act="copy" data-raw="' + ref + '">Copy</button>'
-      + '<button type="button" class="sess-link" data-act="fullscreen" data-raw="' + ref + '" data-title="Code">Full screen</button></div></div>';
+      + '<button type="button" class="sess-link" data-act="fullscreen" data-raw="' + ref + '" data-title="Code" data-lang="' + esc(name) + '">Full screen</button></div></div>';
   }
   function markdown(text) { return renderMarkdown(text, proseCode); }
 
@@ -1263,10 +1265,149 @@
   }
 
   // ======================================================================
+  // full-screen viewer: code, text and markdown from the transcript, and any
+  // local file a transcript links to (the host reads it, home directory only)
+  // ======================================================================
+
+  var viewerEl = $('sess-fullscreen');
+  var viewerTitle = $('sess-fullscreen-title');
+  var viewerPath = $('sess-fullscreen-path');
+  var viewerCopy = $('sess-fullscreen-copy');
+  var viewerOpen = $('sess-fullscreen-open');
+  var viewerText = $('sess-fullscreen-text');
+  var viewerDoc = $('sess-fullscreen-doc');
+  var viewerMedia = $('sess-fullscreen-media');
+  var viewerImg = $('sess-fullscreen-img');
+  var viewerValue = '';
+  var viewerSeq = 0;
+
+  function viewerReset() {
+    viewerText.hidden = true;
+    viewerText.textContent = '';
+    viewerDoc.hidden = true;
+    viewerDoc.innerHTML = '';
+    viewerMedia.hidden = true;
+    viewerImg.removeAttribute('src');
+    viewerCopy.hidden = true;
+    viewerOpen.hidden = true;
+    viewerPath.hidden = true;
+    viewerPath.textContent = '';
+    viewerValue = '';
+  }
+
+  function viewerShow() { viewerEl.hidden = false; }
+
+  function closeViewer() {
+    viewerEl.hidden = true;
+    viewerReset();
+  }
+
+  // Code and transcript text: `lang` names a highlighter language, '' stays plain.
+  function showText(title, text, lang) {
+    viewerSeq++;
+    viewerReset();
+    viewerTitle.textContent = title || '';
+    viewerValue = String(text == null ? '' : text);
+
+    var name = mdGuessLanguage(lang, viewerValue);
+    viewerText.hidden = false;
+    if (name) { viewerText.innerHTML = highlightCode(viewerValue, name); }
+    else { viewerText.textContent = viewerValue; }
+
+    viewerCopy.hidden = false;
+    viewerShow();
+  }
+
+  function viewerRawUrl(path) { return '/session_file_raw.php?' + qs({ path: path }); }
+
+  function showFile(file) {
+    var path = file.path || '';
+    var name = file.name || path;
+
+    viewerReset();
+    viewerTitle.textContent = name;
+    viewerPath.textContent = (file.display_path || path) + (file.truncated ? ' (first 2 MB)' : '');
+    viewerPath.hidden = false;
+    viewerOpen.href = viewerRawUrl(path);
+    viewerOpen.hidden = false;
+
+    if (file.kind === 'image') {
+      viewerMedia.hidden = false;
+      viewerImg.src = viewerRawUrl(path);
+      viewerImg.alt = name;
+      viewerShow();
+      return;
+    }
+
+    viewerCopy.hidden = false;
+    viewerValue = String(file.text || '');
+
+    if (file.kind === 'markdown') {
+      viewerDoc.hidden = false;
+      viewerDoc.innerHTML = renderMarkdown(viewerValue);
+    } else if (file.kind === 'text') {
+      viewerText.hidden = false;
+      var lang = mdGuessLanguage(file.lang, viewerValue);
+      if (lang) { viewerText.innerHTML = highlightCode(viewerValue, lang); }
+      else { viewerText.textContent = viewerValue; }
+    } else {
+      viewerText.hidden = false;
+      viewerValue = '';
+      viewerCopy.hidden = true;
+      viewerText.textContent = 'This file is binary. Use Open original to download it.';
+    }
+
+    viewerShow();
+  }
+
+  function openFile(path) {
+    var target = String(path || '');
+    if (!target) { return; }
+
+    var seq = ++viewerSeq;
+    viewerReset();
+    viewerTitle.textContent = target;
+    viewerPath.textContent = 'Loading…';
+    viewerPath.hidden = false;
+    viewerText.hidden = false;
+    viewerText.textContent = 'Loading…';
+    viewerShow();
+
+    getJson('/session_file.php?' + qs({ path: target })).then(function (file) {
+      if (seq !== viewerSeq) { return; }
+      if (!file || !file.ok) {
+        closeViewer();
+        toast((file && file.message) || 'Could not open this file', true);
+        return;
+      }
+      showFile(file);
+    }).catch(function () {
+      if (seq !== viewerSeq) { return; }
+      closeViewer();
+      toast('Network error', true);
+    });
+  }
+
+  viewerCopy.addEventListener('click', function () { copyText(viewerValue); });
+  $('sess-fullscreen-close').addEventListener('click', closeViewer);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && !viewerEl.hidden) { closeViewer(); }
+  });
+
+  // ======================================================================
   // events
   // ======================================================================
 
   document.addEventListener('click', function (e) {
+    // A file link opens here; modifier-clicks and middle-clicks keep the raw
+    // href so the file can still be opened in a tab.
+    var fileLink = closest(e.target, 'a.md-file-link');
+    if (fileLink && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      openFile(fileLink.getAttribute('data-file') || '');
+      return;
+    }
+
     var el = closest(e.target, '[data-act]');
     var opener = closest(e.target, '[data-open]');
     if (opener) { UiSession.api.openSheet(opener.getAttribute('data-open')); return; }
@@ -1276,7 +1417,7 @@
     var raw = el.getAttribute('data-raw');
 
     if (act === 'copy') { copyText(raws[parseInt(raw, 10)] || ''); }
-    else if (act === 'fullscreen') { UiSession.api.fullscreen(el.getAttribute('data-title'), raws[parseInt(raw, 10)] || ''); }
+    else if (act === 'fullscreen') { showText(el.getAttribute('data-title'), raws[parseInt(raw, 10)] || '', el.getAttribute('data-lang') || ''); }
     else if (act === 'image') { UiSession.api.viewImage(el.getAttribute('data-full') || el.src); }
     else if (act === 'answer') { answerPlain(el); }
     else if (act === 'reveal-free') {
@@ -1434,7 +1575,8 @@
     reload: function () { resetTranscript(); return loadFirstPage(null); },
     // replaced by the sheets file
     controlsSummary: function () {}, onDetail: function () {}, refreshFiles: function () {},
-    openSheet: function () {}, fullscreen: function () {}, viewImage: function () {},
+    openSheet: function () {}, viewImage: function () {}, fullscreen: showText,
+    openFile: openFile, closeViewer: closeViewer,
     openQuotaWake: function () {}, quotaText: function () { return lastQuotaText; },
     refreshQuotaWake: function () { if (typeof detail !== 'undefined' && detail) { renderQuotaWake(detail); } }
   };
