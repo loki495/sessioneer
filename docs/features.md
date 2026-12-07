@@ -28,6 +28,8 @@ one message sequentially, with per-session results and optional recipient lists.
 It can also schedule a shared message for selected sessions at a chosen time
 or one minute after each session's own quota reset, checking conversation
 identity and account and reporting each scheduling result.
+The Review sessions button prepares an editable prompt for a new session to
+assess inactive sessions and recommend next actions.
 Saved messages are shared across devices and available in the session composer.
 
 | Capability | Claude Code | Antigravity | OpenCode | Codex |

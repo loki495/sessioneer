@@ -57,6 +57,23 @@ and wake time; a session with no known future reset is shown as unavailable and
 is not scheduled. The host checks the account and reset again before queueing and
 refuses the request if either changed; the result shows the time actually used.
 
+### Review sessions
+
+**Review sessions** opens the New Session form with an editable review prompt;
+choose the agent, model and working directory before starting. The prompt asks
+the reviewer to inventory non-working sessions and recommend next actions using
+available quota, context, claims and wake-up information. It instructs the
+reviewer not to act on other sessions; the selected agent's permissions still
+apply. Missing data and incomplete runtime coverage must be reported as unknown.
+No session starts until the form is submitted.
+
+If a review launch or its first message has an uncertain outcome, the form
+shows a warning and, when known, a link to the created session. Check the
+session list before explicitly allowing another launch. The launch record is
+kept in the browser's server-side session, so the warning survives a reload or
+navigation until you confirm with **I checked; allow another launch**. It does
+not block launches from another browser or device.
+
 ### Saved messages
 
 The send sheet and session composer offer **Saved**. Pick an entry to insert

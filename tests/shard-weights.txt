@@ -182,3 +182,5 @@ test_bulk_wake_actions.php 4
 test_bulk_wake_reset.php 5
 test_bulk_wake_schedule.php 1
 test_bulk_wake_ui_browser.php 17
+test_reviewer_launch_action.php 2
+test_reviewer_launcher_browser.php 7
