@@ -117,6 +117,7 @@
         return '<div class="sess-srow' + (x.name === session ? ' is-current' : '') + (x.starred ? ' is-starred' : '') + (x.quota_exhausted === true ? ' ui-quota-out' : '') + (depth ? ' sess-srow-child sess-depth-' + depth : '') + '"' + (depth ? ' data-parent="' + esc(parent) + '"' : '') + (x.quota_exhausted === true ? ' data-quota="out"' : '') + '>'
           + '<a class="sess-srow-main"' + (x.name === session ? ' data-current' : '') + ' href="/session?session=' + encodeURIComponent(x.name) + '"><i class="ui-dot ui-dot-' + st + '" role="img" aria-label="' + (st === 'blocked' ? 'needs input' : st) + '"></i>'
           + '<span class="sess-srow-text"><b>' + esc(x.title || x.name) + '</b>'
+          + '<small class="sess-srow-name" title="Session name, as agents refer to it">' + esc(x.name) + '</small>'
           + '<span class="sess-srow-chips">' + (x.name === session ? '<span class="sess-current-pill">Current</span>' : '') + rowChips(x) + '</span>'
           + (dir ? '<small class="ui-path" title="' + esc(String(x.workdir)) + '">' + esc(dir) + '</small>' : '')
           + '<small>' + esc(api.relTime(x.activity ? new Date(x.activity * 1000).toISOString() : '')) + '</small>'

@@ -235,6 +235,7 @@ select { background-image: linear-gradient(45deg, transparent 50%, var(--text-mu
 .ui-star, .ui-menu { position: relative; z-index: 1; }
 .ui-card button, .ui-card summary, .ui-card .ui-btn, .ui-card .ui-inline-link, .ui-card .ui-chip-fact { position: relative; z-index: 1; }
 .ui-path { font: 0.76rem var(--mono); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-sess-name { font: 0.76rem var(--mono); color: var(--text-muted); overflow-wrap: anywhere; margin-top: -2px; }
 .ui-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 0.8rem; color: var(--text-muted); }
 .ui-status-blocked .ui-status-text { color: var(--blocked); font-weight: 600; }
 .ui-status-working .ui-status-text { color: var(--working); font-weight: 600; }

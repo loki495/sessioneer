@@ -9,6 +9,7 @@
       <?php endif ?>
       <span class="ui-chip ui-chip-id" title="Conversation <?= $this->e($agentSessionId) ?>">&hellip;<?= $this->e(substr($agentSessionId, -8)) ?></span>
     </div>
+    <div class="ui-sess-name" title="Conversation id, as agents refer to it"><?= $this->e($agentSessionId) ?></div>
     <?php if (!empty($cwd)): ?><div class="ui-path"><?= $this->e((string)$cwd) ?></div><?php endif ?>
     <div class="ui-meta"><span><?= $this->e($relativeTime) ?></span></div>
   </div>

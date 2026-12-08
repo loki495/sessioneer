@@ -80,6 +80,23 @@
     });
   }
 
+  // The session name is what an agent means when it names a session (`claude-headless-…`,
+  // a Codex thread id), so the card copies it verbatim rather than the title.
+  function copySessionName(name) {
+    var done = function () { toast('Session name copied'); };
+
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(name).then(done, function () { toast('Copy failed', true); });
+      return;
+    }
+
+    var ta = document.createElement('textarea');
+    ta.value = name; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;left:-9999px';
+    document.body.appendChild(ta); ta.select(); ta.setSelectionRange(0, name.length);
+    try { document.execCommand('copy') ? done() : toast('Copy failed', true); } catch (e) { toast('Copy failed', true); }
+    document.body.removeChild(ta);
+  }
+
   // One path for every dashboard action: show the outcome, follow a redirect, refresh the list.
   function runAction(params, doneMessage) {
     return postJson('/action', params).then(function (res) {
@@ -631,6 +648,9 @@
           toast(res.ok ? 'Renamed' : (res.message || 'Rename failed'), !res.ok);
           if (res.ok) { lastHtml = ''; poll(); }
         });
+        break;
+      case 'copy-name':
+        copySessionName(name);
         break;
       case 'switch':
         if (window.confirm('Take over ' + name + ' as a headless session? The conversation continues; the terminal process is stopped.')) {

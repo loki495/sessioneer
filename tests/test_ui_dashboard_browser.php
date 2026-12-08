@@ -99,6 +99,7 @@ try {
 
         cdp_click($page, '[data-tab="archived"]');
         assert_true(uidb_wait($page, "document.querySelectorAll('[data-archived-row]').length === 1"), 'archived filters: the archived list loads');
+        assert_contains('99999999-8888-4777-a666-555555555555', (string)cdp_evaluate($page, "document.querySelector('[data-archived-row] .ui-sess-name').textContent"), 'archived filters: the row shows the full conversation id an agent uses');
         assert_equal(['', 'work'], cdp_evaluate($page, "Array.prototype.map.call(document.getElementById('ui-archived-profile-filter').options, function (o) { return o.value; })"), 'archived filters: profile options come from the archived rows');
         assert_equal('work', cdp_evaluate($page, "document.getElementById('ui-archived-profile-filter').value"), 'archived filters: the shared profile choice is selected');
         assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('[data-archived-row]:not([hidden])').length"), 'archived filters: the Work row stays visible');

@@ -100,12 +100,14 @@ in the multi-session sheet.
   (`--agent-*`) used for its usage group tint. Starred sessions get a faint amber tint; pinned
   ones carry a blue pin
 - **Cards.** One card per session: status dot and left accent (needs input,
-  working, idle), title, agent/account/runtime/worker chips, folder, age,
-  context %, worktree, a one-line message preview. The agent chip also names the
+  working, idle), title, the full session name in monospace under it, agent/account/runtime/worker chips, folder, age,
+  context %, worktree, a one-line message preview. The name is the string agents use for the session
+  (`claude-headless-20260101-1200`, a Codex thread id, `cc-…`), not the title, and the `...` menu has
+  **Copy session name** for pasting into an agent. The agent chip also names the
   model and reasoning level the session is on ("Claude Code · Sonnet · high")
   when the agent reports them. A blocked prompt renders its
   question, its context and one full-width button per option. The whole card
-  opens the session; star and the `...` menu (Rename, Take over for a terminal
+  opens the session; star and the `...` menu (Rename, Copy session name, Take over for a terminal
   Claude session, Kill) sit above it.
 - **Headless only.** `/` creates and resumes everything headless: there is no
   "Runs in" picker, an archived row has one Resume (it implies headless, for Claude
@@ -554,7 +556,8 @@ popup of every session: pinned first, then starred, then needs-input, working an
 activity first within each tier (pinned rows show a blue pin, starred rows are faintly amber), a filter box,
 a star toggle and a pin toggle per row,
 tap to switch. The Sessions and Usage popups open at full height and do not
-resize once their content arrives. Each row shows agent (with its model and
+resize once their content arrives. Each row shows the full session name in monospace (the string an agent
+uses), agent (with its model and
 reasoning level when known),
 account, runtime and context chips, a clock chip with the number and next time of
 its scheduled wake-ups, folder and
@@ -657,7 +660,8 @@ booted read only (`archived: true` in the bootstrap, `jump_line` supported).
 The transcript comes from `/archived-history` (the
 `archived_session_history` call as JSON entries, rendered by the same
 `ui-session.js` code, so bubbles, tool calls, images and attachments match the
-live page); there is no polling and no composer. The same left swipe as a live
+live page); there is no polling and no composer. Each archived row also shows the full conversation id
+in monospace, because that is what an agent names when it refers to the conversation. The same left swipe as a live
 session opens the sessions popup (`public/js/ui-session-list.js`, shared by both
 pages, with the agent and profile filters), and a right swipe goes back in
 history or to the dashboard when there is none. `ui-archived.js` adds the
