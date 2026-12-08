@@ -480,6 +480,10 @@ deliberately narrow.
   summary, and, for a safe status-line wait, one message asking the session to explain itself. No model runs
   without a tap. Details in `docs/ui.md`; settings (`INBOX_*`, `TASK_URL_TEMPLATE`) in
   `host-agent/.env.example`.
+- Session names on cards: every card in the dashboard, the sessions popup and the archived list shows the
+  session's own name in monospace under its title (the `claude-headless-…`, `cc-…`, `ag-…`, `oc-…` or
+  Codex thread id an agent uses), and the card menu copies it. The title is free-form and can be a whole
+  prompt; the name is the stable handle for asking an agent about that session.
 - Starring: the star on a session card (dashboard and session page) stores a `starred` flag in the
   session's sidecar. The list orders pinned sessions first, then starred, then blocked, working and
   idle, each newest activity first. "Hide idle unstarred" (dashboard, kept in localStorage) hides

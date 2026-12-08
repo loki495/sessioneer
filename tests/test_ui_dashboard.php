@@ -140,6 +140,7 @@ try {
     assert_contains('Hide idle unstarred', $body, 'GET /: hide-idle setting kept from classic');
     assert_contains('data-act="pin"', $body, 'GET /: every session card has a pin toggle');
     assert_contains('data-pinned="0"', $body, 'GET /: a card reports that it is not pinned');
+    assert_contains('class="ui-sess-name" title="Session name, as agents refer to it">cc-20260101-1200<', $body, 'GET /: a card shows the full session name an agent uses');
     assert_contains('Show worker sessions', $body, 'GET /: worker toggle kept from classic');
     assert_true(!str_contains($body, 'id="ui-push-interval"'), 'GET /: no push-interval control when the agent reports no push timer');
     assert_true(!str_contains($body, 'App hooks aren'), 'GET /: no hook banner when the agent reports hooks installed');

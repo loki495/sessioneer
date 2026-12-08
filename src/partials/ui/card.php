@@ -23,6 +23,7 @@
         <div class="ui-menu-list">
           <?php if ($ib !== null): ?><button type="button" data-act="mark-read">Mark read</button><?php endif ?>
           <button type="button" data-act="rename" data-title="<?= $this->e($title) ?>">Rename</button>
+          <button type="button" data-act="copy-name">Copy session name</button>
           <?php if ($readOnly && $agentId === 'claude'): ?>
             <button type="button" data-act="switch" data-runtime="headless">Take over</button>
           <?php endif ?>
@@ -30,6 +31,8 @@
         </div>
       </details>
     </div>
+
+    <div class="ui-sess-name" title="Session name, as agents refer to it"><?= $this->e($name) ?></div>
 
     <div class="ui-chips">
       <?php if ($ib !== null): ?><button type="button" class="ui-chip ui-chip-project" data-act="focus" data-project="<?= $this->e($ib['projectKey']) ?>" title="Show only this project"><?= $this->e($ib['projectLabel']) ?></button><?php endif ?>
