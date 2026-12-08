@@ -108,6 +108,9 @@
   // ---- Markdown export (Share in the details sheet; the durable copy on iOS) ----
   var MARKDOWN_LIMIT = 60000;
   var BLOCK_LIMIT = 2000;
+  // Built from its code point: the app's JS may not contain a literal backtick.
+  var TICK = '\u0060';
+  var FENCE = TICK + TICK + TICK;
 
   function mdCap(text, limit) {
     var body = String(text == null ? '' : text);
@@ -116,7 +119,7 @@
 
   function mdFence(text, lang) {
     var body = mdCap(text, BLOCK_LIMIT).replace(/\s+$/, '');
-    var fence = body.indexOf('```') === -1 ? '```' : '````';
+    var fence = body.indexOf(FENCE) === -1 ? FENCE : FENCE + TICK;
 
     return fence + (lang || '') + '\n' + body + '\n' + fence;
   }
@@ -135,7 +138,7 @@
         var head = block.tool_name || 'Tool';
         var where = block.file_path ? relativize(block.file_path, detail && detail.workdir) : '';
         return '**' + head + '**' + (block.description ? ' - ' + block.description : '')
-          + (where ? ' `' + where + '`' : '') + '\n\n' + mdFence(text);
+          + (where ? ' ' + TICK + where + TICK : '') + '\n\n' + mdFence(text);
       case 'tool_result':
         var answered = parseAnswered(text);
         if (answered) {
