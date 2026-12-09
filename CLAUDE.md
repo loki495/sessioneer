@@ -564,8 +564,13 @@ pending prompt and waiting-on sessions at read time. See docs/cli.md,
   docs/ui.md. The classic UI is gone (tag `classic-ui-final` marks the last
   state); the JSON `*.php` endpoints stay as the API the pages call, and
   `POST /action` is the JSON action endpoint. Its CSS is hand-written around
-  custom properties (no CSS build) and its JS is plain ES5. Keep
-  `tests/test_ui_dashboard.php`, `tests/test_ui_session.php`,
+  custom properties (no CSS build) and its JS is plain ES5. From 1100px
+  `ui-shell.js` makes `/` a sidebar beside one same-origin iframe of
+  `/session?embed=1` or `/archived-session?embed=1`, talking to it by
+  `postMessage` (`open`, `next`, `close`); a page reached in the pane without
+  `embed=1` asks to be reloaded with it, so a new redirect or session link needs
+  no extra handling (docs/ui.md, "Wide layout"). Keep
+  `tests/test_ui_wide_layout_browser.php`, `tests/test_ui_dashboard.php`, `tests/test_ui_session.php`,
   `tests/test_ui_session_browser.php`, `tests/test_ui_session_agent.php`,
   `tests/test_session_effort_context_browser.php` and
   `tests/test_opencode_question_page_browser.php` passing.

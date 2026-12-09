@@ -469,6 +469,9 @@ deliberately narrow.
 - UI: the mobile-first web UI (`/`, `/session`, `/archived-session`; details, coverage and what is
   deferred in `docs/ui.md`). The old classic UI is gone (its URLs answer 404); the old `/v2` page
   URLs redirect to the plain ones.
+- Wide layout: from 1100px the session list is a sidebar and the open session or archived transcript shows
+  beside it, Search, Archived and Status open over that pane, and `n` jumps to the next session waiting on a
+  prompt. Details in `docs/ui.md`, "Wide layout".
 - Dashboard Inbox: the Sessions tab opens on an Inbox that sorts every session by what you have to do with
   it (Needs you, Ready for you, Running, Waiting, Idle, Out of quota, Problems), with Projects (one color-coded lane per
   project) and List views one tap away and a project focus that narrows all three. Cards show the recorded
