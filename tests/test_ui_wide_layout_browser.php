@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 /**
  * The wide layout (>= 1100px) in Chrome against canned_agent only: the dashboard is a sidebar beside one
- * iframe of /session?embed=1, a card click selects a session and updates the address, /?session=X and a
+ * iframe of /session?embed=1, the Status overview is the empty right pane, the tab bar overlays Search,
+ * Archived and Status on that pane, a card click selects a session and updates the address, an archived
+ * row opens its embed, `n` jumps to the next session needing input, /?session=X, /?archived=X and a
  * standalone /session?session=X land on the same shell, and a narrow viewport is unchanged.
  */
 require __DIR__ . '/lib/assert.php';
@@ -36,7 +38,8 @@ function uidb_preferences(array &$page): mixed
 
 $scratch = sys_get_temp_dir() . '/sessioneer-test-wide-' . getmypid();
 mkdir($scratch, 0700);
-// The canned list plus one idle session, so the dense-row checks have a plain card to measure.
+// The canned list plus one idle session, so the dense-row checks have a plain card to measure, and a
+// second blocked session, so the keyboard shortcut has somewhere to move to after the first one.
 $hierarchy = $scratch . '/hierarchy.json';
 $now = time();
 file_put_contents($hierarchy, json_encode([
@@ -44,6 +47,7 @@ file_put_contents($hierarchy, json_encode([
         ['name' => 'cc-20260101-1200', 'title' => 'Fix the login redirect bug', 'working' => true, 'activity' => $now - 120, 'workdir' => '/home/user/www/demo-project', 'pending_wake' => ['count' => 2, 'next_at' => $now + 3600, 'next_at_local' => '2026-01-01 13:00']],
         ['name' => 'cc-20260101-1300', 'title' => 'Clean up temp files', 'profile' => 'work', 'working' => true, 'blocked_reason' => 'Do you want to proceed?', 'prompt_context' => "Bash command\n\n  rm -rf /tmp/dashboard-example", 'prompt_options' => [['number' => 1, 'label' => 'Yes'], ['number' => 2, 'label' => 'No']], 'activity' => $now - 60, 'workdir' => '/home/user/www/other-project'],
         ['name' => 'cc-20260101-1500', 'title' => 'Idle ticket triage', 'activity' => $now - 3600, 'workdir' => '/home/user/www/idle-project'],
+        ['name' => 'cc-20260101-1800', 'title' => 'Approve the deploy plan', 'working' => true, 'blocked_reason' => 'Approve the deploy plan?', 'prompt_context' => "Deploy plan\n\n  ship the sidebar", 'prompt_options' => [['number' => 1, 'label' => 'Approve'], ['number' => 2, 'label' => 'Reject']], 'activity' => $now - 200, 'workdir' => '/home/user/www/deploy-project'],
     ],
 ]));
 putenv('CANNED_HIERARCHY=' . $hierarchy);
@@ -87,6 +91,7 @@ try {
 
     if ($page !== null) {
         $name = 'cc-20260101-1200';
+        $archived = '99999999-8888-4777-a666-555555555555';
         $frameSrc = "(document.getElementById('ui-detail-frame').getAttribute('src') || '')";
 
         // --- narrow: unchanged ---
@@ -111,6 +116,12 @@ try {
         assert_equal('', cdp_evaluate($page, $frameSrc), 'wide: nothing is selected at first');
         assert_equal(false, cdp_evaluate($page, "document.getElementById('ui-detail-empty').hidden"), 'wide: the empty state shows');
 
+        // --- the overview fills the right pane while nothing is selected ---
+        assert_equal(false, cdp_evaluate($page, "document.getElementById('ui-panel-status').hidden"), 'wide: the Status overview shows in the right pane with no session');
+        assert_equal(380, cdp_evaluate($page, "Math.round(document.getElementById('ui-panel-status').getBoundingClientRect().left)"), 'wide: the overview starts where the sidebar ends');
+        assert_equal(false, cdp_evaluate($page, "document.getElementById('ui-panel-sessions').hidden"), 'wide: the sidebar still lists the sessions beside it');
+        assert_true(cdp_evaluate($page, "document.getElementById('ui-new').getClientRects().length > 0") === true, 'wide: the New button stays visible');
+
         // --- dense rows inside the 380px sidebar ---
         assert_true(cdp_evaluate($page, "(function () { var c = document.querySelector('.ui-card[data-session=\"cc-20260101-1500\"]'); return !!c && c.offsetHeight <= 96; }())") === true, 'wide: an idle card is at most 96px tall');
         assert_true(cdp_evaluate($page, "(function () { var t = document.querySelector('.ui-card[data-session=\"cc-20260101-1500\"] a.ui-title'); var cs = getComputedStyle(t); return t.offsetHeight <= 1.6 * parseFloat(cs.lineHeight); }())") === true, 'wide: the card title is one line');
@@ -127,6 +138,7 @@ try {
         assert_equal('/session?session=' . $name . '&embed=1', cdp_evaluate($page, $frameSrc), 'wide: the click sets the iframe source');
         assert_equal('/', cdp_evaluate($page, 'location.pathname'), 'wide: the page itself does not navigate');
         assert_equal('?session=' . $name, cdp_evaluate($page, 'location.search'), 'wide: the address names the session');
+        assert_equal(true, cdp_evaluate($page, "document.getElementById('ui-panel-status').hidden"), 'wide: selecting a session hides the Status overview');
         assert_true(uidb_wait($page, "(function () { var d = document.getElementById('ui-detail-frame').contentDocument; return !!(d && d.getElementById('sess-title') && d.readyState === 'complete'); }())"), 'wide: the session page loads in the pane');
         assert_equal(true, cdp_evaluate($page, "document.getElementById('ui-detail-frame').contentDocument.body.classList.contains('ui-embed')"), 'wide: the pane page is the embed variant');
         assert_equal('none', cdp_evaluate($page, "getComputedStyle(document.getElementById('ui-detail-frame').contentDocument.querySelector('.sess-back')).display"), 'wide: the embed hides the back button');
@@ -161,10 +173,105 @@ try {
         assert_true(uidb_wait($page, "location.pathname === '/' && location.search === '?session=" . $name . "'"), 'wide: a standalone /session moves into the shell');
         assert_true(uidb_wait($page, "(document.getElementById('ui-detail-frame').getAttribute('src') || '') === '/session?session=" . $name . "&embed=1'"), 'wide: ... with the session selected');
 
+        // --- Search, Archived and Status overlay the right pane from the tab bar ---
+        assert_true(cdp_navigate($page, $base . '/'), 'wide: dashboard reloads for the tab checks');
+        $overlay = static fn (string $panel): string => "(function () { var p = document.getElementById('ui-panel-" . $panel . "'); if (!p || p.hidden || getComputedStyle(p).display === 'none') { return 'hidden'; } var r = p.getBoundingClientRect(); var hit = document.elementFromPoint(Math.round((r.left + r.right) / 2), Math.round((r.top + r.bottom) / 2)); return [Math.round(r.left), Math.round(r.width), !!(hit && hit.closest('#ui-panel-" . $panel . "'))]; }())";
+        assert_true(cdp_click($page, '[data-tab="search"]'), 'wide: the Search tab is clicked');
+        assert_true(uidb_wait($page, "getComputedStyle(document.getElementById('ui-panel-search')).display !== 'none'"), 'wide: Search opens in the right pane');
+        assert_equal([380, 1020, true], cdp_evaluate($page, $overlay('search')), 'wide: Search covers the pane and sits on top');
+        assert_equal(false, cdp_evaluate($page, "document.getElementById('ui-panel-sessions').hidden"), 'wide: the sidebar stays visible under Search');
+        assert_true(cdp_click($page, '[data-tab="status"]'), 'wide: the Status tab is clicked');
+        assert_true(uidb_wait($page, "!document.getElementById('ui-panel-status').hidden"), 'wide: Status opens in the right pane');
+        assert_equal([380, 1020, true], cdp_evaluate($page, $overlay('status')), 'wide: Status covers the pane and sits on top');
+        assert_true(cdp_click($page, '[data-tab="sessions"]'), 'wide: the Sessions tab is clicked');
+        assert_equal([true, true, true], cdp_evaluate($page, "['search', 'archived', 'status'].map(function (n) { return document.getElementById('ui-panel-' + n).hidden; })"), 'wide: the Sessions tab removes every overlay');
+
+        // --- an archived row opens its embed in the pane ---
+        assert_true(cdp_click($page, '[data-tab="archived"]'), 'wide: the Archived tab is clicked');
+        assert_true(uidb_wait($page, "document.querySelectorAll('[data-archived-row] a[href^=\"/archived-session?agent_session_id=\"]').length > 0"), 'wide: the archived list loads in the pane');
+        assert_equal([380, 1020, true], cdp_evaluate($page, $overlay('archived')), 'wide: Archived covers the pane and sits on top');
+        assert_true(cdp_click($page, '[data-archived-row] a[href^="/archived-session?agent_session_id="]'), 'wide: an archived row is clicked');
+        assert_true(uidb_wait($page, "location.search === '?archived=" . $archived . "'"), 'wide: the address names the archived conversation');
+        assert_equal('/archived-session?agent_session_id=' . $archived . '&embed=1', cdp_evaluate($page, $frameSrc), 'wide: the click loads the archived embed');
+        assert_equal(true, cdp_evaluate($page, "document.getElementById('ui-panel-archived').hidden"), 'wide: the overlay closes when its row opens');
+        assert_true(cdp_navigate($page, $base . '/?archived=' . $archived), 'wide: /?archived= loads');
+        assert_equal('/archived-session?agent_session_id=' . $archived . '&embed=1', cdp_evaluate($page, $frameSrc), 'wide: /?archived= selects the archived conversation');
+        assert_true(cdp_navigate($page, $base . '/archived-session?agent_session_id=' . $archived), 'wide: a standalone archived page loads');
+        assert_true(uidb_wait($page, "location.pathname === '/' && location.search === '?archived=" . $archived . "'"), 'wide: the standalone archived page moves into the shell');
+
+        // --- a plain page loaded inside the pane is replaced by its embed variant ---
+        cdp_evaluate($page, "document.getElementById('ui-detail-frame').contentWindow.location.href = '/session?session=" . $name . "'");
+        assert_true(uidb_wait($page, "location.search === '?session=" . $name . "'"), 'wide: a plain session page loaded in the pane updates the address');
+        assert_true(uidb_wait($page, $frameSrc . " === '/session?session=" . $name . "&embed=1'"), 'wide: ... and is replaced by the embed variant');
+        cdp_evaluate($page, "document.getElementById('ui-detail-frame').contentWindow.location.href = '/archived-session?agent_session_id=" . $archived . "'");
+        assert_true(uidb_wait($page, "location.search === '?archived=" . $archived . "'"), 'wide: a plain archived page loaded in the pane updates the address');
+        assert_true(uidb_wait($page, $frameSrc . " === '/archived-session?agent_session_id=" . $archived . "&embed=1'"), 'wide: ... and is replaced by its embed variant');
+
+        // --- n jumps to the next session needing input ---
+        $key = static fn (string $keyName, string $target = 'document.body', string $extra = ''): string => $target . ".dispatchEvent(new KeyboardEvent('keydown', {key: " . json_encode($keyName) . ", bubbles: true, cancelable: true{$extra}}))";
+        $nextBlocked = <<<'JS'
+        (function () { var cards = Array.prototype.slice.call(document.querySelectorAll('.ui-card[data-session]')); var m = /[?&]session=([^&]+)/.exec(location.search); var current = m ? decodeURIComponent(m[1]) : null; var start = -1; cards.forEach(function (c, i) { if (c.getAttribute('data-session') === current) { start = i; } }); for (var step = 1; step <= cards.length; step++) { var c = cards[(start + step + cards.length) % cards.length]; if (c && c.getAttribute('data-status') === 'blocked') { return c.getAttribute('data-session'); } } return null; }())
+        JS;
+        assert_true(cdp_navigate($page, $base . '/'), 'wide: dashboard reloads for the shortcut checks');
+        assert_equal(2, cdp_evaluate($page, "document.querySelectorAll('.ui-card[data-status=\"blocked\"]').length"), 'wide: two cards need input for the shortcut');
+        $expected = cdp_evaluate($page, $nextBlocked);
+        assert_true(is_string($expected) && $expected !== '', 'wide: a blocked card is available to jump to');
+        cdp_evaluate($page, $key('n'));
+        assert_true(uidb_wait($page, "location.search === '?session=" . $expected . "'"), 'wide: n opens the next session needing input');
+        $following = cdp_evaluate($page, $nextBlocked);
+        cdp_evaluate($page, $key('n'));
+        assert_true(uidb_wait($page, "location.search === '?session=" . $following . "'"), 'wide: n moves on to the next one');
+        cdp_evaluate($page, $key('n'));
+        assert_true(uidb_wait($page, "location.search === '?session=" . $expected . "'"), 'wide: n cycles back around');
+        cdp_evaluate($page, $key('n', "document.getElementById('ui-agent-filter')"));
+        usleep(250000);
+        assert_equal('?session=' . $expected, cdp_evaluate($page, 'location.search'), 'wide: n is ignored while a select has focus');
+        cdp_evaluate($page, "(function () { var i = document.createElement('input'); i.id = 'probe-input'; document.body.appendChild(i); i.focus(); }())");
+        cdp_evaluate($page, $key('n', "document.getElementById('probe-input')"));
+        usleep(250000);
+        assert_equal('?session=' . $expected, cdp_evaluate($page, 'location.search'), 'wide: n is ignored while an input has focus');
+        cdp_evaluate($page, "document.getElementById('probe-input').remove()");
+        cdp_evaluate($page, $key('n', 'document.body', ', ctrlKey: true'));
+        usleep(250000);
+        assert_equal('?session=' . $expected, cdp_evaluate($page, 'location.search'), 'wide: a held Ctrl leaves n to the browser');
+        assert_true(cdp_click($page, '#ui-new'), 'wide: the New dialog is opened for the shortcut check');
+        assert_true(uidb_wait($page, "document.getElementById('ui-new-dialog').open"), 'wide: the New dialog is visible');
+        cdp_evaluate($page, $key('n'));
+        usleep(250000);
+        assert_equal('?session=' . $expected, cdp_evaluate($page, 'location.search'), 'wide: n is ignored while a dialog is open');
+        cdp_evaluate($page, "document.getElementById('ui-new-dialog').close()");
+        assert_true(cdp_navigate($page, $base . '/?session=' . $name), 'wide: a session with a transcript loads for the in-pane shortcut');
+        assert_true(uidb_wait($page, "(function () { var d = document.getElementById('ui-detail-frame').contentDocument; return !!(d && d.getElementById('sess-title')); }())"), 'wide: the framed session is ready');
+        $expected = cdp_evaluate($page, $nextBlocked);
+        cdp_evaluate($page, "document.getElementById('ui-detail-frame').contentDocument.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'n', bubbles: true, cancelable: true}))");
+        assert_true(uidb_wait($page, "location.search === '?session=" . $expected . "'"), 'wide: n inside the pane opens the next session needing input');
+
+        // --- a prefill set from the pane reaches the shell's own New dialog ---
+        assert_true(cdp_navigate($page, $base . '/?session=' . $name), 'wide: a session loads before the prefill check');
+        assert_true(uidb_wait($page, "(function () { var d = document.getElementById('ui-detail-frame').contentDocument; return !!(d && d.getElementById('sess-title')); }())"), 'wide: the pane is ready for the prefill check');
+        cdp_evaluate($page, "(function () { var w = document.getElementById('ui-detail-frame').contentWindow; w.sessionStorage.setItem('ui-new-prefill', JSON.stringify({agent: 'claude', workdir: '/home/user/www', prompt: '/takeover claude conversation-123'})); w.location.href = '/'; }())");
+        assert_true(uidb_wait($page, "document.getElementById('ui-detail-frame').hidden && location.search === ''"), 'wide: the pane closes when the framed page navigates to /');
+        assert_true(uidb_wait($page, "!!document.querySelector('dialog[open]')"), 'wide: the shell opens its own New session dialog');
+        assert_equal('/takeover claude conversation-123', cdp_evaluate($page, "document.getElementById('ui-new-prompt').value"), 'wide: the pane prefill reaches the shell dialog');
+        cdp_evaluate($page, "document.getElementById('ui-new-dialog').close()");
+
         // --- narrow with a session in the address goes to the full page ---
         assert_true(cdp_set_viewport($page, 390, 844, 1.0, true), 'wide: back to a phone viewport');
         assert_true(cdp_navigate($page, $base . '/?session=' . $name), 'narrow: /?session= loads');
         assert_true(uidb_wait($page, "location.pathname === '/session'"), 'narrow: /?session= opens the full session page');
+
+        // --- narrow: tabs still toggle and the shortcut stays off ---
+        assert_true(cdp_navigate($page, $base . '/'), 'narrow: dashboard reloads for the tab checks');
+        assert_true(cdp_click($page, '[data-tab="archived"]'), 'narrow: the Archived tab is clicked');
+        assert_equal([true, false], cdp_evaluate($page, "['sessions', 'archived'].map(function (n) { return document.getElementById('ui-panel-' + n).hidden; })"), 'narrow: only the archived panel shows, as before');
+        assert_true(cdp_evaluate($page, "(function () { var r = document.querySelector('.ui-tabbar').getBoundingClientRect(); return r.width >= window.innerWidth - 1 && r.width <= window.innerWidth + 1; }())") === true, 'narrow: the tab bar stays full width');
+        cdp_evaluate($page, $key('n'));
+        usleep(250000);
+        assert_equal('/', cdp_evaluate($page, 'location.pathname'), 'narrow: n does nothing');
+        assert_equal('', cdp_evaluate($page, 'location.search'), 'narrow: ... and selects nothing');
+        assert_true(cdp_navigate($page, $base . '/?archived=' . $archived), 'narrow: /?archived= loads');
+        assert_true(uidb_wait($page, "location.pathname === '/archived-session' && location.search.indexOf('agent_session_id=" . $archived . "') !== -1"), 'narrow: /?archived= opens the full archived page');
+        assert_equal(false, cdp_evaluate($page, "document.body.classList.contains('ui-embed')"), 'narrow: ... as a plain page, not an embed');
 
         assert_contains('ui-embed', (string)file_get_contents($base . '/session?session=' . $name . '&embed=1'), 'embed: embed=1 adds the body class');
         assert_true(!str_contains((string)file_get_contents($base . '/session?session=' . $name), 'ui-embed'), 'embed: a plain session page has no embed class');

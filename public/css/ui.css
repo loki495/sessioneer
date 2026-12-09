@@ -435,9 +435,9 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 .ui-detail { display: none; }
 @media (min-width: 1100px) {
   html:has(#ui-detail) { font-size: 16px; }
-  #ui-app { position: fixed; top: 0; bottom: 0; left: 0; width: 380px; overflow-y: auto; border-right: 1px solid var(--accent-line); background: var(--bg); }
+  #ui-app { position: fixed; z-index: 1; top: 0; bottom: 0; left: 0; width: 380px; overflow-y: auto; border-right: 1px solid var(--accent-line); background: var(--bg); }
   #ui-app .ui-main, #ui-app .ui-main.ui-main-wide { max-width: none; }
-  #ui-app .ui-groups, #ui-app .ui-lanes, #ui-app .ui-group-body, #ui-app .ui-quota-part-cards { display: flex; flex-direction: column; grid-template-columns: none; overflow-x: visible; }
+  #ui-app .ui-groups, #ui-app .ui-lanes, #ui-app .ui-group-body { display: flex; flex-direction: column; grid-template-columns: none; overflow-x: visible; }
   #ui-app .ui-lanes { grid-auto-flow: row; }
   .ui-tabbar, .ui-select-bar { right: auto; width: 380px; }
   .ui-fab { right: auto; left: 16px; }
@@ -446,44 +446,51 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
   .ui-detail-frame { flex: 1; width: 100%; height: 100%; border: 0; }
   .ui-detail-empty { margin: auto; }
 
+  /* Search, Archived and Status cover the pane. #ui-app's z-index puts them above it. */
+  #ui-app .ui-panel[data-panel="search"],
+  #ui-app .ui-panel[data-panel="archived"],
+  #ui-app .ui-panel[data-panel="status"] { position: fixed; z-index: 1; top: 0; right: 0; bottom: 0; left: 380px; overflow-y: auto; padding: 24px max(24px, calc((100% - 380px - 50rem) / 2)); background: var(--bg); }
+  #ui-app .ui-panel[data-panel="search"] > *,
+  #ui-app .ui-panel[data-panel="archived"] > *,
+  #ui-app .ui-panel[data-panel="status"] > * { flex-shrink: 0; }
+
   /* Dense session rows in the sidebar: a title line with its actions, then the meta line and any
      project/wake/waiting chip. The phone card's longer parts are hidden, not reordered. */
-  #ui-app .ui-card { padding: 8px 10px; gap: 4px; }
-  #ui-app .ui-card-main { gap: 4px; }
-  #ui-app .ui-card-head { gap: 0; margin: -2px -4px -2px 0; }
-  #ui-app .ui-card-head .ui-dot { margin-right: 6px; }
-  #ui-app .ui-card-head .ui-unread-dot { margin-right: 6px; }
-  #ui-app .ui-card-head .ui-title { display: block; flex: 1 1 auto; min-width: 0; font-size: 0.92rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #ui-app .ui-card .ui-icon-btn { min-width: 28px; min-height: 28px; font-size: 1.05rem; }
-  #ui-app.ui-selecting .ui-card .ui-select-box { display: block; width: 20px; height: 20px; margin: 3px 6px 3px 0; }
-  #ui-app .ui-card .ui-meta { display: block; font-size: 0.72rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #ui-app .ui-card .ui-meta > span { margin-right: 10px; }
-  #ui-app .ui-card .ui-chips { flex-wrap: nowrap; gap: 4px; overflow: hidden; }
-  #ui-app .ui-card .ui-chips:not(.ui-facts) > :not(.ui-chip-project):not(.ui-chip-wake):not(.ui-chip-waiting) { display: none; }
+  #ui-panel-sessions .ui-card { padding: 8px 10px; gap: 4px; }
+  #ui-panel-sessions .ui-card-main { gap: 4px; }
+  #ui-panel-sessions .ui-card-head { gap: 0; margin: -2px -4px -2px 0; }
+  #ui-panel-sessions .ui-card-head .ui-dot { margin-right: 6px; }
+  #ui-panel-sessions .ui-card-head .ui-unread-dot { margin-right: 6px; }
+  #ui-panel-sessions .ui-card-head .ui-title { display: block; flex: 1 1 auto; min-width: 0; font-size: 0.92rem; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ui-panel-sessions .ui-card .ui-icon-btn { min-width: 28px; min-height: 28px; font-size: 1.05rem; }
+  #ui-app.ui-selecting #ui-panel-sessions .ui-card .ui-select-box { display: block; width: 20px; height: 20px; margin: 3px 6px 3px 0; }
+  #ui-panel-sessions .ui-card .ui-meta { display: block; font-size: 0.72rem; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ui-panel-sessions .ui-card .ui-meta > span { margin-right: 10px; }
+  #ui-panel-sessions .ui-card .ui-chips { flex-wrap: nowrap; gap: 4px; overflow: hidden; }
+  #ui-panel-sessions .ui-card .ui-chips:not(.ui-facts) > :not(.ui-chip-project):not(.ui-chip-wake):not(.ui-chip-waiting) { display: none; }
   /* The facts block stays out of the row, but its task link is the one actionable fact a sidebar keeps. */
-  #ui-app .ui-card .ui-facts { display: none; }
-  #ui-app .ui-card .ui-facts:has(a.ui-chip-fact) { display: flex; flex-wrap: nowrap; overflow: hidden; }
-  #ui-app .ui-card .ui-facts > :not(a.ui-chip-fact) { display: none; }
-  #ui-app .ui-card .ui-chips .ui-chip { padding: 1px 7px; font-size: 0.68rem; }
-  #ui-app .ui-card .ui-chips .ui-chip-waiting { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-  #ui-app .ui-card .ui-sess-name,
-  #ui-app .ui-card .ui-path,
-  #ui-app .ui-card .ui-changes,
-  #ui-app .ui-card .ui-card-foot,
-  #ui-app .ui-card .ui-thinking,
-  #ui-app .ui-card .ui-wait-line,
-  #ui-app .ui-card .ui-prompt-context,
-  #ui-app .ui-card .ui-preview:not(.ui-state-line) { display: none; }
-  #ui-app .ui-card .ui-preview.ui-state-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.75rem; line-height: 1.35; }
-  #ui-app .ui-card .ui-prompt { gap: 6px; padding: 8px; }
-  #ui-app .ui-card .ui-prompt-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.82rem; line-height: 1.3; }
-  #ui-app .ui-card .ui-options { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-  #ui-app .ui-card .ui-options .ui-btn { flex: 0 1 auto; min-height: 32px; height: auto; padding: 4px 10px; font-size: 0.8rem; }
-  #ui-app .ui-card .ui-prompt > .ui-btn { min-height: 32px; padding: 4px 10px; font-size: 0.8rem; }
-  #ui-app .ui-groups,
-  #ui-app .ui-group-body,
-  #ui-app .ui-stack,
-  #ui-app .ui-quota-part-cards { gap: 8px; }
+  #ui-panel-sessions .ui-card .ui-facts { display: none; }
+  #ui-panel-sessions .ui-card .ui-facts:has(a.ui-chip-fact) { display: flex; flex-wrap: nowrap; overflow: hidden; }
+  #ui-panel-sessions .ui-card .ui-facts > :not(a.ui-chip-fact) { display: none; }
+  #ui-panel-sessions .ui-card .ui-chips .ui-chip { padding: 1px 7px; font-size: 0.68rem; }
+  #ui-panel-sessions .ui-card .ui-chips .ui-chip-waiting { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  #ui-panel-sessions .ui-card .ui-sess-name,
+  #ui-panel-sessions .ui-card .ui-path,
+  #ui-panel-sessions .ui-card .ui-changes,
+  #ui-panel-sessions .ui-card .ui-card-foot,
+  #ui-panel-sessions .ui-card .ui-thinking,
+  #ui-panel-sessions .ui-card .ui-wait-line,
+  #ui-panel-sessions .ui-card .ui-prompt-context,
+  #ui-panel-sessions .ui-card .ui-preview:not(.ui-state-line) { display: none; }
+  #ui-panel-sessions .ui-card .ui-preview.ui-state-line { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.75rem; line-height: 1.35; }
+  #ui-panel-sessions .ui-card .ui-prompt { gap: 6px; padding: 8px; }
+  #ui-panel-sessions .ui-card .ui-prompt-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.82rem; line-height: 1.3; }
+  #ui-panel-sessions .ui-card .ui-options { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  #ui-panel-sessions .ui-card .ui-options .ui-btn { flex: 0 1 auto; min-height: 32px; height: auto; padding: 4px 10px; font-size: 0.8rem; }
+  #ui-panel-sessions .ui-card .ui-prompt > .ui-btn { min-height: 32px; padding: 4px 10px; font-size: 0.8rem; }
+  #ui-panel-sessions .ui-groups,
+  #ui-panel-sessions .ui-group-body,
+  #ui-panel-sessions .ui-stack { gap: 8px; }
 
   /* The sidebar's own controls at 380px: wrap and compress instead of overflowing. */
   #ui-app .ui-toolbar { gap: 6px; }
@@ -503,10 +510,6 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
     background: linear-gradient(currentColor, currentColor) 4px 0 / 2px 5px no-repeat,
       linear-gradient(currentColor, currentColor) 5px 4px / 4px 2px no-repeat;
   }
-  #ui-app .ui-quota-group { padding: 10px 12px; }
-  #ui-app .ui-meter { font-size: 0.8rem; }
-  #ui-app .ui-meter-top { gap: 8px; }
-  #ui-app .ui-meter-reset { overflow-wrap: anywhere; }
 }
 .ui-embed .sess-back { display: none; }
 
