@@ -90,6 +90,17 @@ in the multi-session sheet.
 - **Desktop size.** From 1024px up the root font is 18px (every rem size scales with it), the centered
   column is 900px and sheets are about 700px wide, and the session bar's usage and
   context readout is larger. Below 1024px nothing changes.
+- **Wide layout (1100px and up).** The dashboard is a 380px sidebar and the open session shows beside it
+  in one iframe of `/session?session=X&embed=1` (`public/js/ui-shell.js`, the `.ui-detail` pane). Clicking a
+  card, or any link to `/session?session=X`, selects the session and pushes `/?session=X`, so reload, back and
+  shared links land on it; `/?session=X&jump_line=N` and a standalone `/session?session=X` open the same
+  shell, and `jump_line` is kept. `embed=1` (also accepted on `/archived-session`) adds the `ui-embed` body
+  class, which hides the back button; links to other sessions inside the pane are posted to the shell
+  (`postMessage`) so the address stays in step. A session page that sends the pane to `/` (after archive or
+  kill) makes the dashboard post `close`, which clears the pane instead of nesting the dashboard. The tab bar
+  stays at the foot of the sidebar; archived sessions still open as full pages. Below 1100px the dashboard
+  and session pages are unchanged, and `/?session=X` opens the full `/session` page. The width is one value
+  in two places: the media query in `ui.css` and `WIDE_QUERY` in `ui-shell.js`.
 - **Navigation.** A bottom tab bar (Sessions, Search, Archived, Status) with a
   badge for sessions needing input, a floating "+ New" button, and a Settings
   sheet. Sheets are `<dialog>` elements.

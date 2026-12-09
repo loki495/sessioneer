@@ -1457,8 +1457,9 @@ try {
 
     // ---- layout at phone and desktop width ---------------------------------------------------------------------------
 
+    // 1050px, not 1440px: from 1100px a standalone /session page moves into the dashboard shell (test_ui_wide_layout_browser.php).
     // Intent: at both widths every new control is on screen, tappable (real clicks) and nothing scrolls sideways.
-    foreach ([[390, 844, true], [1440, 900, false]] as [$width, $height, $mobile]) {
+    foreach ([[390, 844, true], [1050, 900, false]] as [$width, $height, $mobile]) {
         $group("Layout and one full run at {$width}px", static function () use (&$page, $base, $set, $session, $log, $width, $height, $mobile): void {
             cdp_set_viewport($page, $width, $height, 1.0, $mobile);
             $set(['rows' => ms_fixture_rows(['a-idle' => ['title' => 'A very long title that has to wrap or be cut on a narrow screen ' . str_repeat('word', 20)]])]);
@@ -1507,7 +1508,7 @@ try {
 
     // Intent: when a run ends, "Send again to N" and "Done" are on screen and take a tap where they are, however long
     // the result rows are.
-    foreach ([[390, 844, true], [1440, 900, false]] as [$width, $height, $mobile]) {
+    foreach ([[390, 844, true], [1050, 900, false]] as [$width, $height, $mobile]) {
         foreach ([5, 12] as $count) {
             $group("After a run no scrolling is needed: {$count} recipients at {$width}px", static function () use (&$page, $base, $set, $log, $width, $height, $mobile, $count): void {
                 cdp_set_viewport($page, $width, $height, 1.0, $mobile);
