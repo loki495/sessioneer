@@ -94,7 +94,10 @@ in the multi-session sheet.
   in one iframe of `/session?session=X&embed=1` (`public/js/ui-shell.js`, the `.ui-detail` pane). Clicking a
   card, or any link to `/session?session=X`, selects the session and pushes `/?session=X`, so reload, back and
   shared links land on it; `/?session=X&jump_line=N` and a standalone `/session?session=X` open the same
-  shell, and `jump_line` is kept. `embed=1` (also accepted on `/archived-session`) adds the `ui-embed` body
+  shell, and `jump_line` is kept. In the sidebar the cards compress to dense rows: a one-line title with
+  its star, pin and menu actions, then the age/status/context line and any project, wake-up or waiting
+  chip; the full session name, folder, facts and preview stay hidden, and a blocked card keeps a
+  two-line prompt with compact answer buttons. `embed=1` (also accepted on `/archived-session`) adds the `ui-embed` body
   class, which hides the back button; links to other sessions inside the pane are posted to the shell
   (`postMessage`) so the address stays in step. A session page that sends the pane to `/` (after archive or
   kill) makes the dashboard post `close`, which clears the pane instead of nesting the dashboard. The tab bar
