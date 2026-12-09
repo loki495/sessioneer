@@ -111,7 +111,8 @@ in the multi-session sheet.
   it does nothing while a field has focus or a dialog is open. Below 1100px the dashboard
   and session pages are unchanged, and `/?session=X` opens the full `/session` page. The width is one value
   in three places: the media query in `ui.css` and the query strings in `ui-shell.js` and `ui.js`.
-- **Navigation.** A bottom tab bar (Sessions, Search, Archived, Status) with a
+- **Navigation.** A bottom tab bar (Sessions, Search, Archived, Status; at the foot of the sidebar in the
+  wide layout) with a
   badge for sessions needing input, a floating "+ New" button, and a Settings
   sheet. Sheets are `<dialog>` elements.
 - **Depth.** Neutrals are slightly blue-tinted (page, card and inset shades differ), and one
