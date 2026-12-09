@@ -36,6 +36,17 @@ function uidb_preferences(array &$page): mixed
 
 $scratch = sys_get_temp_dir() . '/sessioneer-test-wide-' . getmypid();
 mkdir($scratch, 0700);
+// The canned list plus one idle session, so the dense-row checks have a plain card to measure.
+$hierarchy = $scratch . '/hierarchy.json';
+$now = time();
+file_put_contents($hierarchy, json_encode([
+    'rows' => [
+        ['name' => 'cc-20260101-1200', 'title' => 'Fix the login redirect bug', 'working' => true, 'activity' => $now - 120, 'workdir' => '/home/user/www/demo-project', 'pending_wake' => ['count' => 2, 'next_at' => $now + 3600, 'next_at_local' => '2026-01-01 13:00']],
+        ['name' => 'cc-20260101-1300', 'title' => 'Clean up temp files', 'profile' => 'work', 'working' => true, 'blocked_reason' => 'Do you want to proceed?', 'prompt_context' => "Bash command\n\n  rm -rf /tmp/dashboard-example", 'prompt_options' => [['number' => 1, 'label' => 'Yes'], ['number' => 2, 'label' => 'No']], 'activity' => $now - 60, 'workdir' => '/home/user/www/other-project'],
+        ['name' => 'cc-20260101-1500', 'title' => 'Idle ticket triage', 'activity' => $now - 3600, 'workdir' => '/home/user/www/idle-project'],
+    ],
+]));
+putenv('CANNED_HIERARCHY=' . $hierarchy);
 $agentSocket = $scratch . '/agent.sock';
 $agentHarness = start_harness(['php', __DIR__ . '/fixtures/canned_agent.php'], $agentSocket);
 $port = test_free_port();
@@ -89,6 +100,7 @@ try {
         assert_true(uidb_wait($page, "location.pathname === '/session'"), 'narrow: the card opens the full session page');
         assert_equal(false, cdp_evaluate($page, "document.body.classList.contains('ui-embed')"), 'narrow: no embed class on a plain session page');
         assert_true(cdp_evaluate($page, "getComputedStyle(document.querySelector('.sess-back')).display") !== 'none', 'narrow: the session page keeps its back button');
+        assert_true(cdp_evaluate($page, "getComputedStyle(document.querySelector('.ui-card[data-session=\"cc-20260101-1500\"] .ui-sess-name')).display") !== 'none', 'narrow: the session name is still shown');
 
         // --- wide: a card click selects the session in the pane ---
         assert_true(cdp_set_viewport($page, 1400, 900, 1.0, false), 'wide: desktop viewport set');
@@ -98,6 +110,19 @@ try {
         assert_equal(1020, cdp_evaluate($page, "Math.round(document.getElementById('ui-detail').getBoundingClientRect().width)"), 'wide: the pane takes the rest');
         assert_equal('', cdp_evaluate($page, $frameSrc), 'wide: nothing is selected at first');
         assert_equal(false, cdp_evaluate($page, "document.getElementById('ui-detail-empty').hidden"), 'wide: the empty state shows');
+
+        // --- dense rows inside the 380px sidebar ---
+        assert_true(cdp_evaluate($page, "(function () { var c = document.querySelector('.ui-card[data-session=\"cc-20260101-1500\"]'); return !!c && c.offsetHeight <= 96; }())") === true, 'wide: an idle card is at most 96px tall');
+        assert_true(cdp_evaluate($page, "(function () { var t = document.querySelector('.ui-card[data-session=\"cc-20260101-1500\"] a.ui-title'); var cs = getComputedStyle(t); return t.offsetHeight <= 1.6 * parseFloat(cs.lineHeight); }())") === true, 'wide: the card title is one line');
+        assert_equal('none', cdp_evaluate($page, "getComputedStyle(document.querySelector('.ui-card[data-session=\"cc-20260101-1500\"] .ui-sess-name')).display"), 'wide: the session name is hidden in the sidebar');
+        assert_equal('none', cdp_evaluate($page, "getComputedStyle(document.querySelector('.ui-card[data-session=\"cc-20260101-1500\"] .ui-path')).display"), 'wide: the folder line is hidden in the sidebar');
+        assert_true(cdp_evaluate($page, "document.getElementById('ui-app').scrollWidth <= document.getElementById('ui-app').clientWidth") === true, 'wide: the sidebar has no horizontal overflow');
+        assert_true(cdp_evaluate($page, "Array.prototype.some.call(document.querySelectorAll('.ui-card[data-session=\"cc-20260101-1300\"] [data-act=\"answer\"]'), function (b) { return b.getClientRects().length > 0; })") === true, 'wide: a blocked card keeps its answer buttons visible');
+        assert_true(cdp_click($page, '[data-act="select-toggle"]'), 'wide: select mode is turned on');
+        assert_true(uidb_wait($page, "(function () { var b = document.querySelector('.ui-card[data-writable=\"1\"] input[data-select]'); return !!b && b.getClientRects().length > 0; }())"), 'wide: a writable card shows its checkbox');
+        assert_true(cdp_evaluate($page, "(function () { var app = document.getElementById('ui-app').getBoundingClientRect(); var bar = document.getElementById('ui-select-bar').getBoundingClientRect(); return !document.getElementById('ui-select-bar').hidden && bar.left >= app.left - 1 && bar.right <= app.right + 1; }())") === true, 'wide: the selection bar fits the 380px sidebar');
+        assert_true(cdp_click($page, '[data-act="select-toggle"]'), 'wide: select mode is turned off again');
+
         assert_true(cdp_click($page, '.ui-card a.ui-title'), 'wide: a card link is clicked');
         assert_equal('/session?session=' . $name . '&embed=1', cdp_evaluate($page, $frameSrc), 'wide: the click sets the iframe source');
         assert_equal('/', cdp_evaluate($page, 'location.pathname'), 'wide: the page itself does not navigate');
@@ -156,6 +181,7 @@ try {
         proc_close($server);
     }
     stop_harness($agentHarness, $agentSocket);
+    putenv('CANNED_HIERARCHY');
     foreach (glob($scratch . '/*') ?: [] as $file) {
         unlink($file);
     }
