@@ -14,3 +14,4 @@ declare var UiInbox: any;
 declare var UiAway: any;
 declare var UiCanned: any;
 declare var UiSelect: any;
+declare var UiDash: any;

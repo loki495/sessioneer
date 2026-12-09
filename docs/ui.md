@@ -101,9 +101,16 @@ in the multi-session sheet.
   class, which hides the back button; links to other sessions inside the pane are posted to the shell
   (`postMessage`) so the address stays in step. A session page that sends the pane to `/` (after archive or
   kill) makes the dashboard post `close`, which clears the pane instead of nesting the dashboard. The tab bar
-  stays at the foot of the sidebar; archived sessions still open as full pages. Below 1100px the dashboard
+  stays at the foot of the sidebar and is the view switcher: the session list stays in the sidebar, while
+  Search, Archived and Status lie over the pane. With nothing selected the pane shows Status (usage, health,
+  notifications). An archived transcript opens in the pane as `/archived-session?...&embed=1` under
+  `/?archived=<conversation id>`, and a standalone `/archived-session` page moves there the same way. A page
+  the pane is redirected to without `embed=1` (resume, rotate, archive) asks the shell to reload it embedded.
+  "Take over in new session" closes the pane and opens the New session form in the shell. The `n` key, on the
+  dashboard or inside the pane, opens the next session waiting on a prompt, wrapping at the end of the list;
+  it does nothing while a field has focus or a dialog is open. Below 1100px the dashboard
   and session pages are unchanged, and `/?session=X` opens the full `/session` page. The width is one value
-  in two places: the media query in `ui.css` and `WIDE_QUERY` in `ui-shell.js`.
+  in three places: the media query in `ui.css` and the query strings in `ui-shell.js` and `ui.js`.
 - **Navigation.** A bottom tab bar (Sessions, Search, Archived, Status) with a
   badge for sessions needing input, a floating "+ New" button, and a Settings
   sheet. Sheets are `<dialog>` elements.
@@ -562,7 +569,8 @@ recognizable answer text in its transcript, so its answers stay as they are.
 details sheet, `S` the sessions popup, `R` focuses the message box (hidden while a prompt waits or when the session is read-only) and `A` focuses the first control of the
 blocked prompt (then Tab, Space and Enter work as usual; a terminal session's prompt is read-only, so it says
 there is nothing to answer). Escape in the message box leaves it so the shortcuts work again. Shortcuts
-with Ctrl, Alt, Cmd or Shift held are left to the browser. The archived page has `D` and `S`.
+with Ctrl, Alt, Cmd or Shift held are left to the browser. The archived page has `D` and `S`. In the
+wide layout's pane, `N` also opens the next session waiting on a prompt.
 
 **Sessions and usage popups.** The header's title opens the details sheet and its usage readout (an icon
 when there is nothing to read out) opens the usage popup. The bar's list button (or a swipe left) opens a

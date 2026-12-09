@@ -110,11 +110,20 @@
   }
 
   // ---- tabs ----
+  // In the wide layout (ui-shell.js) the session list is the sidebar and stays; the other panels lie over the pane.
+  var wideQuery = window.matchMedia ? window.matchMedia('(min-width: 1100px)') : null;
+  var activeTab = 'sessions';
+
   function showTab(name) {
-    $all('.ui-panel').forEach(function (p) { p.hidden = p.getAttribute('data-panel') !== name; });
+    var wide = !!(wideQuery && wideQuery.matches);
+    activeTab = name;
+    $all('.ui-panel').forEach(function (p) {
+      var panel = p.getAttribute('data-panel');
+      p.hidden = panel !== name && !(wide && panel === 'sessions');
+    });
     $all('.ui-tab').forEach(function (t) { t.classList.toggle('is-on', t.getAttribute('data-tab') === name); });
     var fab = document.getElementById('ui-new');
-    if (fab) { fab.hidden = name !== 'sessions'; }
+    if (fab) { fab.hidden = !wide && name !== 'sessions'; }
     $('.ui-main').classList.toggle('ui-main-wide', name === 'sessions');
     window.scrollTo(0, 0);
     if (name === 'archived' && !archivedState.loaded) { loadArchivedPage(true); }
@@ -1276,8 +1285,12 @@
 
   // ---- boot ----
   $all('.ui-card[data-session]', sessionsEl).forEach(function (c, i) { c._ord = i; });
-  var bootPrefill = readNewPrefill();
-  if (bootPrefill) { openNewDialog(bootPrefill); }
+  // Framed in the pane, the form values are left for the shell, which opens the form itself.
+  function openPrefill() {
+    var prefill = readNewPrefill();
+    if (prefill) { openNewDialog(prefill); }
+  }
+  if (window.parent === window) { openPrefill(); }
   // A browser-restored page (iOS PWA resume) can be hours old.
   window.addEventListener('pageshow', function (e) { if (e.persisted) { poll(); } });
   refreshFilterOptions();
@@ -1285,6 +1298,11 @@
   function chipCount(id) { return parseInt(document.getElementById('ui-n-' + id).textContent, 10) || 0; }
   applyCounts(readJson(app.getAttribute('data-counts'), { total: chipCount('all'), blocked: chipCount('blocked'), working: chipCount('working'), idle: chipCount('idle') }));
   showTab('sessions');
+  if (wideQuery) {
+    var relayout = function () { showTab(activeTab); };
+    if (wideQuery.addEventListener) { wideQuery.addEventListener('change', relayout); } else if (wideQuery.addListener) { wideQuery.addListener(relayout); }
+  }
+  window.UiDash = { showTab: showTab, openPrefill: openPrefill };
   startPolling();
   poll();
 })();

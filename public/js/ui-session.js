@@ -1727,7 +1727,8 @@
 
   // ---- start ----
   try {
-    var notice = sessionStorage.getItem('v2-notice');
+    // A framed page without embed=1 is about to be reloaded by the shell: the notice is for that load.
+    var notice = window.parent === window || document.body.classList.contains('ui-embed') ? sessionStorage.getItem('v2-notice') : null;
     if (notice) { sessionStorage.removeItem('v2-notice'); toast(notice, true); }
   } catch (e) {}
   if (window.UiInbox) { UiInbox.attach({ csrf: csrf, toast: toast, session: session }); }
