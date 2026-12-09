@@ -67,10 +67,15 @@
   var markStyle = document.createElement('style');
   document.head.appendChild(markStyle);
 
+  // The name comes from the address bar, so every character outside [A-Za-z0-9_-] is hex-escaped (newlines included).
+  function cssEscape(value) {
+    if (window.CSS && window.CSS.escape) { return window.CSS.escape(value); }
+    return value.replace(/[^A-Za-z0-9_-]/g, function (c) { return '\\' + c.charCodeAt(0).toString(16) + ' '; });
+  }
+
   // A rule rather than a class: the list re-renders on every poll and would drop a class.
   function mark(name) {
-    var quoted = name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    markStyle.textContent = name === '' ? '' : '.ui-card[data-session="' + quoted + '"] { box-shadow: inset 4px 0 0 var(--accent); }';
+    markStyle.textContent = name === '' ? '' : '.ui-card[data-session="' + cssEscape(name) + '"] { box-shadow: inset 4px 0 0 var(--accent); }';
   }
 
   function show(name, jump) {
