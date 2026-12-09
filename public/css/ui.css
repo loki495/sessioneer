@@ -430,6 +430,24 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
   .ui-sheet { max-width: 39rem; }
 }
 
+/* Wide layout (>= 1100px, the same value as WIDE_QUERY in ui-shell.js): the dashboard becomes a 380px sidebar and
+   the open session shows in an iframe beside it. Positioned with fixed offsets so the dashboard markup stays as is. */
+.ui-detail { display: none; }
+@media (min-width: 1100px) {
+  html:has(#ui-detail) { font-size: 16px; }
+  #ui-app { position: fixed; top: 0; bottom: 0; left: 0; width: 380px; overflow-y: auto; border-right: 1px solid var(--accent-line); background: var(--bg); }
+  #ui-app .ui-main, #ui-app .ui-main.ui-main-wide { max-width: none; }
+  #ui-app .ui-groups, #ui-app .ui-lanes, #ui-app .ui-group-body, #ui-app .ui-quota-part-cards { display: flex; flex-direction: column; grid-template-columns: none; overflow-x: visible; }
+  #ui-app .ui-lanes { grid-auto-flow: row; }
+  .ui-tabbar, .ui-select-bar { right: auto; width: 380px; }
+  .ui-fab { right: auto; left: 16px; }
+  .ui-toast { left: 190px; max-width: 340px; }
+  .ui-detail { display: flex; position: fixed; top: 0; right: 0; bottom: 0; left: 380px; background: var(--bg); }
+  .ui-detail-frame { flex: 1; width: 100%; height: 100%; border: 0; }
+  .ui-detail-empty { margin: auto; }
+}
+.ui-embed .sess-back { display: none; }
+
 /* Wake-up rows (dashboard fold and session info sheet) */
 .ui-wake { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 0; border-top: 1px solid var(--border); }
 .ui-wake:first-child { border-top: 0; }

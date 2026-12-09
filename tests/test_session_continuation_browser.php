@@ -91,6 +91,8 @@ try {
                 assert_equal(true, cdp_evaluate($page, 'document.documentElement.scrollWidth <= innerWidth'), "$width $theme: no horizontal overflow");
             }
         }
+        // The rest of this file loads standalone session pages, which a viewport of 1100px or more moves into the dashboard's pane.
+        cdp_set_viewport($page, 390, 844, 1.0, true);
         cdp_evaluate($page, 'document.getElementById("sess-info").close()');
         $set(['ok' => false, 'message' => 'unavailable'], ['ok' => false, 'message' => 'fixture refused rotation']);
         cdp_evaluate($page, 'window.__fallbackFetch = window.fetch; window.__fallbackDone = false; window.fetch = function (url, opts) { var p = window.__fallbackFetch.apply(this, arguments); if (String(url).indexOf("/action") === 0 && opts && opts.body && new URLSearchParams(opts.body).get("action") === "flow_continuation") { return p.then(function (response) { window.__fallbackDone = true; return response; }); } return p; }; document.querySelector("[data-open=sess-info]").click(); var reason = document.querySelector("[data-continuation-why]"); window.__fallbackLoading = reason ? reason.textContent : "";');

@@ -146,6 +146,7 @@ class UiController extends Controller
             'detail' => $detail,
             'resets' => $this->flow_resets([$detail]),
             'jumpLine' => $jumpLine > 0 ? $jumpLine : null,
+            'embed' => ($_GET['embed'] ?? '') === '1',
         ]);
     }
 
@@ -196,6 +197,7 @@ class UiController extends Controller
             'found' => (bool)($detail['ok'] ?? false),
             'detail' => $detail,
             'jumpLine' => $jumpLine > 0 ? $jumpLine : null,
+            'embed' => ($_GET['embed'] ?? '') === '1',
         ]);
     }
 

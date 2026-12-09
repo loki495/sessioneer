@@ -1,7 +1,8 @@
 <?php
 $archived = !empty($archived);
 $title = $found ? (string)($detail['title'] ?? $detail['name'] ?? $sessionName) : 'Sessioneer';
-$this->layout('ui/layout', ['title' => $title]);
+$embed = !empty($embed);
+$this->layout('ui/layout', ['title' => $title, 'bodyClass' => $embed ? 'ui-embed' : '']);
 ?>
 <?php $this->start('head') ?>
 <link rel="stylesheet" href="<?= \App\Assets::versioned_url('/css/ui-session.css') ?>">
@@ -241,6 +242,7 @@ $bootstrap = json_encode([
 <div class="ui-toast" id="ui-toast" role="status" hidden></div>
 
 <script>window.UiSession = <?= $bootstrap ?>;</script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-shell.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/markdown.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-sheets.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-session-list.js') ?>"></script>

@@ -192,7 +192,7 @@ try {
             ibb($page, "document.querySelector('#ui-session-filters summary').click(); true");
             assert_equal(true, ibb($page, "(function () { var g = document.querySelector('[data-inbox-section=needs_you]'); return !!g && getComputedStyle(g).borderLeftWidth !== '0px' && g.scrollWidth <= g.clientWidth; }())"), "{$tag}: status group has a visible edge and no horizontal overflow");
             if ($tag === '1440px') {
-                assert_equal(true, ibb($page, "(function () { var a = document.querySelector('[data-inbox-section=needs_you]').getBoundingClientRect(); var b = document.querySelector('[data-inbox-section=your_move]').getBoundingClientRect(); return b.left > a.right && Math.abs(a.top - b.top) < 2; }())"), 'desktop: status groups sit side by side');
+                assert_equal(true, ibb($page, "(function () { var a = document.querySelector('[data-inbox-section=needs_you]').getBoundingClientRect(); var b = document.querySelector('[data-inbox-section=your_move]').getBoundingClientRect(); return b.top >= a.bottom - 1 && Math.abs(a.left - b.left) < 2 && a.width <= 380; }())"), 'desktop: status groups stack in the 380px sidebar');
             }
             if (getenv('SESSIONEER_VISUAL_SCREENSHOTS') === '1') {
                 foreach (['light', 'dark'] as $theme) {
@@ -699,17 +699,18 @@ try {
         }())
         JS);
 
-        cdp_set_viewport($page, 1440, 900, 1.0, false);
+        // 1100px and up is the sidebar layout (test_ui_wide_layout_browser.php): the grid is for 900-1099px.
+        cdp_set_viewport($page, 1050, 900, 1.0, false);
         ibb_open($page, $base, '/', [], true, 4);
         $wide = $measure();
-        assert_true(($wide['columns'] ?? 0) >= 2, '1440: the needs-you cards sit in a grid of two or more columns');
-        assert_true(($wide['minCard'] ?? 0) >= 339, '1440: each card is at least 340 px wide');
-        assert_true(($wide['container'] ?? 0) >= 1440 - 160, '1440: the list uses the full width, not a narrow column');
+        assert_true(($wide['columns'] ?? 0) >= 2, '1050: the needs-you cards sit in a grid of two or more columns');
+        assert_true(($wide['minCard'] ?? 0) >= 339, '1050: each card is at least 340 px wide');
+        assert_true(($wide['container'] ?? 0) >= 1050 - 160, '1050: the list uses the full width, not a narrow column');
 
         cdp_set_viewport($page, 2400, 1000, 1.0, false);
-        $huge = iub_until($measure, static fn (array $m): bool => ($m['container'] ?? 0) > 1500);
-        assert_true(($huge['container'] ?? 99999) <= 2001, '2400: the list is capped at 2000 px');
-        assert_true(($huge['container'] ?? 0) >= 1500, '2400: and still wide');
+        $huge = iub_until($measure, static fn (array $m): bool => ($m['container'] ?? 99999) <= 380);
+        assert_true(($huge['container'] ?? 99999) <= 380, '2400: the list stays inside the 380px sidebar');
+        assert_equal(1, $huge['columns'] ?? 0, '2400: one column');
 
         cdp_set_viewport($page, 900, 800, 1.0, false);
         $at900 = iub_until($measure, static fn (array $m): bool => ($m['columns'] ?? 0) >= 2);
@@ -729,14 +730,14 @@ try {
         $projects = ['alpha', 'beta', 'delta', 'epsilon', 'zeta', 'kappa'];
         $set(array_map(static fn (string $p): array => inbox_ui_row("l-{$p}", 'needs_you', ['project' => $p]), $projects));
 
-        cdp_set_viewport($page, 1440, 900, 1.0, false);
+        cdp_set_viewport($page, 1050, 900, 1.0, false);
         ibb_open($page, $base, '/', [], true, 6);
         ibb_view($page, 'projects');
         $lanes = ibb_lanes($page)['groups'];
-        assert_equal(6, count($lanes), '1440: six lanes');
-        assert_true(count(array_unique(array_map(static fn (array $l): int => (int)round($l['top']), $lanes))) === 1, '1440: lanes sit side by side on one row');
-        assert_true($lanes !== [] && min(array_column($lanes, 'width')) >= 299, '1440: each lane is at least 300 px wide');
-        assert_equal(true, ibb($page, 'window.__ib.laneScrolls()'), '1440: six 300 px lanes do not fit, so a container scrolls horizontally');
+        assert_equal(6, count($lanes), '1050: six lanes');
+        assert_true(count(array_unique(array_map(static fn (array $l): int => (int)round($l['top']), $lanes))) === 1, '1050: lanes sit side by side on one row');
+        assert_true($lanes !== [] && min(array_column($lanes, 'width')) >= 299, '1050: each lane is at least 300 px wide');
+        assert_equal(true, ibb($page, 'window.__ib.laneScrolls()'), '1050: six 300 px lanes do not fit, so a container scrolls horizontally');
 
         cdp_set_viewport($page, 390, 844, 1.0, true);
         ibb_open($page, $base, '/', [], true, 6);

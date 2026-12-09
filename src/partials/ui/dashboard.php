@@ -1,4 +1,6 @@
 <?php $this->layout('ui/layout', ['title' => 'Sessioneer']) ?>
+<?php /* Inside the wide layout's iframe (a session page sent the pane to /, after archive or kill) the dashboard must not nest: ask the shell to close the pane. The server cannot tell: the service worker's fetch hides Sec-Fetch-Dest. */ ?>
+<script>if (window.parent !== window) { try { window.parent.postMessage({ sessioneer: 'close' }, window.location.origin); } catch (e) {} }</script>
 <div id="ui-app" data-csrf="<?= $this->e($csrfToken) ?>" data-interactive-limit="<?= (int)$inboxConfig['interactive_limit'] ?>" data-summary-enabled="<?= $inboxConfig['summary_enabled'] ? 1 : 0 ?>"<?= $inboxConfig['task_url_template'] !== null ? ' data-task-url="' . $this->e($inboxConfig['task_url_template']) . '"' : '' ?> data-counts="<?= $this->e(json_encode($counts)) ?>">
 
 <header class="ui-appbar">
@@ -243,6 +245,12 @@
 <div id="ui-toast" class="ui-toast" role="status" aria-live="polite" hidden></div>
 </div>
 
+<?php /* Wide layout (>= 1100px, ui.css): the pane beside the sidebar. One iframe of /session?embed=1, driven by ui-shell.js; below 1100px it is display:none and never loaded. */ ?>
+<section class="ui-detail" id="ui-detail" aria-label="Session">
+  <p class="ui-detail-empty ui-muted" id="ui-detail-empty">Select a session.</p>
+  <iframe id="ui-detail-frame" class="ui-detail-frame" title="Session" hidden></iframe>
+</section>
+
 <script src="<?= \App\Assets::versioned_url('/js/ui-sheets.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-quota.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-flow.js') ?>"></script>
@@ -254,3 +262,4 @@
 <script src="<?= \App\Assets::versioned_url('/js/ui-canned.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-select.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui.js') ?>"></script>
+<script src="<?= \App\Assets::versioned_url('/js/ui-shell.js') ?>"></script>
