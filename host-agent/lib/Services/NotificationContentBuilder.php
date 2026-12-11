@@ -234,7 +234,7 @@ class NotificationContentBuilder
      * the generic fallback - no case should read as just a bare title with
      * no hint of what kind of prompt it actually is.
      *
-     * @param array{blocked_reason?:mixed, prompt_tool_name?:mixed, prompt_is_folder_trust?:mixed}&array{name?:mixed, title?:mixed, workdir?:mixed} $session
+     * @param array{blocked_reason?:mixed, prompt_tool_name?:mixed, prompt_is_folder_trust?:mixed, name?:mixed, title?:mixed, workdir?:mixed} $session
      */
     public static function push_blocked_title(array $session): string
     {
