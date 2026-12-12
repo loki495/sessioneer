@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 /**
  * Persistent bidirectional bridge between Sessioneer's request-per-process host
- * agent and `codex app-server --stdio`. Codex server requests (approvals and
- * request_user_input) belong to this long-lived connection, never to tmux.
+ * agent and `codex app-server --stdio`. Codex server requests belong to this
+ * long-lived connection, never to tmux: approvals, request_user_input and MCP
+ * elicitations are held as prompts until a human answers; an elicitation the
+ * dashboard cannot render is declined at once and any other request with an id
+ * gets a JSON-RPC error (CodexPromptProtocol::classify_server_request()), so
+ * app-server never waits on something nobody can answer.
  */
 
 require_once __DIR__ . '/../vendor/autoload.php';
@@ -25,7 +29,7 @@ if ($codexBin === '') {
 /**
  * Prefer the managed daemon Codex Remote (the phone app) uses: a thread that
  * lives there is visible to the phone, and the daemon sends a server request
- * (approval, request_user_input) to every connection that has the thread loaded,
+ * (approval, request_user_input, elicitation) to every connection that has the thread loaded,
  * so either side can answer. A private `app-server --stdio` child is the
  * fallback when the daemon is not running; its threads belong to this bridge alone.
  *
@@ -361,16 +365,24 @@ try {
                         $threadId = $params['thread']['id'];
                     }
 
-                    if (array_key_exists('id', $message) && $threadId !== '' && in_array($method, [
-                        'item/commandExecution/requestApproval',
-                        'item/fileChange/requestApproval',
-                        'item/permissions/requestApproval',
-                        'item/tool/requestUserInput',
-                    ], true)) {
-                        $prompt = CodexPromptProtocol::normalize_prompt($method, $params);
-                        $prompt['request_id'] = (string)$message['id'];
-                        $pendingPrompts[$threadId] = ['request_id' => $message['id'], 'method' => $method, 'params' => $params, 'prompt' => $prompt];
-                        SessionStatusStore::update_status($threadId, ['status' => 'blocked', 'blocked' => $prompt]);
+                    if (array_key_exists('id', $message) && $method !== '') {
+                        $decision = CodexPromptProtocol::classify_server_request($method, $params);
+                        if ($decision['action'] === 'prompt' && $threadId === '') {
+                            $note = "Codex sent {$method} with no thread; replied with an error";
+                            $decision = ['action' => 'error', 'code' => -32602, 'message' => "{$method} names no thread", 'note' => $note];
+                        }
+                        if ($decision['action'] === 'prompt') {
+                            $prompt = CodexPromptProtocol::normalize_prompt($method, $params);
+                            $prompt['request_id'] = (string)$message['id'];
+                            $pendingPrompts[$threadId] = ['request_id' => $message['id'], 'method' => $method, 'params' => $params, 'prompt' => $prompt];
+                            SessionStatusStore::update_status($threadId, ['status' => 'blocked', 'blocked' => $prompt]);
+                            continue;
+                        }
+                        codex_bridge_write($appIn, ['id' => $message['id']] + ($decision['action'] === 'reply'
+                            ? ['result' => $decision['result']]
+                            : ['error' => ['code' => $decision['code'], 'message' => $decision['message']]]));
+                        fwrite(STDERR, $decision['note'] . "\n");
+                        if ($threadId !== '') SessionStatusStore::update_status($threadId, ['last_turn_error' => $decision['note']]);
                         continue;
                     }
 
@@ -494,6 +506,13 @@ try {
 
             if ($method === 'sessioneer/interrupt') {
                 unset($clients[$clientId]);
+                // An elicitation blocks its tool call until answered, so it is cancelled
+                // first or the interrupt would leave app-server waiting on it.
+                if (($pendingPrompts[$threadId]['method'] ?? null) === CodexPromptProtocol::ELICITATION) {
+                    codex_bridge_write($appIn, ['id' => $pendingPrompts[$threadId]['request_id'], 'result' => ['action' => 'cancel']]);
+                    unset($pendingPrompts[$threadId]);
+                    SessionStatusStore::update_status($threadId, ['status' => 'working', 'blocked' => null]);
+                }
                 $turnId = $activeTurns[$threadId] ?? null;
                 if (!is_string($turnId)) {
                     codex_bridge_reply($stream, ['ok' => false, 'message' => 'Codex has no active turn to interrupt']);
