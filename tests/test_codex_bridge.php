@@ -9,7 +9,12 @@ declare(strict_types=1);
 // with the request's own id, a prompt surviving an unrelated status event,
 // serverRequest/resolved clearing it, a waiting flag without a request showing
 // the observe-only notice until the reviewer finishes, idle dropping a prompt,
-// and the private app-server fallback when the daemon socket is absent.
+// and the private app-server fallback when the daemon socket is absent. MCP
+// elicitations and unanswerable server requests are covered too: a form or url
+// elicitation held and answered, an unsupported one declined at once, an
+// unknown method or a prompt without a thread answered with a JSON-RPC error,
+// notifications never replied to, and an interrupt cancelling a pending
+// elicitation first.
 
 require __DIR__ . '/lib/assert.php';
 require dirname(__DIR__) . '/vendor/autoload.php';
@@ -74,6 +79,8 @@ final class FakeDaemonConnection
     private CodexWebSocketFrames $frames;
     /** @var array<int,array<string,mixed>> */
     private array $queue = [];
+    /** Every message received, in arrival order. @var array<int,array<string,mixed>> */
+    private array $log = [];
 
     /** @param resource $stream */
     public function __construct(private $stream)
@@ -88,6 +95,15 @@ final class FakeDaemonConnection
         $length = strlen($payload);
         $header = chr(0x81) . ($length < 126 ? chr($length) : chr(126) . pack('n', $length));
         fwrite($this->stream, $header . $payload);
+    }
+
+    /** Arrival index of the first received message matching $match, or null. */
+    public function position(callable $match): ?int
+    {
+        foreach ($this->log as $index => $message) {
+            if ($match($message)) return $index;
+        }
+        return null;
     }
 
     /** Next message matching $match from the bridge, or null on timeout. @return array<string,mixed>|null */
@@ -108,12 +124,21 @@ final class FakeDaemonConnection
                 if ($chunk === '' || $chunk === false) return null;
                 foreach ($this->frames->feed($chunk)['messages'] as $text) {
                     $decoded = json_decode($text, true);
-                    if (is_array($decoded)) $this->queue[] = $decoded;
+                    if (is_array($decoded)) {
+                        $this->queue[] = $decoded;
+                        $this->log[] = $decoded;
+                    }
                 }
             }
         }
         return null;
     }
+}
+
+/** Matches the bridge's reply (result or error) to the server request with this id. */
+function reply_to(int $id): callable
+{
+    return static fn(array $m): bool => ($m['id'] ?? null) === $id && !isset($m['method']) && (array_key_exists('result', $m) || array_key_exists('error', $m));
 }
 
 /** The bridge's pending prompt for a thread, or null when it holds none. @return array<string,mixed>|null */
@@ -247,6 +272,144 @@ try {
     $daemon->send(['method' => 'thread/status/changed', 'params' => ['threadId' => $T, 'status' => ['type' => 'idle']]]);
     assert_true(wait_until(static fn(): bool => pending_prompt($bridgeSocket, $T) === null), 'an idle thread has no pending prompt');
     assert_equal('idle', SessionStatusStore::read_status($T)['status'] ?? null, 'and reads idle');
+
+    // --- MCP elicitations and server requests the bridge cannot answer ---
+    $E = 'thread-elicit';
+    $elicit = 'mcpServer/elicitation/request';
+    $bridgeErr = static fn(): string => (string)@file_get_contents("{$dir}/daemon.err");
+    $daemon->send(['method' => 'turn/started', 'params' => ['threadId' => $E, 'turn' => ['id' => 'turn-1']]]);
+    assert_true(wait_until(static fn(): bool => (SessionStatusStore::read_status($E)['status'] ?? null) === 'working'), 'a turn starts on the elicitation thread');
+
+    // A form elicitation is held as a question prompt and answered with accept plus content.
+    $formParams = ['threadId' => $E, 'serverName' => 'docs', 'mode' => 'form', 'message' => 'Deploy where?', 'requestedSchema' => [
+        'type' => 'object',
+        'properties' => ['env' => ['type' => 'string', 'enum' => ['stage', 'prod']], 'count' => ['type' => 'integer', 'minimum' => 1]],
+        'required' => ['env'],
+    ]];
+    $daemon->send(['id' => 100, 'method' => $elicit, 'params' => $formParams]);
+    assert_true(wait_until(static fn(): bool => (pending_prompt($bridgeSocket, $E)['tool_name'] ?? null) === 'question'), 'a form elicitation is held as a question prompt');
+    assert_equal('100', pending_prompt($bridgeSocket, $E)['request_id'] ?? null, 'the held elicitation carries the request id');
+    assert_equal(true, pending_prompt($bridgeSocket, $E)['multi_question'] ?? null, 'a two-property form is multi_question');
+    assert_equal('blocked', SessionStatusStore::read_status($E)['status'] ?? null, 'the session shows blocked on an elicitation');
+    assert_equal('Deploy where?', SessionStatusStore::read_status($E)['blocked']['question'] ?? null, 'with the elicitation message');
+    $stale = ask_bridge($bridgeSocket, 'sessioneer/answerPrompt', ['threadId' => $E, 'answers' => ['answers' => [2], 'expected_request_id' => '99']]);
+    assert_equal(false, $stale['ok'] ?? null, 'an elicitation answer bound to another request id is rejected');
+    assert_equal('100', pending_prompt($bridgeSocket, $E)['request_id'] ?? null, 'and the elicitation is still pending');
+    $invalid = ask_bridge($bridgeSocket, 'sessioneer/answerPrompt', ['threadId' => $E, 'answers' => ['answers' => [3]]]);
+    assert_equal(false, $invalid['ok'] ?? null, 'an answer that violates the schema (ordinal out of range) is rejected');
+    $incomplete = ask_bridge($bridgeSocket, 'sessioneer/answerPrompt', ['threadId' => $E, 'answers' => ['answers' => [null, ['text' => '2']]]]);
+    assert_equal(false, $incomplete['ok'] ?? null, 'an answer missing a required property is rejected');
+    assert_equal('100', pending_prompt($bridgeSocket, $E)['request_id'] ?? null, 'a rejected answer leaves the elicitation pending');
+    assert_equal(null, $daemon->expect(reply_to(100), 0.8), 'nothing was sent to the daemon for a rejected answer');
+    $validAnswer = ask_bridge($bridgeSocket, 'sessioneer/answerPrompt', ['threadId' => $E, 'answers' => ['answers' => [2, ['text' => '5']], 'expected_request_id' => '100']]);
+    assert_equal(true, $validAnswer['ok'] ?? null, 'a valid elicitation answer is accepted');
+    $acceptReply = $daemon->expect(reply_to(100));
+    assert_equal(['action' => 'accept', 'content' => ['env' => 'prod', 'count' => 5]], $acceptReply['result'] ?? null, 'the daemon receives accept with the content under the request id');
+    assert_equal(null, pending_prompt($bridgeSocket, $E), 'the answered elicitation is no longer pending');
+    assert_equal('working', SessionStatusStore::read_status($E)['status'] ?? null, 'and the session returns to working');
+
+    // A url elicitation is held as a permission prompt; accept sends an empty content object.
+    $daemon->send(['id' => 102, 'method' => $elicit, 'params' => ['threadId' => $E, 'serverName' => 'docs', 'mode' => 'url', 'message' => 'Sign in', 'url' => 'https://example.com/auth', 'elicitationId' => 'e1']]);
+    assert_true(wait_until(static fn(): bool => (pending_prompt($bridgeSocket, $E)['tool_name'] ?? null) === 'permission'), 'a url elicitation is held as a permission prompt');
+    assert_equal('docs: https://example.com/auth', pending_prompt($bridgeSocket, $E)['context'] ?? null, 'showing the server and the url');
+    assert_equal(true, (ask_bridge($bridgeSocket, 'sessioneer/answerPrompt', ['threadId' => $E, 'answers' => ['option' => 1]])['ok'] ?? null), 'accepting a url elicitation succeeds');
+    $urlReply = $daemon->expect(reply_to(102));
+    assert_equal('accept', $urlReply['result']['action'] ?? null, 'the daemon receives accept for the url elicitation');
+    assert_equal([], (array)($urlReply['result']['content'] ?? ['missing']), 'with empty content');
+
+    // Decline and cancel go back as such.
+    $daemon->send(['id' => 103, 'method' => $elicit, 'params' => ['threadId' => $E, 'serverName' => 'docs', 'mode' => 'form', 'message' => 'Continue?', 'requestedSchema' => ['type' => 'object', 'properties' => []]]]);
+    assert_true(wait_until(static fn(): bool => (pending_prompt($bridgeSocket, $E)['tool_name'] ?? null) === 'permission'), 'an empty form elicitation is held as a permission prompt');
+    ask_bridge($bridgeSocket, 'sessioneer/answerPrompt', ['threadId' => $E, 'answers' => ['option' => 2]]);
+    assert_equal(['action' => 'decline'], $daemon->expect(reply_to(103))['result'] ?? null, 'declining sends action decline');
+
+    // serverRequest/resolved clears a held elicitation like any other prompt.
+    $daemon->send(['id' => 104, 'method' => $elicit, 'params' => ['threadId' => $E, 'serverName' => 'docs', 'mode' => 'url', 'message' => 'Sign in', 'url' => 'https://example.com/a', 'elicitationId' => 'e2']]);
+    assert_true(wait_until(static fn(): bool => pending_prompt($bridgeSocket, $E) !== null), 'another elicitation is held');
+    $daemon->send(['method' => 'serverRequest/resolved', 'params' => ['threadId' => $E, 'requestId' => 104]]);
+    assert_true(wait_until(static fn(): bool => pending_prompt($bridgeSocket, $E) === null), 'serverRequest/resolved clears the elicitation');
+    assert_equal('working', SessionStatusStore::read_status($E)['status'] ?? null, 'and the session returns to working');
+    assert_equal(null, blocked_of($E), 'with no blocked state');
+
+    // An elicitation the dashboard cannot render is declined at once and never held.
+    $daemon->send(['id' => 105, 'method' => $elicit, 'params' => ['threadId' => $E, 'serverName' => 'srv-oai', 'mode' => 'openai/form', 'message' => 'Fill in', 'requestedSchema' => []]]);
+    assert_equal(['action' => 'decline'], $daemon->expect(reply_to(105))['result'] ?? null, 'an unsupported-mode elicitation is declined immediately');
+    assert_equal(null, pending_prompt($bridgeSocket, $E), 'and never held as a prompt');
+    assert_equal(null, blocked_of($E), 'the session is not marked blocked');
+    assert_true(wait_until(static fn(): bool => str_contains((string)(SessionStatusStore::read_status($E)['last_turn_error'] ?? ''), 'srv-oai')), 'the note naming the MCP server is recorded as last_turn_error');
+    assert_contains($elicit, (string)(SessionStatusStore::read_status($E)['last_turn_error'] ?? ''), 'the recorded note names the method');
+    assert_true(wait_until(static fn(): bool => str_contains($bridgeErr(), 'srv-oai')), 'and the bridge writes the note to stderr');
+
+    $daemon->send(['id' => 106, 'method' => $elicit, 'params' => ['threadId' => $E, 'serverName' => 'srv-shape', 'mode' => 'form', 'message' => 'Fill in', 'requestedSchema' => ['type' => 'object', 'properties' => ['nested' => ['type' => 'object', 'properties' => []]]]]]);
+    assert_equal(['action' => 'decline'], $daemon->expect(reply_to(106))['result'] ?? null, 'a form with an unsupported property shape is declined immediately');
+    assert_equal(null, pending_prompt($bridgeSocket, $E), 'and never held');
+
+    // An unknown method gets a JSON-RPC error, with the note recorded.
+    $daemon->send(['id' => 107, 'method' => 'item/tool/call', 'params' => ['threadId' => $E, 'tool' => 'x']]);
+    $unknown = $daemon->expect(reply_to(107));
+    assert_equal(-32601, $unknown['error']['code'] ?? null, 'an unknown server request is answered with -32601');
+    assert_contains('item/tool/call', (string)($unknown['error']['message'] ?? ''), 'the error message names the method');
+    assert_true(!array_key_exists('result', $unknown ?? []), 'and carries no result');
+    assert_equal(null, pending_prompt($bridgeSocket, $E), 'an unknown method is never held as a prompt');
+    assert_true(wait_until(static fn(): bool => str_contains((string)(SessionStatusStore::read_status($E)['last_turn_error'] ?? ''), 'item/tool/call')), 'the unknown-method note is recorded as last_turn_error');
+    assert_true(wait_until(static fn(): bool => str_contains($bridgeErr(), 'item/tool/call')), 'and written to stderr');
+
+    // Without a thread: an unknown method still gets its error; a prompt-class one gets -32602.
+    $daemon->send(['id' => 108, 'method' => 'attestation/generate', 'params' => []]);
+    $noThreadUnknown = $daemon->expect(reply_to(108));
+    assert_equal(-32601, $noThreadUnknown['error']['code'] ?? null, 'an unknown method with no thread is still answered with -32601');
+    assert_true(wait_until(static fn(): bool => str_contains($bridgeErr(), 'attestation/generate')), 'and its note reaches stderr');
+    $daemon->send(['id' => 109, 'method' => 'item/commandExecution/requestApproval', 'params' => ['itemId' => 'item-x', 'command' => 'ls']]);
+    $noThread = $daemon->expect(reply_to(109));
+    assert_equal(-32602, $noThread['error']['code'] ?? null, 'a prompt-class request without a thread is answered with -32602');
+    assert_contains('no thread', (string)($noThread['error']['message'] ?? ''), 'saying there is no thread');
+    $daemon->send(['id' => 110, 'method' => $elicit, 'params' => ['serverName' => 'docs', 'mode' => 'url', 'message' => 'Sign in', 'url' => 'https://example.com/a']]);
+    assert_equal(-32602, $daemon->expect(reply_to(110))['error']['code'] ?? null, 'a holdable elicitation without a thread is answered with -32602');
+    $daemon->send(['id' => 111, 'method' => $elicit, 'params' => ['serverName' => 'docs', 'mode' => 'openai/form', 'message' => 'Fill in']]);
+    assert_equal(['action' => 'decline'], $daemon->expect(reply_to(111))['result'] ?? null, 'an unsupported elicitation without a thread is still declined');
+
+    // A notification (no id) is never replied to, whatever its method.
+    $isAnyReply = static fn(array $m): bool => !isset($m['method']) && (array_key_exists('result', $m) || array_key_exists('error', $m));
+    $daemon->send(['method' => 'item/tool/call', 'params' => ['threadId' => $E]]);
+    $daemon->send(['method' => $elicit, 'params' => ['threadId' => $E, 'serverName' => 'docs', 'mode' => 'openai/form', 'message' => 'Fill in']]);
+    $daemon->send(['method' => 'item/commandExecution/requestApproval', 'params' => ['threadId' => $E, 'itemId' => 'item-n', 'command' => 'ls']]);
+    assert_equal(null, $daemon->expect($isAnyReply, 1.5), 'notifications without an id get no reply');
+    assert_equal(null, pending_prompt($bridgeSocket, $E), 'and a prompt-class notification is not held');
+
+    // Interrupt answers a pending elicitation with cancel first, then interrupts the turn.
+    $daemon->send(['method' => 'turn/started', 'params' => ['threadId' => $E, 'turn' => ['id' => 'turn-2']]]);
+    $daemon->send(['id' => 120, 'method' => $elicit, 'params' => ['threadId' => $E, 'serverName' => 'docs', 'mode' => 'url', 'message' => 'Sign in', 'url' => 'https://example.com/a', 'elicitationId' => 'e3']]);
+    assert_true(wait_until(static fn(): bool => pending_prompt($bridgeSocket, $E) !== null), 'an elicitation is pending before the interrupt');
+    $interruptClient = stream_socket_client('unix://' . $bridgeSocket, $errno, $error, 2);
+    assert_true($interruptClient !== false, 'an interrupt client connects');
+    fwrite($interruptClient, json_encode(['method' => 'sessioneer/interrupt', 'params' => ['threadId' => $E]]) . "\n");
+    stream_set_timeout($interruptClient, 4);
+    $cancelReply = $daemon->expect(reply_to(120));
+    assert_equal(['action' => 'cancel'], $cancelReply['result'] ?? null, 'the interrupt cancels the pending elicitation');
+    $turnInterrupt = $daemon->expect(method_is('turn/interrupt'));
+    assert_equal('turn-2', $turnInterrupt['params']['turnId'] ?? null, 'then interrupts the turn as before');
+    assert_equal($E, $turnInterrupt['params']['threadId'] ?? null, 'on the same thread');
+    $cancelAt = $daemon->position(reply_to(120));
+    $interruptAt = $daemon->position(method_is('turn/interrupt'));
+    assert_true($cancelAt !== null && $interruptAt !== null && $cancelAt < $interruptAt, 'the cancel is written before turn/interrupt');
+    assert_equal(null, pending_prompt($bridgeSocket, $E), 'the elicitation is cleared');
+    $daemon->send(['id' => $turnInterrupt['id'] ?? 0, 'result' => (object)[]]);
+    $interruptLine = fgets($interruptClient);
+    assert_true($interruptLine !== false, 'the interrupt caller gets its reply once the daemon answers');
+    fclose($interruptClient);
+
+    // Other pending prompt kinds are left alone by an interrupt.
+    $daemon->send(['id' => 121, 'method' => 'item/commandExecution/requestApproval', 'params' => ['threadId' => $E, 'itemId' => 'item-i', 'command' => 'ls']]);
+    assert_true(wait_until(static fn(): bool => (pending_prompt($bridgeSocket, $E)['tool_name'] ?? null) === 'permission'), 'an approval is pending before the second interrupt');
+    $interruptClient = stream_socket_client('unix://' . $bridgeSocket, $errno, $error, 2);
+    fwrite($interruptClient, json_encode(['method' => 'sessioneer/interrupt', 'params' => ['threadId' => $E]]) . "\n");
+    stream_set_timeout($interruptClient, 4);
+    $secondInterrupt = $daemon->expect(method_is('turn/interrupt'));
+    assert_true($secondInterrupt !== null, 'the interrupt still reaches the daemon');
+    assert_equal(null, $daemon->expect(reply_to(121), 1.0), 'an approval prompt is not answered by the interrupt');
+    assert_equal('permission', pending_prompt($bridgeSocket, $E)['tool_name'] ?? null, 'and stays pending');
+    $daemon->send(['id' => $secondInterrupt['id'] ?? 0, 'result' => (object)[]]);
+    fclose($interruptClient);
 
     proc_terminate($bridge);
     fclose($accepted);

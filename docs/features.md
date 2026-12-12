@@ -47,7 +47,7 @@ Saved messages are shared across devices and available in the session composer.
 | Display exact tool details | ✓ hook | ◐ hook metadata + pane | ◐ depends on plugin/API shape | ◐ hook context for Remote; full bridge payload when owned |
 | Approve / deny in Sessioneer | ✓ | ✓ | ✓ | ◐ Sessioneer-owned prompts only |
 | Answer free-text / structured question | ✓ | ◐ agent UI dependent | ✓ | ◐ Sessioneer-owned prompts only |
-| Multi-question form | ✓ | — | ◐ OpenCode question shape | ◐ Sessioneer-owned `request_user_input` only |
+| Multi-question form | ✓ | — | ◐ OpenCode question shape | ◐ Sessioneer-owned `request_user_input` and MCP elicitation forms |
 | Send a normal message | ✓ | ✓ | ✓ | ✓ queued across owners after the thread is materialized |
 | Interrupt active turn | ✓ | ✓ | ✓ | ◐ private-bridge-owned turn only |
 | Select model when creating | ✓ | ✗ UI uses default | ✓ | ✓ |
@@ -398,6 +398,23 @@ by an unrelated status event; an approval the automatic reviewer
 (`approvals_reviewer`) settles itself clears the observe-only notice when its
 review completes. Queueing another message neither answers a prompt nor
 transfers ownership.
+
+An MCP server's elicitation (`mcpServer/elicitation/request`) is a prompt too.
+A `url` elicitation, and a `form` one with no fields, shows the server's
+message with **Accept**, **Decline** and **Cancel**. A `form` with fields becomes
+a question form: one question per field in schema order (single and multi-select
+enums, Yes/No for a boolean, typed text for a string or number), with the
+schema's `required`, length, range and item-count limits checked before anything
+is sent; an answer that breaks one is refused and the prompt stays open.
+**Interrupt** on a session with a pending elicitation cancels it first, which is
+the way to decline a form. A request Sessioneer cannot show (a device-verification
+or vendor form mode, a schema with an unsupported field type) is declined at
+once, and any other server request it does not handle (`item/tool/call`, token
+refresh, attestation, the legacy approval methods) gets a JSON-RPC error reply,
+so Codex continues instead of waiting for an answer that never comes. Either way
+the session's turn error line names the request that was refused until the next
+turn starts, and the bridge logs it. A request that names no thread is refused
+the same way.
 
 Sessioneer installs one neutral observer command for eight Codex hook events:
 `SessionStart`, `UserPromptSubmit`, `PreToolUse` matched to
