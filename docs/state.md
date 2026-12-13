@@ -24,6 +24,7 @@ Both are opened with WAL mode by one connection per request; the schemas live in
 | `session_name` (primary key) | the session's stable ref: `cc-*`, `ag-*`, `oc-*` for tmux sessions, `claude-headless-*` for headless Claude, or the native id (`ses_*`, a Codex thread id) |
 | `workdir`, `spawned_at`, `spawned_by_app` | where and when it was started, and whether Sessioneer started it |
 | `waiting_on` | JSON list of `{name, since}`: the sessions this one is waiting on (`sessioneer --waiting-on`), at most 8; empty or NULL when none. Entries whose target is gone are filtered on read after 24 hours and not pruned. Set by `SidecarStore::set_waiting_on` and kept by sidecar rewrites |
+| `task_id` | Optional Dibs local id bound at Claude launch or resume. The headless manager passes it as `SESSIONEER_TASK` on each spawn; it is independent of the self-reported `session_state.task`. The sidecar disappears on archive or kill, so the Dibs claim is the durable record. |
 | `tags` | JSON list of normalized session tags, empty when none. Up to 8 unique tags; edited through `SidecarStore::edit_tags` (read and write in one transaction) and retained when the sidecar is rewritten. |
 | `agent` | `claude`, `antigravity`, `opencode` or `codex` |
 | `agent_session_id` | the agent's current conversation id. A Claude id changes on `/clear` and on a fork: the `SessionStart` hook re-points it for tmux sessions, the headless manager from each `init` event |
@@ -78,6 +79,8 @@ Three scans that change slowly have their own `$CACHE_DIR/cache-*.json` entries 
 **Kill inactive** removes sessions idle for longer than `CLEANUP_THRESHOLD_SECONDS` (default 12 hours), except pinned sessions, which it reports as kept. A manual Kill still stops them.
 
 ## Headless Claude sessions
+
+After updating the headless manager code, restart the persistent manager when it is idle or with approval to interrupt its sessions; children started by the old manager do not receive the new binding. Unbound sessions remain compatible before the restart.
 
 A headless Claude session is a sidecar row with `agent = claude` and `runtime = headless`, named `claude-headless-<timestamp>` (the same `<agent>-headless-*` pattern any agent's headless sessions follow) rather than after the Claude UUID, because the UUID changes on `/clear` while the name must stay stable for URLs, status rows and push state. The row carries the account `profile` and the current `agent_session_id`.
 

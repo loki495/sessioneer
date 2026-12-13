@@ -37,6 +37,12 @@ class OllamaSessionLauncher implements SessionLauncher
 
     public function launch(array $request): array
     {
+        $taskError = LaunchService::task_error($request, 'ollama');
+
+        if ($taskError !== null) {
+            return ['ok' => false, 'message' => $taskError];
+        }
+
         $prompt = is_string($request['prompt'] ?? null) ? trim($request['prompt']) : '';
         $sessionId = is_string($request['agent_session_id'] ?? null) ? trim($request['agent_session_id']) : '';
 

@@ -133,6 +133,10 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
             'profile' => $profile,
         ]);
 
+        if (isset($options['task_id'])) {
+            SidecarStore::set_task_id($name, (int)$options['task_id']);
+        }
+
         if (!empty($options['no_tools'])) {
             SidecarStore::set_no_tools($name);
         }
@@ -183,7 +187,7 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
      *
      * @return array{ok:bool, name?:string, id?:string, session?:array<string,mixed>, message?:string}
      */
-    public function resume(string $workdir, string $agentSessionId, ?string $profile = null, ?string $effort = null, ?string $model = null): array
+    public function resume(string $workdir, string $agentSessionId, ?string $profile = null, ?string $effort = null, ?string $model = null, ?int $taskId = null): array
     {
         $modelError = SelectableModel::launch_error($model);
 
@@ -235,6 +239,10 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
                 'title' => null,
                 'profile' => $profile,
             ]);
+
+            if ($taskId !== null) {
+                SidecarStore::set_task_id($name, $taskId);
+            }
 
             if ($effort !== null && $effort !== '') {
                 SidecarStore::set_effort($name, $effort);
