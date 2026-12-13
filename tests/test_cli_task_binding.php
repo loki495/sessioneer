@@ -125,6 +125,24 @@ try {
         assert_equal([], $rig->requests(), "{$label}: nothing was sent to the host agent");
     }
 
+    echo "A send refuses task options in every argument position\n";
+    foreach (['separate' => ['--task', '2882'], 'equals' => ['--task=2882']] as $form => $taskArgs) {
+        foreach ([
+            'before action' => [...$taskArgs, '--send', 'cc-peer', 'hello'],
+            'before target' => ['--send', ...$taskArgs, 'cc-peer', 'hello'],
+            'before message' => ['--send', 'cc-peer', ...$taskArgs, 'hello'],
+            'after message' => ['--send', 'cc-peer', 'hello', ...$taskArgs],
+        ] as $position => $args) {
+            $rig->reset();
+            $rig->reply(['ok' => true, 'message' => 'Message sent']);
+            [$code, $out, $err] = $rig->run($args);
+            assert_equal(1, $code, "--send with {$form} --task {$position}: exit 1");
+            assert_contains('--task only applies to launching or resuming a session', $err, "--send with {$form} --task {$position}: says why");
+            assert_equal('', $out, "--send with {$form} --task {$position}: nothing on stdout");
+            assert_equal([], $rig->requests(), "--send with {$form} --task {$position}: no message was sent");
+        }
+    }
+
     echo "The flow, rotation and schedule options refuse --task by name\n";
     foreach ([
         '--next' => ['--next'],
