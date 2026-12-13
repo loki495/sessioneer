@@ -203,3 +203,4 @@ test_adopt_service.php 20
 test_adopt_launch.php 15
 test_cli_adopt.php 10
 test_git_facts_service.php 1
+test_project_status_dibs.php 4
