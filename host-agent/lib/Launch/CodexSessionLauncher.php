@@ -36,6 +36,12 @@ class CodexSessionLauncher implements SessionLauncher
 
     public function launch(array $request): array
     {
+        $taskError = LaunchService::task_error($request, 'codex');
+
+        if ($taskError !== null) {
+            return ['ok' => false, 'message' => $taskError];
+        }
+
         $prompt = is_string($request['prompt'] ?? null) ? trim($request['prompt']) : '';
         $threadId = is_string($request['agent_session_id'] ?? null) ? trim($request['agent_session_id']) : '';
         $mode = is_string($request['starting_mode'] ?? null) ? $request['starting_mode'] : '';

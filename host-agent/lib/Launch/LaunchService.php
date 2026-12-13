@@ -28,6 +28,21 @@ class LaunchService
         'opencode' => OpenCodeSessionLauncher::class,
     ];
 
+    /** @param array<string, mixed> $request */
+    public static function task_error(array $request, string $agent): ?string
+    {
+        if (!array_key_exists('task_id', $request) || $request['task_id'] === null) {
+            return null;
+        }
+        $id = $request['task_id'];
+
+        if ((!is_string($id) && !is_int($id)) || !preg_match('/\A[1-9][0-9]{0,9}\z/', (string)$id)) {
+            return '--task must be a Dibs id, digits only';
+        }
+
+        return $agent === 'claude' ? null : "--task has no meaning for --agent {$agent}: only Claude sessions can be bound to a Dibs step";
+    }
+
     /**
      * @param array<string, mixed> $request
      * @return array<string, mixed>

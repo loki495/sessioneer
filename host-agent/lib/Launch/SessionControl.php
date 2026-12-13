@@ -102,6 +102,7 @@ class SessionControl
         $question = $shown['blocked_reason'] ?? null;
 
         return [
+            'task_id' => SidecarStore::read_sidecar((string)$shown['name'])['task_id'] ?? null,
             'headline' => (string)($shown['title'] ?? $shown['name']),
             'needs_andres' => (string)$question === '' ? null : [
                 'question' => $question,

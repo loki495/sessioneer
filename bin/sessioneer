@@ -90,6 +90,7 @@ function usage(): string
       --mode MODE       permission mode for a new session (e.g. plan; Claude also
                         takes dontAsk, which denies anything not pre-approved by
                         --allowed-tools; not offered for ollama or opencode)
+      --task ID         bind a Claude session to a Dibs step
       --profile NAME    account profile (default: the one matching this shell's
                         CLAUDE_CONFIG_DIR, else the default account)
       --task-tools      enable the task tools in a new session
@@ -430,7 +431,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -442,8 +443,9 @@ foreach ($argv as $arg) {
     }
 }
 
-// getopt stops at the first operand, but a flow command takes its TARGET before its options, and --away its NOTE.
-if (array_intersect(['--next', '--rotate', '--offer', '--away'], $argv) !== []) {
+// Some actions take operands before options; collect the options before calling getopt.
+if (array_intersect(['--next', '--rotate', '--offer', '--away'], $argv) !== []
+    || (in_array('--send', $argv, true) && in_array('--task', $argv, true))) {
     $valued = array_map(static fn (string $o): string => '--' . rtrim($o, ':'), array_filter($longOptions, static fn (string $o): bool => str_ends_with($o, ':')));
     $options = [];
     $operands = [];
@@ -498,6 +500,19 @@ if ($opts === false) {
 if (isset($opts['h']) || isset($opts['help'])) {
     echo usage();
     exit(0);
+}
+
+if (isset($opts['task']) || in_array('--task', $argv, true)) {
+    $task = $opts['task'] ?? null;
+    if (!is_string($task) || !preg_match('/\A[1-9][0-9]{0,9}\z/', $task)) fail('--task must be a Dibs id, digits only');
+    foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'resets', 'child-report'] as $flag) {
+        if (isset($opts[$flag])) fail("--task does not apply to --{$flag}");
+    }
+    foreach (['list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped'] as $flag) {
+        if (isset($opts[$flag])) fail('--task only applies to launching or resuming a session');
+    }
+    $agent = $opts['agent'] ?? 'claude';
+    if (is_string($agent) && in_array($agent, ['codex', 'ollama', 'opencode'], true)) fail("--task has no meaning for --agent {$agent}: only Claude sessions can be bound to a Dibs step");
 }
 
 $positional = array_slice($argv, $restIndex);
@@ -1431,6 +1446,7 @@ $reply = AgentClient::agent_call(array_filter([
     'effort' => $opt('effort'),
     'starting_mode' => $opt('mode'),
     'profile' => $opt('profile'),
+    'task_id' => $opt('task'),
     'caller_config_dir' => $opt('profile') === null ? (getenv('CLAUDE_CONFIG_DIR') ?: null) : null,
     'enable_task_tools' => isset($opts['task-tools']) ? true : null,
     'no_tools' => isset($opts['no-tools']) ? true : null,
@@ -1552,7 +1568,7 @@ if (isset($opts['json'])) {
     echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 } elseif ($ok && $list) {
     foreach ($reply['sessions'] ?? [] as $s) {
-        echo implode("\t", [(string)$s['name'], (string)$s['status'], (string)($s['agent_session_id'] ?? '-'), (string)($s['workdir'] ?? '-'), implode(', ', $s['tags'] ?? [])]), "\n";
+        echo implode("\t", [(string)$s['name'], (string)$s['status'], (string)($s['agent_session_id'] ?? '-'), (string)($s['workdir'] ?? '-'), implode(', ', $s['tags'] ?? []), (string)($s['task_id'] ?? '-')]), "\n";
     }
 } elseif ($ok && $wakeList) {
     foreach ($reply['wakes'] ?? [] as $w) {
@@ -1561,6 +1577,7 @@ if (isset($opts['json'])) {
 } elseif ($ok && $show !== null) {
     echo show_text($reply);
     if (!empty($reply['tags'])) echo 'tags: ', implode(', ', $reply['tags']), "\n";
+    if (isset($reply['task_id'])) echo 'task: ', $reply['task_id'], "\n";
 } elseif ($ok && $bare) {
     foreach ($reply['bare'] ?? [] as $b) {
         echo implode("\t", [(string)$b['pid'], (string)($b['resolved_agent_session_id'] ?? '-'), (string)($b['cwd'] ?? '-'), (string)($b['resolved_title'] ?? '-')]), "\n";

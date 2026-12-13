@@ -127,6 +127,7 @@ function dispatch_action(array $request): array
     if ($action === 'session_detail' || $action === 'launch_show') {
         $name = $action === 'session_detail' ? (string)($request['session'] ?? '') : (string)($result['name'] ?? '');
         $result['tags'] = SidecarStore::read_sidecar($name)['tags'] ?? [];
+        $result['task_id'] = SidecarStore::read_sidecar($name)['task_id'] ?? null;
     }
 
     if ($action === 'list') {
@@ -158,8 +159,10 @@ function sessioneer_with_tags(array $result, string $key, array $filter): array
 {
     if (isset($result[$key]) && is_array($result[$key])) {
         $tagsBySession = SidecarStore::tags_by_session();
+        $tasksBySession = SidecarStore::tasks_by_session();
         foreach ($result[$key] as &$row) {
             $row['tags'] = $tagsBySession[(string)($row['name'] ?? '')] ?? [];
+            $row['task_id'] = $tasksBySession[(string)($row['name'] ?? '')] ?? null;
         }
         unset($row);
         $result[$key] = array_values(array_filter($result[$key], static fn ($row) => array_diff($filter, $row['tags']) === []));

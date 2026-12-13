@@ -36,6 +36,12 @@ class ClaudeSessionLauncher implements SessionLauncher
 
     public function launch(array $request): array
     {
+        $taskError = LaunchService::task_error($request, 'claude');
+
+        if ($taskError !== null) {
+            return ['ok' => false, 'message' => $taskError];
+        }
+
         $prompt = is_string($request['prompt'] ?? null) ? trim($request['prompt']) : '';
         $conversationId = is_string($request['agent_session_id'] ?? null) ? trim($request['agent_session_id']) : '';
         $profile = is_string($request['profile'] ?? null) && $request['profile'] !== '' ? $request['profile'] : null;
@@ -105,6 +111,7 @@ class ClaudeSessionLauncher implements SessionLauncher
                 'disallowed_tools' => $request['disallowed_tools'] ?? null,
                 'profile' => $profile,
                 'effort' => $effort,
+                'task_id' => isset($request['task_id']) ? (int)$request['task_id'] : null,
             ]);
 
             return $created['ok'] === true ? $this->deliver((string)$created['name'], 'created', $prompt, $runtime) : $created;
@@ -113,6 +120,9 @@ class ClaudeSessionLauncher implements SessionLauncher
         $existing = $this->tracked_session($conversationId);
 
         if ($existing !== null) {
+            if (isset($request['task_id']) && (int)$request['task_id'] !== (SidecarStore::read_sidecar($existing['name'])['task_id'] ?? null)) {
+                return ['ok' => false, 'message' => 'The task binding is fixed when the process starts'];
+            }
             if ($effort !== '') {
                 return ['ok' => false, 'name' => $existing['name'], 'message' => "Session {$existing['name']} already exists; Claude's effort is fixed when its process starts, so --effort cannot change it"];
             }
@@ -151,7 +161,7 @@ class ClaudeSessionLauncher implements SessionLauncher
             return ['ok' => false, 'message' => 'No transcript found for that conversation; pass a workdir if it lives under another account'];
         }
 
-        $resumed = $runtime->resume($workdir, $conversationId, $profile, $effort !== '' ? $effort : null, $model !== '' ? $model : null);
+        $resumed = $runtime->resume($workdir, $conversationId, $profile, $effort !== '' ? $effort : null, $model !== '' ? $model : null, isset($request['task_id']) ? (int)$request['task_id'] : null);
 
         if ($resumed['ok'] !== true) {
             return $resumed;
