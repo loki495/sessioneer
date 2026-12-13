@@ -14,8 +14,8 @@ declare(strict_types=1);
  *  - filter: --tag (repeatable, comma lists) with --list, --peers or --spawned sends `tag_filter`; any other action is
  *    refused; an invalid filter tag is refused locally; no match is empty output with exit 0;
  *  - launch and rotate: normalized `tags` array on the request, the prompt untouched;
- *  - display: --list and --peers text rows gain one trailing TSV column (tags joined by `, `, empty when none), the
- *    earlier columns unchanged; --whoami text stays the bare name, --json comes from the `launch_whoami` action.
+ *  - display: --list and --peers retain the tags TSV column (tags joined by `, `, empty when none); --list appends
+ *    the task column after tags. --whoami text stays the bare name; --json comes from the `launch_whoami` action.
  * Where the Contract does not say whether the CLI or the host refuses (too many tags, an invalid tag on launch or edit),
  * the fake host replies with a refusal too, so only the exit code and the message are pinned.
  */
@@ -435,12 +435,12 @@ try {
     $rig->reply(['ok' => true, 'sessions' => $rows, 'peers' => $rows]);
     [$code, $out] = $rig->run(['--list']);
     assert_equal(0, $code, '--list: exit 0');
-    assert_equal("s1\tidle\tc1\t/tmp/p\tworker, project x\ns2\tworking\tc2\t/tmp/q\t\ns3\tidle\tc3\t/tmp/r\tsolo\n", $out, '--list: earlier columns unchanged, one trailing tags column, empty when none');
+    assert_equal("s1\tidle\tc1\t/tmp/p\tworker, project x\t-\ns2\tworking\tc2\t/tmp/q\t\t-\ns3\tidle\tc3\t/tmp/r\tsolo\t-\n", $out, '--list: earlier columns unchanged, tags followed by the unbound task column');
     [$code, $out] = $rig->run(['--peers']);
     assert_equal(0, $code, '--peers: exit 0');
     assert_equal("s1\tidle\tmain\t/tmp/p\tworker, project x\ns2\tworking\tdev\t/tmp/q\t\ns3\tidle\tx\t/tmp/r\tsolo\n", $out, '--peers: earlier columns unchanged, one trailing tags column, empty when none');
     [, $out] = $rig->run(['--list', '--tag', 'worker']);
-    assert_contains("s1\tidle\tc1\t/tmp/p\tworker, project x\n", $out, '--list --tag: filtered output has the same row format');
+    assert_contains("s1\tidle\tc1\t/tmp/p\tworker, project x\t-\n", $out, '--list --tag: filtered output has the same row format');
     [, $out] = $rig->run(['--list', '--json']);
     assert_equal(['worker', 'project x'], json_decode($out, true)['sessions'][0]['tags'] ?? null, '--list --json: rows keep tags');
 

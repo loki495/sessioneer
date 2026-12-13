@@ -281,6 +281,9 @@ assert_equal(null, SidecarStore::read_sidecar($plainName)['task_id'] ?? null, 'a
 assert_true((bool)wait_until(static fn (): bool => status_of($plainName) === 'idle' && has_result($m, 'echo: still plain')), 'the prompt is answered');
 
 echo "A dormant respawn\n";
+$transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $workdir);
+@mkdir($transcriptDir, 0700, true);
+file_put_contents("{$transcriptDir}/{$boundConversation}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
 assert_true((call($m, 'sessioneer/stop', ['session' => $boundName])['ok'] ?? false) === true, 'the bound session\'s process is stopped, leaving it dormant');
 $spawnsBefore = count(spawns($m));
 $wake = launch(['agent_session_id' => $boundConversation, 'prompt' => 'wake bound']);
