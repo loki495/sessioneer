@@ -218,6 +218,42 @@ class NotificationContentBuilder
     }
 
     /**
+     * The title for a Codex session's open-question push.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function push_ask_title(array $row): string
+    {
+        return self::push_notification_title($row) . ' asks';
+    }
+
+    /**
+     * The newest open question with its options, and how many others are open.
+     *
+     * @param array<string, mixed> $row an annotated row
+     */
+    public static function push_ask_body(array $row): string
+    {
+        $asks = InboxService::open_asks($row['record'] ?? []);
+
+        if ($asks === []) {
+            return '';
+        }
+
+        $body = $asks[0]['question'];
+
+        if ($asks[0]['options'] !== []) {
+            $body .= ' [' . implode(' / ', $asks[0]['options']) . ']';
+        }
+
+        if (count($asks) > 1) {
+            $body .= ' (+' . (count($asks) - 1) . ' more)';
+        }
+
+        return self::push_truncate($body);
+    }
+
+    /**
      * The title for a newly-blocked prompt's push notification - unlike
      * push_notification_title() alone (which only ever conveys WHICH session
      * this is about), this leads with WHAT KIND of prompt it is. No "Claude"

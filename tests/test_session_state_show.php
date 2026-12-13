@@ -55,6 +55,12 @@ foreach ([$name, $conversation] as $target) {
 assert_true(!array_key_exists('goal', $show($other)['record'] ?? []), 'a session with no conversation id shows nobody else\'s state');
 assert_true(array_key_exists('headline', $show($other)['record'] ?? []), 'but still has a record');
 
+$asks = [['id' => 'db', 'question' => 'Which engine?', 'options' => ['SQLite', 'Postgres'], 'state' => 'open', 'asked_at' => 1000, 'updated_at' => 1000, 'closed_at' => null]];
+SessionStateStore::merge($conversation, ['asks' => $asks], 1100);
+foreach ([$name, $conversation] as $target) {
+    assert_equal(['value' => $asks, 'at' => 1100], $show($target)['record']['asks'] ?? null, "asks keep value and at in the record (target {$target})");
+}
+
 echo "Computed at read\n";
 SidecarStore::set_custom_title($name, 'My own title');
 assert_equal('My own title', $show($name)['record']['headline'] ?? null, 'custom_title wins as headline');
@@ -108,6 +114,24 @@ try {
     foreach (['Headline text', 'Make state visible', '2674', 'Waiting on Andres: a choice.', 'reviewing the diff', 'Which database?', 'SQLite', 'claude-headless-99', 'abc1234', 'Add the store', 'bash tests/run.sh', 'Decided by default: keep ten'] as $needle) {
         assert_contains($needle, $out, "plain: shows {$needle}");
     }
+
+    [$code, $out] = $cli(['--show', 'asks', '--json']);
+    assert_equal(0, $code, 'asks --json: exit 0');
+    $asksRecord = json_decode($out, true)['record']['asks'] ?? [];
+    assert_equal(['db', 'naming', 'old-one', 'gone-one'], array_column($asksRecord['value'] ?? [], 'id'), 'asks --json: the whole asks list is passed through, closed entries included');
+    assert_equal(1794756600, $asksRecord['at'] ?? null, 'asks --json: with its at');
+
+    [$code, $out] = $cli(['--show', 'asks']);
+    assert_equal(0, $code, 'asks plain: exit 0');
+    assert_contains("Open question db: Which engine? [SQLite / Postgres]\n", $out, 'plain: an open ask with options prints id, question and [A / B]');
+    assert_contains("Open question naming: What should the branch be called?\n", $out, 'plain: an open ask with no options prints no brackets');
+    assert_contains('Needs Andres: Which database? [SQLite / Postgres]', $out, 'plain: the existing Needs Andres line is still there');
+    assert_equal(false, str_contains($out, 'zzdone') || str_contains($out, 'zzdismissed') || str_contains($out, 'old-one') || str_contains($out, 'gone-one'), 'plain: done and dismissed asks are not printed');
+    assert_equal(2, substr_count($out, 'Open question '), 'plain: exactly one line per open ask');
+    assert_equal(false, str_contains($out, 'Open question naming: What should the branch be called? ['), 'plain: nothing like an empty [] after a question with no options');
+
+    [$code, $out] = $cli(['--show', 'full']);
+    assert_equal(false, str_contains($out, 'Open question'), 'plain: a record with no asks prints no Open question line');
 
     [$code, $out] = $cli(['--show', 'empty']);
     assert_equal(0, $code, 'plain, empty record: exit 0');

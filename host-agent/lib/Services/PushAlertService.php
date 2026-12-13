@@ -82,7 +82,10 @@ final class PushAlertService
             $key = $kind === 'needs_you' ? self::wait_key($row) : self::problem_key($row);
             $prior = $sentAlerts[$name] ?? null;
 
-            if ($prior !== null && $prior['key'] === $key) {
+            // Closing the newest ask can leave an older one as the newest open; it was announced when it was asked.
+            $ask = str_starts_with($key, 'a:') ? InboxService::open_asks($row['record'] ?? [])[0] ?? null : null;
+
+            if ($prior !== null && ($prior['key'] === $key || ($ask !== null && str_starts_with($prior['key'], 'a:') && $ask['asked_at'] <= $prior['sent_at']))) {
                 $alerts[$name] = $prior;
 
                 continue;
@@ -119,6 +122,12 @@ final class PushAlertService
             return $promptKey;
         }
 
+        $ask = InboxService::open_asks($row['record'] ?? [])[0] ?? null;
+
+        if ($ask !== null) {
+            return 'a:' . $ask['id'];
+        }
+
         $state = is_array($row['record']['state'] ?? null) ? $row['record']['state'] : [];
 
         return 's:' . sha1((string)($state['value'] ?? '') . "\0" . (string)($state['at'] ?? ''));
@@ -147,6 +156,9 @@ final class PushAlertService
             $title = NotificationContentBuilder::push_blocked_title($row);
             $body = NotificationContentBuilder::push_blocked_body($row);
             $actions = PushDeliveryService::approve_deny_actions($name, is_array($row['prompt_options'] ?? null) ? $row['prompt_options'] : []);
+        } elseif (InboxService::open_asks($row['record'] ?? []) !== []) {
+            $title = NotificationContentBuilder::push_ask_title($row);
+            $body = NotificationContentBuilder::push_ask_body($row);
         } else {
             $title = NotificationContentBuilder::push_waiting_title($row);
             $body = NotificationContentBuilder::push_waiting_body($row);

@@ -17,6 +17,13 @@ class SessionStateService
     private const MAX_DECIDED = 10;
     private const MAX_COMMAND = 200;
     private const MAX_ID = 200;
+    private const ASK_TAIL_BYTES = 1024 * 1024;
+    private const MAX_ASKS = 20;
+    private const MAX_ASK_QUESTION = 300;
+    private const MAX_ASK_OPTIONS = 6;
+    private const MAX_ASK_OPTION = 80;
+    private const ASK_LINE = '/^\[ask\s+([A-Za-z0-9][A-Za-z0-9_-]{0,39})\s*\|\s*([^|\s][^|]*?)\s*(?:\|\s*([^|]*?)\s*)?\]$/u';
+    private const ASK_DONE_LINE = '/^\[ask-done\s+([A-Za-z0-9][A-Za-z0-9_-]{0,39})\s*\]$/';
     private const WORK_LINE = '/^\[work (\d+|new|none) \| ([^|]+) \| [^|]+\]$/';
     private const COMMAND_START = '^\s*(?:env\s+)?(?:\w+=\S*\s+)*(?:rtk\s+)?(?:docker\s+(?:exec|run)\s+(?:(?:-e|--env)\s+\S+\s+)*(?!-)\S+\s+)?';
     private const COMMIT_COMMAND = '~' . self::COMMAND_START . 'git(?:\s+-[Cc]\s+\S+)*\s+commit(?![\w-])~';
@@ -93,6 +100,175 @@ class SessionStateService
         });
     }
 
+    /**
+     * A hook payload carries only the last message, so open asks come from the assistant lines of the thread's
+     * rollout file. Only the tail is read, and a tail with no `[ask` costs no JSON decoding and no database access.
+     *
+     * @param array<mixed> $payload
+     */
+    public static function record_codex_asks(string $id, array $payload): void
+    {
+        self::quietly(static function () use ($id, $payload): void {
+            if ($id === '' || strlen($id) > self::MAX_ID) {
+                return;
+            }
+
+            $path = self::codex_rollout_file($payload['transcript_path'] ?? null) ?? CodexTranscriptService::rollout_path($id);
+            $tail = $path === null ? false : file_get_contents($path, false, null, max(0, (int)filesize($path) - self::ASK_TAIL_BYTES));
+
+            if ($tail === false || !str_contains($tail, '[ask')) {
+                return;
+            }
+
+            $events = [];
+
+            // A line cut by the seek fails to decode and is skipped like any malformed one.
+            foreach (explode("\n", $tail) as $line) {
+                $entry = str_contains($line, '[ask') ? json_decode($line, true) : null;
+                $item = is_array($entry) && ($entry['type'] ?? null) === 'response_item' && is_array($entry['payload'] ?? null) ? $entry['payload'] : [];
+
+                if (($item['type'] ?? null) !== 'message' || ($item['role'] ?? null) !== 'assistant' || !is_array($item['content'] ?? null)) {
+                    continue;
+                }
+
+                $at = is_string($entry['timestamp'] ?? null) ? (int)strtotime($entry['timestamp']) : 0;
+
+                foreach ($item['content'] as $block) {
+                    if (is_array($block) && ($block['type'] ?? null) === 'output_text' && is_string($block['text'] ?? null)) {
+                        array_push($events, ...self::asks_from_text($block['text'], $at));
+                    }
+                }
+            }
+
+            if ($events === []) {
+                return;
+            }
+
+            try {
+                SessionStateStore::update($id, 'asks', static function (mixed $stored) use ($events): mixed {
+                    $asks = self::apply_asks(is_array($stored) ? $stored : [], $events, time());
+
+                    return $asks === [] ? null : $asks;
+                });
+            } catch (\Throwable) {
+                // Unlike quietly()'s own catch this logs nothing: the hook's stderr stays empty, and the record_*
+                // call before it already logged the same failing database.
+            }
+        });
+    }
+
+    /** The payload's transcript path when it is a file inside the Codex home, else null. */
+    private static function codex_rollout_file(mixed $path): ?string
+    {
+        $real = is_string($path) ? realpath($path) : false;
+        $home = realpath(Config::home_root() . '/.codex');
+
+        return $real !== false && $home !== false && is_file($real) && str_starts_with($real, $home . '/') ? $real : null;
+    }
+
+    /**
+     * Ask and ask-done markers on whole lines outside code fences: `[ask <id> | <question> | <optA;optB>]`
+     * (options optional) and `[ask-done <id>]`. A marker quoted, bulleted or inside a sentence is prose.
+     *
+     * @return list<array{type: string, id: string, at: int, question?: string, options?: list<string>}>
+     */
+    public static function asks_from_text(string $text, int $at): array
+    {
+        $events = [];
+
+        foreach (self::unfenced_lines($text) as $line) {
+            if (preg_match(self::ASK_LINE, $line, $m) === 1) {
+                $options = array_slice(array_values(array_filter(array_map('trim', explode(';', $m[3] ?? '')), static fn (string $o): bool => $o !== '')), 0, self::MAX_ASK_OPTIONS);
+                $events[] = [
+                    'type' => 'ask',
+                    'id' => strtolower($m[1]),
+                    'question' => mb_substr($m[2], 0, self::MAX_ASK_QUESTION),
+                    'options' => array_map(static fn (string $o): string => mb_substr($o, 0, self::MAX_ASK_OPTION), $options),
+                    'at' => $at,
+                ];
+            } elseif (preg_match(self::ASK_DONE_LINE, $line, $m) === 1) {
+                $events[] = ['type' => 'done', 'id' => strtolower($m[1]), 'at' => $at];
+            }
+        }
+
+        return $events;
+    }
+
+    /**
+     * Folds marker events into the stored ask entries, in order. A closed ask reopens only on an event after
+     * its closed_at, so replaying the same rollout tail never revives it. At most MAX_ASKS entries stay:
+     * closed ones go first (oldest closed_at), then the oldest open ones.
+     *
+     * @param list<array<string, mixed>> $stored
+     * @param list<array<string, mixed>> $events
+     * @return list<array<string, mixed>>
+     */
+    public static function apply_asks(array $stored, array $events, int $now): array
+    {
+        $asks = $stored;
+
+        foreach ($events as $event) {
+            $at = $event['at'] > 0 ? $event['at'] : $now;
+            $index = array_search($event['id'], array_column($asks, 'id'), true);
+
+            if ($event['type'] === 'done') {
+                if ($index !== false && $asks[$index]['state'] === 'open') {
+                    $asks[$index] = array_merge($asks[$index], ['state' => 'done', 'updated_at' => $at, 'closed_at' => $at]);
+                }
+            } elseif ($index === false) {
+                $asks[] = ['id' => $event['id'], 'question' => $event['question'], 'options' => $event['options'], 'state' => 'open', 'asked_at' => $at, 'updated_at' => $at, 'closed_at' => null];
+            } elseif ($asks[$index]['state'] === 'open') {
+                if ($asks[$index]['question'] !== $event['question'] || $asks[$index]['options'] !== $event['options']) {
+                    $asks[$index] = array_merge($asks[$index], ['question' => $event['question'], 'options' => $event['options'], 'updated_at' => $at]);
+                }
+            } elseif ($at > ($asks[$index]['closed_at'] ?? 0)) {
+                $asks[$index] = array_merge($asks[$index], ['question' => $event['question'], 'options' => $event['options'], 'state' => 'open', 'asked_at' => $at, 'updated_at' => $at, 'closed_at' => null]);
+            }
+        }
+
+        while (count($asks) > self::MAX_ASKS) {
+            $drop = 0;
+            $dropRank = null;
+
+            foreach ($asks as $i => $ask) {
+                $rank = $ask['state'] === 'open' ? [1, $ask['asked_at']] : [0, $ask['closed_at'] ?? 0];
+
+                if ($dropRank === null || $rank < $dropRank) {
+                    $drop = $i;
+                    $dropRank = $rank;
+                }
+            }
+
+            unset($asks[$drop]);
+            $asks = array_values($asks);
+        }
+
+        return $asks;
+    }
+
+    /** @return list<string> the trimmed lines of $text that are neither inside a code fence nor a fence line */
+    private static function unfenced_lines(string $text): array
+    {
+        $lines = [];
+        $fenceChar = null;
+        $fenceLength = 0;
+
+        foreach (preg_split('/\r?\n/', $text) ?: [] as $line) {
+            $line = trim($line);
+
+            if ($fenceChar === null && preg_match('/^(`{3,}|~{3,})/', $line, $fence) === 1) {
+                $fenceChar = $fence[1][0];
+                $fenceLength = strlen($fence[1]);
+            } elseif ($fenceChar !== null && preg_match('/^' . preg_quote($fenceChar, '/') . '{' . $fenceLength . ',}\s*$/', $line) === 1) {
+                $fenceChar = null;
+            } elseif ($fenceChar === null) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
+    }
+
     private static function quietly(callable $work): void
     {
         ob_start();
@@ -133,24 +309,14 @@ class SessionStateService
         $decided = [];
 
         foreach ($texts as $text) {
-            $fenceChar = null;
-            $fenceLength = 0;
-
-            foreach (preg_split('/\r?\n/', $text) ?: [] as $line) {
-                $line = trim($line);
-
-                if ($fenceChar === null && preg_match('/^(`{3,}|~{3,})/', $line, $fence) === 1) {
-                    $fenceChar = $fence[1][0];
-                    $fenceLength = strlen($fence[1]);
-                } elseif ($fenceChar !== null && preg_match('/^' . preg_quote($fenceChar, '/') . '{' . $fenceLength . ',}\s*$/', $line) === 1) {
-                    $fenceChar = null;
-                } elseif ($fenceChar === null && preg_match(self::WORK_LINE, $line, $m) === 1) {
+            foreach (self::unfenced_lines($text) as $line) {
+                if (preg_match(self::WORK_LINE, $line, $m) === 1) {
                     $fields['goal'] = trim($m[2]);
 
                     if (ctype_digit($m[1])) {
                         $fields['task'] = (int)$m[1];
                     }
-                } elseif ($fenceChar === null && str_starts_with($line, 'Decided by default:')) {
+                } elseif (str_starts_with($line, 'Decided by default:')) {
                     unset($decided[$line]);
                     $decided[$line] = $line;
                 }

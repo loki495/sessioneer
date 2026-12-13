@@ -202,4 +202,45 @@ assert_equal([], $changes([], ['at' => 100, 'line' => 1]), 'no record: none');
 assert_equal(['goal'], $changes(['goal' => ['value' => 'g', 'at' => 9000]], ['at' => 100, 'line' => 1]), 'absent fields are simply omitted');
 assert_equal([], $changes(['zzz' => ['value' => 1, 'at' => 99999]], ['at' => 100, 'line' => 1]), 'an unknown field is never listed');
 
+echo "Open asks (Codex ask markers)\n";
+$ask = static fn (string $id, string $state, int $asked, ?int $closed = null): array => ['id' => $id, 'question' => "Question {$id}?", 'options' => [], 'state' => $state, 'asked_at' => $asked, 'updated_at' => $closed ?? $asked, 'closed_at' => $closed];
+$asks = static fn (array $entries, int $at = 9100): array => ['asks' => ['value' => $entries, 'at' => $at]];
+assert_equal('needs_you', ib_bucket(ib_row(['working' => true]), $asks([$ask('a', 'open', 9050)])), 'a working session with an open ask and no prompt is needs_you');
+assert_equal('needs_you', ib_bucket(ib_row(), $asks([$ask('a', 'open', 9050)])), 'an idle session with an open ask is needs_you');
+assert_equal('needs_you', ib_bucket(ib_row(['working' => true, 'pending_wake' => ['count' => 1]]), $asks([$ask('a', 'open', 9050)])), 'an open ask beats a pending wake-up too');
+assert_equal('needs_you', ib_bucket(ib_row(), $asks([$ask('old', 'done', 8000, 8500), $ask('a', 'open', 9050)])), 'one open ask among closed ones is enough');
+assert_equal('running', ib_bucket(ib_row(['working' => true]), $asks([$ask('a', 'done', 9000, 9050)])), 'a done ask does not change a running session');
+assert_equal('running', ib_bucket(ib_row(['working' => true]), $asks([$ask('a', 'dismissed', 9000, 9050)])), 'nor a dismissed one');
+assert_equal('idle', ib_bucket(ib_row(), $asks([$ask('a', 'done', 9000, 9050), $ask('b', 'dismissed', 9010, 9060)])), 'only closed asks leave an idle session idle');
+assert_equal('your_move', ib_bucket(ib_row(), ib_state('All planned work is done.', 9500) + $asks([$ask('a', 'done', 9000, 9050)])), 'closed asks do not hide the status line bucket');
+assert_equal('idle', ib_bucket(ib_row(), $asks([])), 'an empty asks list is nothing');
+assert_equal('idle', ib_bucket(ib_row(), ['asks' => ['value' => null, 'at' => 9100]]), 'a null asks value is nothing');
+assert_equal('idle', ib_bucket(ib_row(), ['asks' => ['value' => 'garbage', 'at' => 9100]]), 'a malformed asks value is nothing and does not throw');
+assert_equal('idle', ib_bucket(ib_row(), $asks([['id' => 'a']])), 'an entry with no state is not open');
+assert_equal('needs_you', ib_bucket(ib_row(['blocked_reason' => 'Allow?']), $asks([$ask('a', 'open', 9050)]), null, 8000), 'a pending prompt is still needs_you with an ask beside it');
+
+$sinceOf = static fn (array $row, array $record, ?int $wait = null): mixed => InboxService::classify($row, $record, null, $wait, 0)['since'] ?? 'missing';
+assert_equal(9050, $sinceOf(ib_row(['working' => true]), $asks([$ask('a', 'open', 9050)])), 'since is the open ask\'s asked_at, not the activity');
+assert_equal(9300, $sinceOf(ib_row(), $asks([$ask('a', 'open', 9050), $ask('b', 'open', 9300), $ask('c', 'open', 9200)])), 'with several open asks, the newest asked_at');
+assert_equal(9050, $sinceOf(ib_row(), $asks([$ask('a', 'open', 9050), $ask('z', 'done', 9400, 9450)])), 'a newer closed ask is not counted');
+assert_equal(9050, $sinceOf(ib_row(), ib_state('Waiting on Andres: x', 9000) + $asks([$ask('a', 'open', 9050)])), 'an open ask beats the status line time when both wait and there is no prompt');
+assert_equal(8000, $sinceOf(ib_row(['blocked_reason' => 'Allow?']), $asks([$ask('a', 'open', 9050)]), 8000), 'with a pending prompt since stays the observed wait time');
+assert_equal(9800, $sinceOf(ib_row(['working' => true]), $asks([$ask('a', 'done', 9000, 9050)])), 'a session with only closed asks keeps the activity time');
+
+$changes = static fn (array $rec, ?array $seen): mixed => InboxService::classify(ib_row(), $rec, $seen, null, 0)['changes'] ?? 'missing';
+assert_equal(['asks'], $changes($asks([$ask('a', 'open', 9700)], 9700), ['at' => 9600, 'line' => 1]), 'asks stamped after the view is a change');
+assert_equal([], $changes($asks([$ask('a', 'open', 9700)], 9700), ['at' => 9700, 'line' => 1]), 'asks stamped exactly at the view time is not');
+assert_equal([], $changes($asks([$ask('a', 'open', 9700)], 9700), null), 'never viewed: no changes listed');
+assert_true(in_array('asks', (array)$changes($record + $asks([$ask('a', 'open', 9700)], 9700), ['at' => 100, 'line' => 1]), true), 'asks is listed together with the other fields');
+assert_equal(['goal', 'state', 'now', 'decided', 'last_commit', 'last_test'], array_values(array_diff((array)$changes($record + $asks([$ask('a', 'open', 9700)], 9700), ['at' => 100, 'line' => 1]), ['asks'])), 'and the existing fields keep their order');
+
+echo "Open asks: the card names the change\n";
+$card = new ReflectionMethod(\App\Views\UiView::class, 'inbox_card');
+$cardOf = static fn (array $changes): array => (array)$card->invoke(null, ['activity' => 9800, 'record' => [], 'inbox' => ['bucket' => 'needs_you', 'since' => 9000, 'project' => ['key' => 'alpha', 'label' => 'alpha'], 'changes' => $changes, 'blocks' => 0, 'unread' => false]], null);
+assert_equal(['open questions'], array_map('strtolower', (array)($cardOf(['asks'])['changes'] ?? null)), 'UiView maps the asks change field to "Open questions"');
+assert_equal(['goal'], $cardOf(['goal'])['changes'] ?? null, 'the other mappings are unchanged');
+$js = (string)file_get_contents(dirname(__DIR__) . '/public/js/ui-inbox.js');
+assert_contains('Open questions', $js, 'public/js/ui-inbox.js has the display name "Open questions"');
+assert_contains("'asks'", $js, 'and reads the asks field');
+
 test_exit();
