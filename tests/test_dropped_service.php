@@ -239,6 +239,23 @@ assert_equal('1', git($repoFeat, 'log', '--format=%H', 'feature', '--not', '--re
 assert_equal('', git($repoDet, 'log', '--format=%H', 'HEAD', '--not', '--remotes'), 'fixture: repo-detached has nothing unpushed');
 assert_contains('(detached)', $porcelain($repoDet), 'fixture: repo-detached is detached');
 
+echo "Git facts ignore a configured fsmonitor hook\n";
+$hookRepo = $root . '/hook-repo';
+mkdir($hookRepo, 0700, true);
+git($hookRepo, 'init', '-q', '-b', 'main');
+commit($hookRepo, 'file.txt', 'fixture', 'fixture');
+$marker = $root . '/fsmonitor-ran';
+$hook = $root . '/fsmonitor-hook';
+file_put_contents($hook, "#!/bin/sh\ntouch " . escapeshellarg($marker) . "\nexit 0\n");
+chmod($hook, 0700);
+git($hookRepo, 'config', 'core.fsmonitor', $hook);
+git($hookRepo, 'status', '--porcelain=v2', '--branch');
+assert_true(is_file($marker), 'fixture: normal git status invokes the configured hook');
+@unlink($marker);
+$hookFacts = HostAgent\Services\GitFactsService::facts($hookRepo);
+assert_equal('main', $hookFacts['branch'] ?? null, 'git facts still read the repository');
+assert_true(!file_exists($marker), 'git facts do not invoke the configured fsmonitor hook');
+
 echo "Happy list: workdir resolution, git facts, resume\n";
 assert_true(class_exists(HostAgent\Launch\DroppedService::class), 'HostAgent\Launch\DroppedService exists');
 set_claims();

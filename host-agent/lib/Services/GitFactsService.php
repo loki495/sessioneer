@@ -85,7 +85,7 @@ class GitFactsService
     /** @param list<string> $args */
     private static function git(string $dir, array $args): ?string
     {
-        $result = ProcessRunner::run_process(['git', '--no-optional-locks', '-C', $dir, ...$args]);
+        $result = ProcessRunner::run_process(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-C', $dir, ...$args]);
 
         return $result['exit'] === 0 ? $result['stdout'] : null;
     }
