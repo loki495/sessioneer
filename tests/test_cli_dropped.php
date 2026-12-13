@@ -79,6 +79,20 @@ try {
     assert_true(!str_contains($out, 'skipped'), 'plain: the skipped count is not on stdout');
     assert_equal('skipped 2 (see --json)', trim($err), 'plain: stderr carries just the skipped count');
 
+    $hostile = $full;
+    foreach (['title', 'how', 'last_seen_at', 'workdir', 'resume'] as $field) {
+        $hostile[$field] = "before\x1b[31m\n\x7f\u{009b}after";
+    }
+    $hostile['git']['branch'] = "before\x1b[31m\n\x7f\u{009b}after";
+    $hostileReply = ['ok' => true, 'items' => [$hostile], 'skipped' => []];
+    $rig->reply($hostileReply);
+    [$code, $out] = $rig->run(['--dropped']);
+    assert_equal(0, $code, 'control characters: plain output succeeds');
+    assert_equal(0, preg_match('/[\x00-\x09\x0b-\x1f\x7f\x{80}-\x{9f}]/u', $out), 'control characters: no injected controls reach the terminal');
+    assert_equal(6, substr_count($out, 'before[31mafter'), 'control characters: all six fields are sanitized');
+    [$code, $out] = $rig->run(['--dropped', '--json']);
+    assert_equal([0, $hostileReply], [$code, json_decode($out, true)], 'control characters: JSON preserves the host reply');
+
     $rig->reply(['ok' => true, 'items' => [], 'skipped' => []]);
     [$code, $out, $err] = $rig->run(['--dropped']);
     assert_equal([0, 'No dropped work.', ''], [$code, trim($out), $err], 'no items: says so on stdout, nothing on stderr');

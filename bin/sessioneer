@@ -604,13 +604,14 @@ if (isset($opts['dropped'])) {
     } elseif (!$ok) {
         fwrite(STDERR, 'sessioneer: ' . (string)($reply['message'] ?? 'dropped list failed') . "\n");
     } else {
+        $plain = static fn (string $value): string => preg_replace('/[\x00-\x1f\x7f\x{80}-\x{9f}]/u', '', $value) ?? '';
         foreach ($reply['items'] ?? [] as $item) {
             $git = $item['git'] ?? null;
-            echo '#', (int)$item['task_id'], ' ', (string)$item['how'], ' ', (string)$item['title'], "\n";
-            echo '  last seen: ', (string)($item['last_seen_at'] ?? '-'), "\n";
-            echo '  workdir: ', (string)($item['workdir'] ?? '-'), "\n";
-            echo '  git: ', is_array($git) ? 'branch ' . (string)($git['branch'] ?? '(detached)') . ', ' . (int)$git['dirty'] . ' dirty, ' . (int)$git['unpushed'] . ' unpushed' : 'none', "\n";
-            echo '  resume: ', (string)($item['resume'] ?? '-'), "\n";
+            echo '#', (int)$item['task_id'], ' ', $plain((string)$item['how']), ' ', $plain((string)$item['title']), "\n";
+            echo '  last seen: ', $plain((string)($item['last_seen_at'] ?? '-')), "\n";
+            echo '  workdir: ', $plain((string)($item['workdir'] ?? '-')), "\n";
+            echo '  git: ', is_array($git) ? 'branch ' . $plain((string)($git['branch'] ?? '(detached)')) . ', ' . (int)$git['dirty'] . ' dirty, ' . (int)$git['unpushed'] . ' unpushed' : 'none', "\n";
+            echo '  resume: ', $plain((string)($item['resume'] ?? '-')), "\n";
         }
 
         if (($reply['items'] ?? []) === []) {
