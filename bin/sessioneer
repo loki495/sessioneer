@@ -437,9 +437,13 @@ foreach ($argv as $arg) {
     }
 }
 
+$optionNames = array_map(static fn (string $arg): string => explode('=', $arg, 2)[0], $argv);
+if (in_array('--send', $optionNames, true) && in_array('--task', $optionNames, true)) {
+    fail('--task only applies to launching or resuming a session');
+}
+
 // Some actions take operands before options; collect the options before calling getopt.
-if (array_intersect(['--next', '--rotate', '--offer', '--away'], $argv) !== []
-    || (in_array('--send', $argv, true) && in_array('--task', $argv, true))) {
+if (array_intersect(['--next', '--rotate', '--offer', '--away'], $argv) !== []) {
     $valued = array_map(static fn (string $o): string => '--' . rtrim($o, ':'), array_filter($longOptions, static fn (string $o): bool => str_ends_with($o, ':')));
     $options = [];
     $operands = [];
