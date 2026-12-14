@@ -189,3 +189,5 @@ test_codex_asks.php 5
 test_push_asks.php 5
 test_ask_dismiss.php 12
 test_ui_session_asks_browser.php 60
+test_dropped_service.php 35
+test_cli_dropped.php 5

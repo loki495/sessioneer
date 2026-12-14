@@ -806,6 +806,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'launch_reap':
             return LaunchService::reap($request);
 
+        case 'launch_dropped':
+            return \HostAgent\Launch\DroppedService::list($request);
+
         case 'launch_kill':
             return LaunchService::kill($request);
 

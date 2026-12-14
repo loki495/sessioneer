@@ -58,6 +58,7 @@ function usage(): string
       Run to the end:    sessioneer --wait [--timeout N] --workdir DIR "do the thing"
       Waiting on others: sessioneer --waiting-on SESSION[,SESSION] | none [--session TARGET] [--json]
       Replace a session: sessioneer --replaces SOURCE [--session RECEIVER] [--json]
+      Dropped work:      sessioneer --dropped [--json]
       Away and back:     sessioneer --away [NOTE] [--for DURATION | --until TIME] [--json]  |  sessioneer --back [--json]
       Digest:            sessioneer --digest [--since TIME] [--json]
       Tell the parent:   sessioneer --child-report blocked|turn_end [--detail TEXT]
@@ -172,6 +173,8 @@ function usage(): string
       --spawned         list the sessions the calling session launched (direct children only)
       --reap            archive the calling session's own spawned sessions that are idle and
                         hold no Dibs claim; never forced, one result line per child
+      --dropped         list Dibs tasks that were started and left (needs SESSIONEER_DROPPED_CMD), with
+                        workdir, git state and a resume command. Read-only; with --json prints the host reply.
       --resets          list each agent profile's stored quota reset time (unknown when none).
                         Read-only.
       --schedule-reset AGENT[:PROFILE]
@@ -427,7 +430,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -586,6 +589,47 @@ foreach (['for' => 'away', 'until' => 'away', 'since' => 'digest'] as $modifier 
     if (isset($opts[$modifier]) && !isset($opts[$owner])) {
         fail("--{$modifier} only applies to --{$owner}");
     }
+}
+
+if (isset($opts['dropped'])) {
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, ['dropped', 'json'], true)) {
+            fail("--{$given} does not apply to --dropped");
+        }
+    }
+
+    if ($prompt !== '') {
+        fail('--dropped takes no prompt');
+    }
+
+    $reply = AgentClient::agent_call(['action' => 'launch_dropped']);
+    $ok = ($reply['ok'] ?? false) === true;
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif (!$ok) {
+        fwrite(STDERR, 'sessioneer: ' . (string)($reply['message'] ?? 'dropped list failed') . "\n");
+    } else {
+        $plain = static fn (string $value): string => preg_replace('/[\x00-\x1f\x7f\x{80}-\x{9f}]/u', '', $value) ?? '';
+        foreach ($reply['items'] ?? [] as $item) {
+            $git = $item['git'] ?? null;
+            echo '#', (int)$item['task_id'], ' ', $plain((string)$item['how']), ' ', $plain((string)$item['title']), "\n";
+            echo '  last seen: ', $plain((string)($item['last_seen_at'] ?? '-')), "\n";
+            echo '  workdir: ', $plain((string)($item['workdir'] ?? '-')), "\n";
+            echo '  git: ', is_array($git) ? 'branch ' . $plain((string)($git['branch'] ?? '(detached)')) . ', ' . (int)$git['dirty'] . ' dirty, ' . (int)$git['unpushed'] . ' unpushed' : 'none', "\n";
+            echo '  resume: ', $plain((string)($item['resume'] ?? '-')), "\n";
+        }
+
+        if (($reply['items'] ?? []) === []) {
+            echo "No dropped work.\n";
+        }
+
+        if (($reply['skipped'] ?? []) !== []) {
+            fwrite(STDERR, 'skipped ' . count($reply['skipped']) . " (see --json)\n");
+        }
+    }
+
+    exit($ok ? 0 : 1);
 }
 
 if ($awayActions !== []) {
