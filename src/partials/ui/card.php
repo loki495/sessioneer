@@ -75,7 +75,7 @@
 
     <?php if ($status === 'blocked'): ?>
       <div class="ui-prompt">
-        <p class="ui-prompt-title"><?= $this->e((string)$blockedReason) ?></p>
+        <p class="ui-prompt-title"><?= $this->e(class_exists(\HostAgent\Services\PromptBrief::class) ? \HostAgent\Services\PromptBrief::headline((string)$blockedReason) : (string)$blockedReason) ?></p>
         <?php if ($promptContext !== ''): ?><pre class="ui-prompt-context"><?= $this->e($promptContext) ?></pre><?php endif ?>
         <?php if ($readOnly || $promptIsFolderTrust || $promptHasQuestions || ($promptOptions === [])): ?>
           <?php /* Folder trust can end the session, multi-question needs the whole form, and an option-less prompt has nothing to tap: open the session. */ ?>

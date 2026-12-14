@@ -316,7 +316,7 @@ final class DigestService
 
         $options = array_map(static fn (mixed $l): string => self::cut((string)$l, self::OPTION_LIMIT), array_slice(array_values(array_filter($labels, 'is_string')), 0, self::OPTION_COUNT));
 
-        return [$text === '' ? null : self::cut($text, self::QUESTION_LIMIT), $options];
+        return [$text === '' ? null : self::cut(PromptBrief::headline($text), self::QUESTION_LIMIT), $options];
     }
 
     private static function cut(string $text, int $limit): string

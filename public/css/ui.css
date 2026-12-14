@@ -741,3 +741,19 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 .ui-canned-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
 .ui-canned-text { white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .ui-canned-error { color: var(--danger); font-size: 0.85rem; }
+
+/* A question written as a decision brief: headline, muted context, recommendation, risk chip (ui-prompt.js briefHtml). */
+.ui-brief { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ui-brief p { margin: 0; overflow-wrap: anywhere; }
+.ui-brief-decide { font-weight: 700; font-size: 1rem; line-height: 1.3; color: var(--text); }
+.ui-brief-context { font-size: 0.82rem; color: var(--text-muted); }
+.ui-brief-why { font-size: 0.86rem; padding: 6px 8px; border-left: 3px solid var(--accent); border-radius: 0 6px 6px 0; background: var(--accent-soft); color: var(--text); }
+.ui-brief-why b { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); margin-right: 4px; }
+.ui-brief-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 0.78rem; color: var(--text-muted); }
+.ui-risk { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 650; border: 1px solid currentColor; }
+.ui-risk-low { color: var(--working); background: var(--working-bg); }
+.ui-risk-high { color: var(--blocked); background: var(--blocked-bg); }
+.ui-risk-irreversible { color: var(--danger); background: var(--danger-bg); }
+.ui-brief-default { font-style: italic; }
+.ui-rec { margin-left: 2px; padding: 0 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.ui-q > .ui-brief { padding: 4px 0; }
