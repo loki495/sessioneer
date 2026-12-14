@@ -444,6 +444,13 @@ Web Push sends one "asks" push per ask id (the title is the session title plus
 rule that tells agents to write the marker is a separate task and is not in place
 yet, so no session emits markers until it is.
 
+The session page lists the open asks under "Open questions" with one button per
+option, a free-text **Reply** and **Dismiss** (see [ui.md](ui.md)). An option sends
+`Answer to ask <id>: <option>` to the session and leaves the ask open until the agent
+writes `[ask-done <id>]`; **Dismiss** runs the host action `ask_dismiss`, which marks
+one open ask `dismissed` (a dismissed ask is not reopened by replaying older markers
+and no longer makes the session **Needs you**).
+
 Implementation entry points:
 
 - `host-agent/lib/Agents/CodexAdapter.php`

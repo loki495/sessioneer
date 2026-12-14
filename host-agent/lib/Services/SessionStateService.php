@@ -22,8 +22,10 @@ class SessionStateService
     private const MAX_ASK_QUESTION = 300;
     private const MAX_ASK_OPTIONS = 6;
     private const MAX_ASK_OPTION = 80;
-    private const ASK_LINE = '/^\[ask\s+([A-Za-z0-9][A-Za-z0-9_-]{0,39})\s*\|\s*([^|\s][^|]*?)\s*(?:\|\s*([^|]*?)\s*)?\]$/u';
-    private const ASK_DONE_LINE = '/^\[ask-done\s+([A-Za-z0-9][A-Za-z0-9_-]{0,39})\s*\]$/';
+    /** The ask id grammar, shared by the marker lines and the dismiss action. */
+    public const ASK_ID = '[A-Za-z0-9][A-Za-z0-9_-]{0,39}';
+    private const ASK_LINE = '/^\[ask\s+(' . self::ASK_ID . ')\s*\|\s*([^|\s][^|]*?)\s*(?:\|\s*([^|]*?)\s*)?\]$/u';
+    private const ASK_DONE_LINE = '/^\[ask-done\s+(' . self::ASK_ID . ')\s*\]$/';
     private const WORK_LINE = '/^\[work (\d+|new|none) \| ([^|]+) \| [^|]+\]$/';
     private const COMMAND_START = '^\s*(?:env\s+)?(?:\w+=\S*\s+)*(?:rtk\s+)?(?:docker\s+(?:exec|run)\s+(?:(?:-e|--env)\s+\S+\s+)*(?!-)\S+\s+)?';
     private const COMMIT_COMMAND = '~' . self::COMMAND_START . 'git(?:\s+-[Cc]\s+\S+)*\s+commit(?![\w-])~';

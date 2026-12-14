@@ -51,6 +51,59 @@ final class InboxActionService
     }
 
     /**
+     * Closes one open ask as dismissed. The edit runs inside the store's write transaction, so a concurrent marker
+     * replay adding another ask is kept; an id that is unknown or already closed stores nothing.
+     *
+     * @param array<string, mixed> $request
+     * @return array<string, mixed>
+     */
+    public static function ask_dismiss(array $request): array
+    {
+        $row = self::find($request);
+
+        if ($row === null) {
+            return ['ok' => false, 'message' => 'Session not found'];
+        }
+
+        $conversation = self::conversation($row);
+
+        if ($conversation === '') {
+            return ['ok' => false, 'message' => 'This session has no conversation yet'];
+        }
+
+        $id = $request['ask_id'] ?? null;
+
+        if (!is_string($id) || preg_match('/^' . SessionStateService::ASK_ID . '\z/', $id) !== 1) {
+            return ['ok' => false, 'message' => 'Invalid question id'];
+        }
+
+        $id = strtolower($id);
+        $dismissed = false;
+        $now = time();
+
+        SessionStateStore::update($conversation, 'asks', static function (mixed $stored) use ($id, $now, &$dismissed): mixed {
+            if (!is_array($stored)) {
+                return $stored;
+            }
+
+            foreach ($stored as $i => $ask) {
+                if (is_array($ask) && ($ask['id'] ?? null) === $id && ($ask['state'] ?? null) === 'open') {
+                    $stored[$i]['state'] = 'dismissed';
+                    $stored[$i]['closed_at'] = $now;
+                    $stored[$i]['updated_at'] = $now;
+                    $dismissed = true;
+
+                    break;
+                }
+            }
+
+            return $stored;
+        });
+
+        return $dismissed ? ['ok' => true] : ['ok' => false, 'message' => 'That question is not open'];
+    }
+
+    /**
      * @param array<string, mixed> $request
      * @return array<string, mixed>
      */

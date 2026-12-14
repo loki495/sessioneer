@@ -149,7 +149,7 @@ The page and its poll (`/fragment`, every 3s by default, paused while the tab
 is hidden) call the host agent's `list` action. The poll
 leaves the list alone while a card menu is open. Existing endpoints are reused
 as they are: `/session_star.php`, `/session_rename.php`, `/session_tags.php`, `/answer_prompt.php`,
-`/session_seen.php` (`session`; marks the newest transcript line seen), `/session_summary.php` (`session`; the on-demand summary), `/browse.php`, `/create_folder.php`, `/session_list_models.php`,
+`/session_seen.php` (`session`; marks the newest transcript line seen), `/session_ask_dismiss.php` (`session`, `ask_id`; POST only, dismisses one open Codex ask), `/session_summary.php` (`session`; the on-demand summary), `/browse.php`, `/create_folder.php`, `/session_list_models.php`,
 `/session_list_claude_profiles.php`, `/search_sessions.php`, `/quota.php`.
 
 `POST /action` is the JSON action endpoint. It takes
@@ -547,6 +547,17 @@ setting as the dashboard, paused while the tab is hidden, and a rotated transcri
   A pending OpenCode `question` block in the transcript is read-only: the prompt
   panel below is the one answer surface, so the same question is not offered
   twice (numbered buttons above, radio form below).
+
+**Open questions** (the panel `#sess-asks`, right below the prompt panel): a Codex session's open `[ask]`
+markers (`record.asks` in the session detail, state `open` only, oldest `asked_at` first) are listed under the heading
+"Open questions", whether or not the session is working and with no pending permission prompt. Each question has one
+button per option, **Reply** and **Dismiss**; question and option texts are shown as plain text. An option button sends
+`Answer to ask <id>: <option>` through the composer's send path (optimistic bubble included) and leaves the ask open,
+because the agent closes it with `[ask-done <id>]`. **Reply** puts `Answer to ask <id>: ` in the message box, focuses it
+and sends nothing. **Dismiss** posts `/session_ask_dismiss.php` (`session`, `ask_id`) and the ask leaves the panel at
+the next poll; the host refuses an unknown or already closed id, which shows a toast and keeps the ask. A session that is
+read only or runs in a terminal still lists its asks with the buttons disabled. The panel is rebuilt only when the open
+asks change.
 
 **Footer.** Send (reads Queue while the agent is working), Stop (interrupt, after a confirmation; solid red while usable),
 attach files (uploaded to the project, removed again when the chip is removed),

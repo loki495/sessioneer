@@ -185,6 +185,7 @@ function inbox_start_stack(string $scratch, array $state = [], bool $withAgent =
         rename($temporary, $statePath);
         @unlink($statePath . '.counters');
         @unlink($statePath . '.away');
+        @unlink($statePath . '.dismissed');
     };
     $write($state);
     putenv('INBOX_AGENT_STATE=' . $statePath);
