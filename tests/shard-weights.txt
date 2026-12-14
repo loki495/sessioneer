@@ -22,7 +22,7 @@ test_cli_flow_removed.php 3
 test_peer_synthetic_send.php 68
 test_session_flow_auto_continue.php 1
 test_session_flow_next_all.php 1
-test_codex_bridge.php 6
+test_codex_bridge.php 10
 test_codex_hooks.php 1
 test_codex_prompt_protocol.php 1
 test_codex_prompt_questions_wiring.php 28

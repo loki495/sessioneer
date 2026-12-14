@@ -466,6 +466,8 @@ keeps one row per conversation field in `session_state`, with a timestamp
 that changes only when the value changes. Hook record writes merge in one
 transaction with a 500 ms busy timeout. Claude Stop records after its tmux
 idle status write; Codex Stop/PostToolUse record after their status writes.
+The Codex bridge also records asks after completed items and turns, and final-message
+fields at turn completion, independently of hook delivery.
 `sessioneer --show` and `--show --json` expose the record, adding the headline,
 pending prompt and waiting-on sessions at read time. See docs/cli.md,
 "Session record", for extraction limits and field shapes.
