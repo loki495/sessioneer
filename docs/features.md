@@ -432,6 +432,25 @@ restart preserves persisted threads but may interrupt an active turn. The
 Sessioneer bridge has its own systemd lifecycle and clears prompts
 whose connection-scoped response IDs became stale after a restart.
 
+Codex open asks: a Codex agent can leave a question for Andres as a marker on a
+whole line of its message, outside code fences: `[ask <id> | question | optA;optB]`
+(options optional, at most 6) and `[ask-done <id>]` when it is settled. The `Stop`
+and `PostToolUse` hooks read the markers from the thread's rollout file into the
+record's `asks` field ([session record](cli.md#session-record)). While an ask is
+open the session is in the Inbox **Needs you** bucket even when it is working, the
+session facts list it under "Open questions", `sessioneer --show` prints it, and
+Web Push sends one "asks" push per ask id (the title is the session title plus
+"asks", the body the newest question with its options and "(+N more)"). The Codex
+rule that tells agents to write the marker is a separate task and is not in place
+yet, so no session emits markers until it is.
+
+The session page lists the open asks under "Open questions" with one button per
+option, a free-text **Reply** and **Dismiss** (see [ui.md](ui.md)). An option sends
+`Answer to ask <id>: <option>` to the session and leaves the ask open until the agent
+writes `[ask-done <id>]`; **Dismiss** runs the host action `ask_dismiss`, which marks
+one open ask `dismissed` (a dismissed ask is not reopened by replaying older markers
+and no longer makes the session **Needs you**).
+
 Implementation entry points:
 
 - `host-agent/lib/Agents/CodexAdapter.php`

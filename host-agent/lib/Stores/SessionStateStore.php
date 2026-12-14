@@ -151,4 +151,54 @@ class SessionStateStore
             $db->exec('PRAGMA busy_timeout=' . $oldTimeout);
         }
     }
+
+    /**
+     * Read-modify-write of one field in a single write transaction, so concurrent hooks cannot lose
+     * each other's update. $fn gets the decoded current value (null when absent); a null result
+     * deletes the field, an unchanged one keeps its old `at`.
+     *
+     * @param callable(mixed): mixed $fn
+     */
+    public static function update(string $conversationId, string $field, callable $fn, ?int $at = null): mixed
+    {
+        $db = self::db(500);
+        $oldTimeout = (int)$db->query('PRAGMA busy_timeout')->fetchColumn();
+        $db->exec('PRAGMA busy_timeout=500');
+
+        $started = false;
+        try {
+            $db->exec('BEGIN IMMEDIATE');
+            $started = true;
+            $stmt = $db->prepare('SELECT value_json FROM session_state WHERE conversation_id = ? AND field = ?');
+            $stmt->execute([$conversationId, $field]);
+            $stored = $stmt->fetchColumn();
+            $value = $fn($stored === false ? null : json_decode((string)$stored, true));
+
+            if ($value === null) {
+                $db->prepare('DELETE FROM session_state WHERE conversation_id = ? AND field = ?')->execute([$conversationId, $field]);
+            } else {
+                $db->prepare(
+                    'INSERT INTO session_state (conversation_id, field, value_json, at) VALUES (?, ?, ?, ?)
+                     ON CONFLICT (conversation_id, field) DO UPDATE SET value_json = excluded.value_json, at = excluded.at
+                     WHERE session_state.value_json <> excluded.value_json'
+                )->execute([$conversationId, $field, json_encode($value, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $at ?? time()]);
+            }
+
+            $db->exec('COMMIT');
+            $started = false;
+
+            return $value;
+        } catch (\Throwable $e) {
+            if ($started) {
+                try {
+                    $db->exec('ROLLBACK');
+                } catch (\PDOException $ignored) {
+                    // SQLite may already have rolled back; preserve the original error.
+                }
+            }
+            throw $e;
+        } finally {
+            $db->exec('PRAGMA busy_timeout=' . $oldTimeout);
+        }
+    }
 }

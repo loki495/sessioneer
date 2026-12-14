@@ -18,7 +18,7 @@ use HostAgent\Stores\SidecarStore;
 final class InboxService
 {
     private const INTERACTIVE_BUCKETS = ['needs_you', 'running', 'your_move', 'problem'];
-    private const CHANGE_FIELDS = ['goal', 'state', 'now', 'decided', 'last_commit', 'last_test'];
+    private const CHANGE_FIELDS = ['goal', 'state', 'now', 'decided', 'last_commit', 'last_test', 'asks'];
 
     /**
      * @param array<string, mixed> $row a `list` row
@@ -36,9 +36,16 @@ final class InboxService
         $flow = is_array($decision) ? ($decision['state'] ?? null) : $decision;
         $since = $activity;
 
-        if ($pending || (!$working && StatusLine::is_waiting_on_andres($state))) {
+        $asks = self::open_asks($record);
+
+        if ($pending || $asks !== [] || (!$working && StatusLine::is_waiting_on_andres($state))) {
             $bucket = 'needs_you';
-            $since = $pending ? ($waitSince ?? $activity) : ($record['state']['at'] ?? $activity);
+
+            if ($pending) {
+                $since = $waitSince ?? $activity;
+            } else {
+                $since = $asks !== [] ? $asks[0]['asked_at'] : ($record['state']['at'] ?? $activity);
+            }
         } elseif ($working) {
             $bucket = 'running';
         } elseif ((is_string($row['last_turn_error'] ?? null) && $row['last_turn_error'] !== '') || ($row['quota_exhausted'] ?? null) === true) {
@@ -59,6 +66,21 @@ final class InboxService
             'unread' => self::is_unread($row, $seen, $activity),
             'changes' => self::changes($record, $seen),
         ];
+    }
+
+    /**
+     * The open ask entries Codex agents left as markers (SessionStateService::asks_from_text), newest asked first.
+     *
+     * @param array<string, array{value: mixed, at: int}> $record
+     * @return list<array{id: string, question: string, options: list<string>, state: string, asked_at: int, updated_at: int, closed_at: ?int}>
+     */
+    public static function open_asks(array $record): array
+    {
+        $asks = is_array($record['asks']['value'] ?? null) ? $record['asks']['value'] : [];
+        $open = array_values(array_filter($asks, static fn (mixed $ask): bool => is_array($ask) && ($ask['state'] ?? null) === 'open'));
+        usort($open, static fn (array $a, array $b): int => $b['asked_at'] <=> $a['asked_at']);
+
+        return $open;
     }
 
     /**

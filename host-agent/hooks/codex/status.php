@@ -89,8 +89,10 @@ try {
             // After the status write, so a failing record cannot cost it.
             if ($event === 'Stop') {
                 \HostAgent\Services\SessionStateService::record_codex_stop($sessionId, $payload);
+                \HostAgent\Services\SessionStateService::record_codex_asks($sessionId, $payload);
             } elseif ($event === 'PostToolUse') {
                 \HostAgent\Services\SessionStateService::record_codex_tool($sessionId, $payload);
+                \HostAgent\Services\SessionStateService::record_codex_asks($sessionId, $payload);
             }
         }
     }

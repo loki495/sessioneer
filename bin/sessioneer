@@ -386,6 +386,12 @@ function record_text(array $record): string
         $out .= 'Needs Andres: ' . $needs['question'] . ($needs['options'] !== [] ? ' [' . implode(' / ', $needs['options']) . ']' : '') . "\n";
     }
 
+    foreach ($record['asks']['value'] ?? [] as $ask) {
+        if (($ask['state'] ?? null) === 'open') {
+            $out .= 'Open question ' . $ask['id'] . ': ' . $ask['question'] . ($ask['options'] !== [] ? ' [' . implode(' / ', $ask['options']) . ']' : '') . "\n";
+        }
+    }
+
     if (!empty($record['waiting_on'])) {
         $out .= 'Waiting on: ' . implode(', ', array_column($record['waiting_on'], 'name')) . "\n";
     }

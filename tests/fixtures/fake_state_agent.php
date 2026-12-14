@@ -22,5 +22,19 @@ if (($request['target'] ?? '') === 'full') {
     ];
 }
 
+if (($request['target'] ?? '') === 'asks') {
+    $ask = static fn (string $id, string $question, array $options, string $state): array => ['id' => $id, 'question' => $question, 'options' => $options, 'state' => $state, 'asked_at' => 1794756000, 'updated_at' => 1794756000, 'closed_at' => $state === 'open' ? null : 1794756500];
+    $record = [
+        'headline' => 'Headline text',
+        'needs_andres' => ['question' => 'Which database?', 'context' => 'Pick one', 'options' => ['SQLite', 'Postgres']],
+        'asks' => ['value' => [
+            $ask('db', 'Which engine?', ['SQLite', 'Postgres'], 'open'),
+            $ask('naming', 'What should the branch be called?', [], 'open'),
+            $ask('old-one', 'Closed question zzdone?', ['A'], 'done'),
+            $ask('gone-one', 'Dismissed question zzdismissed?', [], 'dismissed'),
+        ], 'at' => 1794756600],
+    ];
+}
+
 echo json_encode(['ok' => true, 'name' => 'claude-headless-1', 'status' => 'idle', 'agent' => 'claude', 'runtime' => 'headless', 'agent_session_id' => 'conv-1',
     'workdir' => '/tmp/p', 'prompt_options' => [], 'prompt_questions' => null, 'record' => $record]);

@@ -80,6 +80,12 @@
     if ((f = field(d, 'decided')) && f.value && f.value.length) { add('Decided by default', f.value.map(String), f.at); }
     if ((f = field(d, 'last_commit')) && f.value && f.value.sha) { add('Last commit', [String(f.value.sha).slice(0, 7) + (f.value.subject ? ' ' + f.value.subject : '')], f.at); }
     if ((f = field(d, 'last_test')) && f.value) { add('Last test', [(f.value.ok ? 'passed' : 'failed') + (f.value.command ? ': ' + f.value.command : '')], f.at); }
+    if ((f = field(d, 'asks')) && f.value && f.value.length) {
+      var open = f.value.filter(function (a) { return a.state === 'open'; }).map(function (a) {
+        return a.question + (a.options && a.options.length ? ' [' + a.options.join(' / ') + ']' : '');
+      });
+      if (open.length) { add('Open questions', open, f.at); }
+    }
     if (d.inbox && d.inbox.bucket === 'needs_you' && d.inbox.since) { add('Waiting', ['waiting ' + waited(d.inbox.since)], d.inbox.since); }
     if (d.inbox && d.inbox.blocks > 0) { add('Blocks', ['blocks ' + d.inbox.blocks], null); }
 
