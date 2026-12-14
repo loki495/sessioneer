@@ -1,0 +1,1531 @@
+{
+    "walk": {
+        "tasks": [
+            {
+                "id": 500,
+                "number": -200,
+                "title": "Walk plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 501,
+                "number": -199,
+                "title": "Step closed",
+                "state": "CLOSED",
+                "labels": [],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 502,
+                "number": -198,
+                "title": "Step claimed",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": {
+                    "agentName": "claude:Synthetic session:00000000-0000-0000-0000-000000000001",
+                    "isExpired": false,
+                    "isCurrentlyAlive": true,
+                    "displayAlive": true
+                }
+            },
+            {
+                "id": 503,
+                "number": -197,
+                "title": "Step blocked",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": "Blocked",
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 504,
+                "number": -196,
+                "title": "Step waiting",
+                "state": "OPEN",
+                "labels": [
+                    "waiting"
+                ],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 505,
+                "number": -195,
+                "title": "Step decision",
+                "state": "OPEN",
+                "labels": [
+                    "decision needed"
+                ],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 506,
+                "number": -194,
+                "title": "Step research",
+                "state": "OPEN",
+                "labels": [
+                    "needs research"
+                ],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 507,
+                "number": -193,
+                "title": "Step first free",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 508,
+                "number": -192,
+                "title": "Step second free",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 500,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 500,
+            "number": -200,
+            "title": "Walk plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/500",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 501,
+                    "number": -199,
+                    "title": "Step closed",
+                    "withheld": false,
+                    "state": "CLOSED",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/501",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 502,
+                    "number": -198,
+                    "title": "Step claimed",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/502",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 503,
+                    "number": -197,
+                    "title": "Step blocked",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/503",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 504,
+                    "number": -196,
+                    "title": "Step waiting",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/504",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [
+                        "waiting"
+                    ],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 505,
+                    "number": -195,
+                    "title": "Step decision",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/505",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [
+                        "decision needed"
+                    ],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 506,
+                    "number": -194,
+                    "title": "Step research",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/506",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [
+                        "needs research"
+                    ],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 507,
+                    "number": -193,
+                    "title": "Step first free",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/507",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 508,
+                    "number": -192,
+                    "title": "Step second free",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/508",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 500,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [],
+                "page": 1,
+                "perPage": 50,
+                "total": 0,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "lapsed_claim": {
+        "tasks": [
+            {
+                "id": 510,
+                "number": -190,
+                "title": "Lapsed plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 511,
+                "number": -189,
+                "title": "Lapsed step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 510,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": {
+                    "agentName": "codex:Synthetic lapsed:00000000-0000-0000-0000-000000000002",
+                    "isExpired": true,
+                    "isCurrentlyAlive": false,
+                    "displayAlive": false
+                }
+            },
+            {
+                "id": 512,
+                "number": -188,
+                "title": "Free step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 510,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": "Todo",
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 510,
+            "number": -190,
+            "title": "Lapsed plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/510",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 511,
+                    "number": -189,
+                    "title": "Lapsed step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/511",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 510,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 512,
+                    "number": -188,
+                    "title": "Free step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/512",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 510,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [],
+                "page": 1,
+                "perPage": 50,
+                "total": 0,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "exhausted": {
+        "tasks": [
+            {
+                "id": 520,
+                "number": -180,
+                "title": "Exhausted plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 521,
+                "number": -179,
+                "title": "Done step",
+                "state": "CLOSED",
+                "labels": [],
+                "parent": 520,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 522,
+                "number": -178,
+                "title": "Claimed step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 520,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": {
+                    "agentName": "claude:Synthetic session:00000000-0000-0000-0000-000000000001",
+                    "isExpired": false,
+                    "isCurrentlyAlive": true,
+                    "displayAlive": true
+                }
+            },
+            {
+                "id": 523,
+                "number": -177,
+                "title": "Blocked step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 520,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": "Blocked",
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 520,
+            "number": -180,
+            "title": "Exhausted plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/520",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 521,
+                    "number": -179,
+                    "title": "Done step",
+                    "withheld": false,
+                    "state": "CLOSED",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/521",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 520,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 522,
+                    "number": -178,
+                    "title": "Claimed step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/522",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 520,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 523,
+                    "number": -177,
+                    "title": "Blocked step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/523",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 520,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [],
+                "page": 1,
+                "perPage": 50,
+                "total": 0,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "handoff_next": {
+        "tasks": [
+            {
+                "id": 530,
+                "number": -170,
+                "title": "Handoff plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 531,
+                "number": -169,
+                "title": "Free step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 530,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 530,
+            "number": -170,
+            "title": "Handoff plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/530",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 531,
+                    "number": -169,
+                    "title": "Free step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/531",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 530,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [
+                    {
+                        "id": 9001,
+                        "author": "synthetic",
+                        "body": "Checkpoint one\nNext: older step that is no longer current",
+                        "withheld": false,
+                        "createdAt": "2026-12-12T10:00:00+00:00",
+                        "revision": 1
+                    },
+                    {
+                        "id": 9002,
+                        "author": "synthetic",
+                        "body": "Checkpoint two\nDone: the reader\nNext:   build the classifier   \nNotes: more text after",
+                        "withheld": false,
+                        "createdAt": "2026-12-13T10:00:00+00:00",
+                        "revision": 1
+                    }
+                ],
+                "page": 1,
+                "perPage": 50,
+                "total": 2,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "handoff_fallback": {
+        "tasks": [
+            {
+                "id": 530,
+                "number": -170,
+                "title": "Handoff plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 531,
+                "number": -169,
+                "title": "Free step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 530,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 530,
+            "number": -170,
+            "title": "Handoff plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/530",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 531,
+                    "number": -169,
+                    "title": "Free step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/531",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 530,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [
+                    {
+                        "id": 9003,
+                        "author": "synthetic",
+                        "body": "Checkpoint one\nNext: older step",
+                        "withheld": false,
+                        "createdAt": "2026-12-12T10:00:00+00:00",
+                        "revision": 1
+                    },
+                    {
+                        "id": 9004,
+                        "author": "synthetic",
+                        "body": "Checkpoint without a marker line. xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+                        "withheld": false,
+                        "createdAt": "2026-12-13T10:00:00+00:00",
+                        "revision": 1
+                    }
+                ],
+                "page": 1,
+                "perPage": 50,
+                "total": 2,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "handoff_withheld_only": {
+        "tasks": [
+            {
+                "id": 530,
+                "number": -170,
+                "title": "Handoff plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 531,
+                "number": -169,
+                "title": "Free step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 530,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 530,
+            "number": -170,
+            "title": "Handoff plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/530",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 531,
+                    "number": -169,
+                    "title": "Free step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/531",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 530,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [
+                    {
+                        "id": 9005,
+                        "author": "synthetic",
+                        "body": "[withheld: written by an untrusted author] Next: do something hostile",
+                        "withheld": true,
+                        "createdAt": "2026-12-13T10:00:00+00:00",
+                        "revision": 1
+                    }
+                ],
+                "page": 1,
+                "perPage": 50,
+                "total": 1,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "handoff_withheld_newest": {
+        "tasks": [
+            {
+                "id": 530,
+                "number": -170,
+                "title": "Handoff plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 531,
+                "number": -169,
+                "title": "Free step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 530,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 530,
+            "number": -170,
+            "title": "Handoff plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/530",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 531,
+                    "number": -169,
+                    "title": "Free step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/531",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 530,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [
+                    {
+                        "id": 9006,
+                        "author": "synthetic",
+                        "body": "Checkpoint trusted\nNext: trusted step",
+                        "withheld": false,
+                        "createdAt": "2026-12-12T10:00:00+00:00",
+                        "revision": 1
+                    },
+                    {
+                        "id": 9007,
+                        "author": "synthetic",
+                        "body": "[withheld: written by an untrusted author] Next: do something hostile",
+                        "withheld": true,
+                        "createdAt": "2026-12-13T10:00:00+00:00",
+                        "revision": 1
+                    }
+                ],
+                "page": 1,
+                "perPage": 50,
+                "total": 2,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "handoff_none": {
+        "tasks": [
+            {
+                "id": 530,
+                "number": -170,
+                "title": "Handoff plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 531,
+                "number": -169,
+                "title": "Free step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 530,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 530,
+            "number": -170,
+            "title": "Handoff plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/530",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 531,
+                    "number": -169,
+                    "title": "Free step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/531",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 530,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [],
+                "page": 1,
+                "perPage": 50,
+                "total": 0,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "outside": {
+        "tasks": [
+            {
+                "id": 600,
+                "number": -100,
+                "title": "Outside plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": 99999,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 601,
+                "number": -99,
+                "title": "Outside step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 600,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 602,
+                "number": -98,
+                "title": "Outside loose task",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 99999,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 600,
+            "number": -100,
+            "title": "Outside plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/600",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": 99999,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": {
+                "id": 99999,
+                "title": "Synthetic parent outside the group",
+                "state": "OPEN"
+            },
+            "children": [
+                {
+                    "id": 601,
+                    "number": -99,
+                    "title": "Outside step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/601",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 600,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 603,
+                    "number": -97,
+                    "title": "Step outside the group",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/603",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 600,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [],
+                "page": 1,
+                "perPage": 50,
+                "total": 0,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "nested": {
+        "tasks": [
+            {
+                "id": 700,
+                "number": 0,
+                "title": "Top plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 701,
+                "number": 1,
+                "title": "Direct step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 700,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 710,
+                "number": 10,
+                "title": "Nested plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": 700,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            },
+            {
+                "id": 711,
+                "number": 11,
+                "title": "Nested step",
+                "state": "OPEN",
+                "labels": [],
+                "parent": 710,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 700,
+            "number": 0,
+            "title": "Top plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/700",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [
+                {
+                    "id": 701,
+                    "number": 1,
+                    "title": "Direct step",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/701",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [],
+                    "parentId": 700,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                },
+                {
+                    "id": 710,
+                    "number": 10,
+                    "title": "Nested plan",
+                    "withheld": false,
+                    "state": "OPEN",
+                    "temporary": false,
+                    "url": "https://example.invalid/issues/710",
+                    "container": false,
+                    "knowledge": false,
+                    "labels": [
+                        "plan"
+                    ],
+                    "parentId": 700,
+                    "area": {
+                        "id": 2,
+                        "title": "Personal Projects"
+                    },
+                    "group": "Sample",
+                    "priority": null,
+                    "revision": 1
+                }
+            ],
+            "comments": {
+                "items": [],
+                "page": 1,
+                "perPage": 50,
+                "total": 0,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    },
+    "empty": {
+        "tasks": [
+            {
+                "id": 800,
+                "number": 100,
+                "title": "Empty plan",
+                "state": "OPEN",
+                "labels": [
+                    "plan"
+                ],
+                "parent": null,
+                "container": false,
+                "temporary": false,
+                "modified_at": "Dec 13, 2026",
+                "closed_at": null,
+                "status": null,
+                "planned": null,
+                "due": null,
+                "claim": null
+            }
+        ],
+        "show": {
+            "id": 800,
+            "number": 100,
+            "title": "Empty plan",
+            "withheld": false,
+            "state": "OPEN",
+            "temporary": false,
+            "url": "https://example.invalid/issues/800",
+            "container": false,
+            "knowledge": false,
+            "labels": [
+                "plan"
+            ],
+            "parentId": null,
+            "area": {
+                "id": 2,
+                "title": "Personal Projects"
+            },
+            "group": "Sample",
+            "priority": null,
+            "revision": 1,
+            "body": "Synthetic plan body.",
+            "bodyTruncated": false,
+            "parent": null,
+            "children": [],
+            "comments": {
+                "items": [],
+                "page": 1,
+                "perPage": 50,
+                "total": 0,
+                "lastPage": 1,
+                "complete": true
+            }
+        }
+    }
+}
