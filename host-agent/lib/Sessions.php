@@ -502,6 +502,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'mark_seen':
             return \HostAgent\Services\InboxActionService::mark_seen($request);
 
+        case 'ask_dismiss':
+            return \HostAgent\Services\InboxActionService::ask_dismiss($request);
+
         case 'mark_all_seen':
             return \HostAgent\Services\InboxActionService::mark_all_seen();
 

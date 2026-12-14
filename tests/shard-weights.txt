@@ -185,5 +185,9 @@ test_bulk_wake_schedule.php 1
 test_bulk_wake_ui_browser.php 17
 test_reviewer_launch_action.php 2
 test_reviewer_launcher_browser.php 7
+test_codex_asks.php 5
+test_push_asks.php 5
+test_ask_dismiss.php 12
+test_ui_session_asks_browser.php 60
 test_dropped_service.php 35
 test_cli_dropped.php 5

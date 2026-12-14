@@ -101,6 +101,8 @@ $router->post('/answer_multi_question.php', [SessionController::class, 'answerMu
 
 $router->get('/session_seen.php', [SessionController::class, 'seen']);
 $router->post('/session_seen.php', [SessionController::class, 'seen']);
+$router->get('/session_ask_dismiss.php', [SessionController::class, 'ask_dismiss']);
+$router->post('/session_ask_dismiss.php', [SessionController::class, 'ask_dismiss']);
 $router->get('/session_summary.php', [SessionController::class, 'summary']);
 $router->post('/session_summary.php', [SessionController::class, 'summary']);
 

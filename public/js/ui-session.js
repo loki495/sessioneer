@@ -895,6 +895,70 @@
     return true;
   }
 
+  // Codex "open asks" (the [ask] marker): one block per open ask, listed independently of a pending permission prompt.
+  var asksEl = $('sess-asks');
+  var lastAsksKey = null;
+  var openAsks = [];
+  function renderAsks(d) {
+    if (!asksEl) { return; }
+    var field = d.record && d.record.asks;
+    var all = field && Array.isArray(field.value) ? field.value : [];
+    var open = all.filter(function (a) { return a && a.state === 'open'; });
+    open.sort(function (a, b) { return (a.asked_at || 0) - (b.asked_at || 0); });
+    var readOnly = ARCH || d.writable === false;
+    var answerable = !readOnly && d.runtime === 'headless';
+    var key = JSON.stringify([open, readOnly, answerable]);
+    // A poll that changes nothing about the open asks must not rebuild: it would drop focus and the scroll position.
+    if (key === lastAsksKey) { return; }
+    lastAsksKey = key;
+    openAsks = open;
+    if (!open.length) { asksEl.innerHTML = ''; return; }
+    var lock = answerable ? '' : ' disabled';
+    asksEl.innerHTML = '<div class="sess-asks"><h3>Open questions</h3>' + open.map(function (a) {
+      var id = esc(a.id);
+      return '<div class="sess-ask" data-ask-id="' + id + '"><p class="sess-ask-q">' + esc(a.question) + '</p><div class="sess-ask-actions">'
+        + (a.options || []).map(function (o, i) {
+          return '<button type="button" class="ui-btn" data-act="ask-answer" data-ask-id="' + id + '" data-option-index="' + i + '"' + lock + '>' + esc(o) + '</button>';
+        }).join('')
+        + '<button type="button" class="ui-btn" data-act="ask-reply" data-ask-id="' + id + '"' + lock + '>Reply</button>'
+        + '<button type="button" class="ui-btn" data-act="ask-dismiss" data-ask-id="' + id + '"' + (readOnly ? ' disabled' : '') + '>Dismiss</button>'
+        + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  function findAsk(id) {
+    for (var i = 0; i < openAsks.length; i++) { if (openAsks[i].id === id) { return openAsks[i]; } }
+    return null;
+  }
+  function askPrefix(id) { return 'Answer to ask ' + id + ': '; }
+  function askAnswer(el) {
+    var ask = findAsk(el.getAttribute('data-ask-id'));
+    var option = ask && ask.options ? ask.options[parseInt(el.getAttribute('data-option-index'), 10)] : null;
+    if (typeof option !== 'string') { return; }
+    sendMessage(askPrefix(ask.id) + option);
+  }
+  function askReply(el) {
+    var id = el.getAttribute('data-ask-id');
+    if ($('sess-compose').hidden) { toast('Answer the prompt above first', true); return; }
+    textEl.value = askPrefix(id);
+    grow(); updateSend();
+    save(DRAFT_KEY, textEl.value);
+    textEl.focus();
+    textEl.setSelectionRange(textEl.value.length, textEl.value.length);
+  }
+  function askDismiss(el) {
+    var id = el.getAttribute('data-ask-id');
+    el.disabled = true;
+    post('/session_ask_dismiss.php', { session: session, ask_id: id }).then(function (res) {
+      if (res && res.ok) { pollNow(); return; }
+      el.disabled = false;
+      toast((res && res.message) || 'Could not dismiss the question', true);
+    }).catch(function () {
+      el.disabled = false;
+      toast('Network error: the question was not dismissed', true);
+    });
+  }
+
   function markPending(card, on) {
     answerPending = on;
     if (card) { card.classList.toggle('is-pending', on); }
@@ -1139,6 +1203,7 @@
     renderArchiveReady();
     var near = nearBottom();
     var changed = renderPrompt(d);
+    renderAsks(d);
     renderFooter(d);
     UiSession.api.onDetail(d);
     if (changed && near) { toBottom(); }
@@ -1189,33 +1254,43 @@
     sizeFooter();
   }
 
-  function sendMessage() {
-    var text = textEl.value;
-    if (text.trim() === '' && !attachments.length) { return; }
-    textEl.disabled = true;
-    sendBtn.disabled = true;
+  // A text given by a caller (an ask answer) is sent as is: the composer's text, draft and attachments stay untouched.
+  function sendMessage(given) {
+    var own = typeof given === 'string';
+    var text = own ? given : textEl.value;
+    var files = own ? [] : attachments;
+    if (text.trim() === '' && !files.length) { return; }
+    if (!own) {
+      textEl.disabled = true;
+      sendBtn.disabled = true;
+    }
     setStatus('');
     // The same "[Attached: path]" lines the host agent adds, so the optimistic bubble matches the real entry.
-    var lines = attachments.map(function (a) { return '[Attached: ' + a.path + ']'; });
+    var lines = files.map(function (a) { return '[Attached: ' + a.path + ']'; });
     var shown = lines.length === 0 ? text : (text ? text.replace(/\s*$/, '') + '\n' : '') + lines.join('\n');
     var item = addPending(shown);
-    post('/session_send.php', { session: session, message: text, attachments: attachments.map(function (a) { return a.path; }) })
+    post('/session_send.php', { session: session, message: text, attachments: files.map(function (a) { return a.path; }) })
       .then(function (res) {
         if (res && res.ok) {
           if (res.message === 'Message queued') { item.el.querySelector('.pending-note').textContent = 'Queued'; }
-          textEl.value = '';
-          attachments = [];
-          drop(DRAFT_KEY);
-          renderAttached();
-          grow();
+          if (!own) {
+            textEl.value = '';
+            attachments = [];
+            drop(DRAFT_KEY);
+            renderAttached();
+            grow();
+          }
           pollNow();
         } else {
           removePending(item);
-          setStatus((res && res.message) || 'Failed to send message.');
+          if (own) { toast((res && res.message) || 'Failed to send message.', true); } else { setStatus((res && res.message) || 'Failed to send message.'); }
         }
       })
-      .catch(function () { removePending(item); setStatus('Network error: message not sent.'); })
-      .then(function () { textEl.disabled = false; updateSend(); });
+      .catch(function () {
+        removePending(item);
+        if (own) { toast('Network error: message not sent.', true); } else { setStatus('Network error: message not sent.'); }
+      })
+      .then(function () { if (!own) { textEl.disabled = false; updateSend(); } });
   }
 
   if (typeof UiCanned !== 'undefined') {
@@ -1563,6 +1638,9 @@
     else if (act === 'fullscreen') { showText(el.getAttribute('data-title'), raws[parseInt(raw, 10)] || '', el.getAttribute('data-lang') || ''); }
     else if (act === 'image') { UiSession.api.viewImage(el.getAttribute('data-full') || el.src); }
     else if (act === 'answer') { answerPlain(el); }
+    else if (act === 'ask-answer') { askAnswer(el); }
+    else if (act === 'ask-reply') { askReply(el); }
+    else if (act === 'ask-dismiss') { askDismiss(el); }
     else if (act === 'reveal-free') {
       var free = closest(el, '.sess-prompt, .sess-qblock').querySelector('.sess-free');
       free.hidden = !free.hidden;

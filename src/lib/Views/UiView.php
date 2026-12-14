@@ -505,7 +505,7 @@ class UiView extends View
         $task = is_numeric($value('task')) ? (int)$value('task') : null;
         $commit = is_array($value('last_commit')) ? $value('last_commit') : null;
         $test = is_array($value('last_test')) ? $value('last_test') : null;
-        $names = ['goal' => 'goal', 'state' => 'status line', 'now' => 'now', 'decided' => 'decisions', 'last_commit' => 'commit', 'last_test' => 'tests'];
+        $names = ['goal' => 'goal', 'state' => 'status line', 'now' => 'now', 'decided' => 'decisions', 'last_commit' => 'commit', 'last_test' => 'tests', 'asks' => 'open questions'];
         $changes = [];
 
         foreach (is_array($inbox['changes'] ?? null) ? $inbox['changes'] : [] as $field) {

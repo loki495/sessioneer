@@ -408,6 +408,15 @@ class SessionController extends Controller
         echo json_encode(AgentClient::agent_call(['action' => 'mark_seen', 'session' => $this->post_session()]));
     }
 
+    /** POST-only: only the page's session and ask id go to the host, which re-resolves the conversation itself. */
+    public function ask_dismiss(): void
+    {
+        $this->require_post_json();
+
+        $askId = is_string($_POST['ask_id'] ?? null) ? trim($_POST['ask_id']) : '';
+        echo json_encode(AgentClient::agent_call(['action' => 'ask_dismiss', 'session' => $this->post_session(), 'ask_id' => $askId]));
+    }
+
     /** POST-only: runs one model call on the host, so the host's own timeout (45 s) bounds it. */
     public function summary(): void
     {
