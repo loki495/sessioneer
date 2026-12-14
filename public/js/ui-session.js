@@ -841,7 +841,7 @@
     if (d.prompt_questions && d.prompt_questions.length) {
       return html + UiPrompt.multiForm(d.prompt_questions, 'page', d);
     }
-    if (d.blocked_reason) { html += '<h3>' + esc(d.blocked_reason) + '</h3>'; }
+    if (d.blocked_reason) { html += UiPrompt.briefHtml(d.blocked_reason) || '<h3>' + esc(d.blocked_reason) + '</h3>'; }
     if (d.prompt_context) { html += codeBlock(d.prompt_context, UiPrompt.contextTag(d)); }
     if (d.prompt_is_folder_trust) { html += '<p class="ui-small">' + UiPrompt.FOLDER_TRUST_NOTE + '</p>'; }
     if (d.prompt_options && d.prompt_options.length) { html += UiPrompt.optionButtons(UiPrompt.withDescriptions(d.prompt_options, d.prompt_tool_input), 'page'); }

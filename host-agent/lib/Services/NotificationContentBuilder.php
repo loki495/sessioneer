@@ -214,7 +214,8 @@ class NotificationContentBuilder
             return self::push_permission_body($toolName, $toolInput);
         }
 
-        return self::push_truncate((string)($session['blocked_reason'] ?? 'Waiting on input'));
+        // A decision brief shows only its Decide line; the full brief is on the prompt card.
+        return self::push_truncate(PromptBrief::headline((string)($session['blocked_reason'] ?? 'Waiting on input')));
     }
 
     /**

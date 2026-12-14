@@ -307,7 +307,16 @@
     var options = Array.isArray(d.prompt_options) ? d.prompt_options : [];
     var questions = Array.isArray(d.prompt_questions) ? d.prompt_questions : [];
     var external = !!d.prompt_external;
-    if (!questions.length || external) { body.appendChild(make('p', 'ui-prompt-title', d.blocked_reason)); }
+    if (!questions.length || external) {
+      var brief = UiPrompt.briefHtml(d.blocked_reason);
+      if (brief) {
+        var wrap = make('div', '', '');
+        wrap.innerHTML = brief;
+        body.appendChild(wrap.firstChild);
+      } else {
+        body.appendChild(make('p', 'ui-prompt-title', d.blocked_reason));
+      }
+    }
     if (external) {
       body.appendChild(make('p', 'ui-small', UiPrompt.EXTERNAL_NOTE));
       openLink(body, name);
