@@ -436,13 +436,14 @@ Codex open asks: a Codex agent can leave a question for Andres as a marker on a
 whole line of its message, outside code fences: `[ask <id> | question | optA;optB]`
 (options optional, at most 6) and `[ask-done <id>]` when it is settled. The `Stop`
 and `PostToolUse` hooks read the markers from the thread's rollout file into the
-record's `asks` field ([session record](cli.md#session-record)). While an ask is
-open the session is in the Inbox **Needs you** bucket even when it is working, the
+record's `asks` field ([session record](cli.md#session-record)). The headless bridge
+also reads asks after completed items and turns, so recording does not depend on
+hook delivery. At turn completion it records the final assistant message too. While
+an ask is open the session is in the Inbox **Needs you** bucket even when it is working, the
 session facts list it under "Open questions", `sessioneer --show` prints it, and
 Web Push sends one "asks" push per ask id (the title is the session title plus
-"asks", the body the newest question with its options and "(+N more)"). The Codex
-rule that tells agents to write the marker is a separate task and is not in place
-yet, so no session emits markers until it is.
+"asks", the body the newest question with its options and "(+N more)"). Agents emit
+these markers when their instructions request them.
 
 The session page lists the open asks under "Open questions" with one button per
 option, a free-text **Reply** and **Dismiss** (see [ui.md](ui.md)). An option sends

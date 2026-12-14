@@ -18,6 +18,7 @@ use HostAgent\Services\CodexPromptProtocol;
 use HostAgent\Services\CodexTranscriptService;
 use HostAgent\Services\CodexWebSocketFrames;
 use HostAgent\Services\Config;
+use HostAgent\Services\SessionStateService;
 use HostAgent\Stores\SessionStatusStore;
 
 $codexBin = Config::codex_bin();
@@ -182,6 +183,8 @@ $rpcClients = [];
 $pendingPrompts = [];
 /** @var array<string,string> $activeTurns */
 $activeTurns = [];
+/** @var array<string,array{turn_id:string,text:string}> $completedMessages */
+$completedMessages = [];
 $nextRpcId = 100;
 /** @var array<int,string> $rpcMethods method behind each in-flight client request, to learn which ones attach a thread */
 $rpcMethods = [];
@@ -423,9 +426,17 @@ try {
                             }
                         }
                     } elseif ($threadId !== '' && $method === 'turn/started') {
+                        unset($completedMessages[$threadId]);
                         $turnId = is_string($params['turn']['id'] ?? null) ? $params['turn']['id'] : '';
                         if ($turnId !== '') $activeTurns[$threadId] = $turnId;
                         SessionStatusStore::update_status($threadId, ['status' => 'working', 'blocked' => null, 'last_turn_error' => null]);
+                    } elseif ($threadId !== '' && $method === 'item/completed') {
+                        $item = is_array($params['item'] ?? null) ? $params['item'] : [];
+                        $turnId = is_string($params['turnId'] ?? null) ? $params['turnId'] : '';
+                        if ($turnId !== '' && ($item['type'] ?? null) === 'agentMessage' && is_string($item['text'] ?? null)) {
+                            $completedMessages[$threadId] = ['turn_id' => $turnId, 'text' => $item['text']];
+                        }
+                        SessionStateService::record_codex_asks($threadId, []);
                     } elseif ($threadId !== '' && $method === 'turn/completed') {
                         unset($pendingPrompts[$threadId], $activeTurns[$threadId]);
                         $turn = is_array($params['turn'] ?? null) ? $params['turn'] : [];
@@ -434,6 +445,19 @@ try {
                             'blocked' => null,
                             'last_turn_error' => CodexTranscriptService::turn_error_message($turn['error'] ?? null),
                         ]);
+                        $final = null;
+                        foreach (is_array($turn['items'] ?? null) ? $turn['items'] : [] as $item) {
+                            if (is_array($item) && ($item['type'] ?? null) === 'agentMessage' && is_string($item['text'] ?? null)) {
+                                $final = $item['text'];
+                            }
+                        }
+                        $turnId = is_string($turn['id'] ?? null) ? $turn['id'] : '';
+                        if ($final === null && $turnId !== '' && ($completedMessages[$threadId]['turn_id'] ?? null) === $turnId) {
+                            $final = $completedMessages[$threadId]['text'];
+                        }
+                        unset($completedMessages[$threadId]);
+                        if ($final !== null) SessionStateService::record_codex_stop($threadId, ['last_assistant_message' => $final]);
+                        SessionStateService::record_codex_asks($threadId, []);
                     } elseif ($threadId !== '' && $method === 'thread/tokenUsage/updated') {
                         $usage = is_array($params['tokenUsage'] ?? null) ? $params['tokenUsage'] : null;
                         if ($usage !== null) SessionStatusStore::update_status($threadId, ['token_usage' => $usage]);
