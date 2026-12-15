@@ -101,7 +101,7 @@
     <?php if ($ib !== null): ?>
       <?php if ($ib['task'] !== null || $ib['commitSha'] !== null || $ib['testOk'] !== null): ?>
         <div class="ui-chips ui-facts">
-          <?php if ($ib['task'] !== null): ?><?php if ($ib['taskHref'] !== null): ?><a class="ui-chip ui-chip-fact" href="<?= $this->e($ib['taskHref']) ?>" target="_blank" rel="noopener noreferrer">task <?= (int)$ib['task'] ?></a><?php else: ?><span class="ui-chip ui-chip-fact">task <?= (int)$ib['task'] ?></span><?php endif ?><?php endif ?>
+          <?php if ($ib['task'] !== null): ?><?php $dibsLabel = 'task ' . (int)$ib['task'] . (!empty($ib['dibs']['parentId']) ? ' · plan ' . (int)$ib['dibs']['parentId'] : '') . (!empty($ib['dibs']['otherCount']) ? ' · ' . (int)$ib['dibs']['otherCount'] . ' other' . ((int)$ib['dibs']['otherCount'] === 1 ? '' : 's') : ''); ?><?php if ($ib['taskHref'] !== null): ?><a class="ui-chip ui-chip-fact ui-chip-dibs" href="<?= $this->e($ib['taskHref']) ?>" target="_blank" rel="noopener noreferrer"><?= $this->e($dibsLabel) ?></a><?php else: ?><span class="ui-chip ui-chip-fact ui-chip-dibs"><?= $this->e($dibsLabel) ?></span><?php endif ?><?php endif ?>
           <?php if ($ib['commitSha'] !== null): ?><span class="ui-chip ui-chip-fact ui-chip-id" title="<?= $this->e($ib['commitSubject']) ?>"><?= $this->e($ib['commitSha']) ?></span><?php endif ?>
           <?php if ($ib['testOk'] !== null): ?><span class="ui-chip <?= $ib['testOk'] ? 'ui-chip-ok' : 'ui-chip-warn' ?>">tests <?= $ib['testOk'] ? 'passed' : 'failed' ?></span><?php endif ?>
         </div>

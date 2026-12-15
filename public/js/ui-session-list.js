@@ -48,6 +48,10 @@
         bits.push('<span class="ui-chip ui-agent-' + esc(x.agent || 'claude') + '">' + esc(pill.join(' · ')) + '</span>');
       }
       bits.push(api.profileChip(x));
+      if (x.dibs && x.dibs.issueId) {
+        var info = [x.dibs.state, x.dibs.agentName, x.dibs.displayAlive === true ? 'alive' : (x.dibs.displayAlive === false ? 'not alive' : 'liveness unknown')].filter(function (part) { return !!part; }).join(' · ');
+        bits.push('<span class="ui-chip ui-chip-dibs" title="' + esc(info) + '">task ' + esc(String(x.dibs.issueId)) + '</span>');
+      }
       // Same clock chip the dashboard card carries: how many wake-ups are queued and when the next one fires.
       if (x.pending_wake && x.pending_wake.count) {
         var wakeAt = parseInt(x.pending_wake.next_at, 10) || 0;

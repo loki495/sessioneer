@@ -199,6 +199,9 @@ function sessioneer_with_inbox(array $result, bool $observe): array
     }
 
     $result['sessions'] = InboxService::annotate($result['sessions'], time(), $observe);
+    $dibs = \HostAgent\Services\DibsLookupService::annotate_list($result['sessions']);
+    $result['sessions'] = $dibs['sessions'];
+    $result['dibs_cards'] = $dibs['cards'];
     $result['inbox_config'] = InboxService::config();
 
     return $result;

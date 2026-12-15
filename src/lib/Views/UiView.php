@@ -250,8 +250,9 @@ class UiView extends View
     /**
      * @param array<int, array<string, mixed>> $sessions
      * @param array<string, mixed> $resets
+     * @param array<string, array<string, mixed>> $dibsCards
      */
-    public static function sessions_html(array $sessions, string $csrfToken, array $resets = [], ?string $taskUrl = null): string
+    public static function sessions_html(array $sessions, string $csrfToken, array $resets = [], ?string $taskUrl = null, array $dibsCards = []): string
     {
         if ($sessions === []) {
             return self::render('ui/empty', ['title' => 'No sessions yet', 'text' => 'Start one with the + button.']);
@@ -260,6 +261,7 @@ class UiView extends View
         $html = '';
 
         foreach (self::nested($sessions) as [$s, $depth]) {
+            $s['dibs_card'] = $dibsCards[$s['name'] ?? ''] ?? null;
             $html .= self::card_html($s, $csrfToken, $resets, $depth, $taskUrl);
         }
 
@@ -502,7 +504,8 @@ class UiView extends View
         $since = is_numeric($inbox['since'] ?? null) ? (int)$inbox['since'] : null;
         $now = trim((string)($value('now') ?? ''));
         $state = trim((string)($value('state') ?? ''));
-        $task = is_numeric($value('task')) ? (int)$value('task') : null;
+        $dibs = is_array($s['dibs_card'] ?? null) ? $s['dibs_card'] : null;
+        $task = is_numeric($dibs['issueId'] ?? null) ? (int)$dibs['issueId'] : (is_numeric($value('task')) ? (int)$value('task') : null);
         $commit = is_array($value('last_commit')) ? $value('last_commit') : null;
         $test = is_array($value('last_test')) ? $value('last_test') : null;
         $names = ['goal' => 'goal', 'state' => 'status line', 'now' => 'now', 'decided' => 'decisions', 'last_commit' => 'commit', 'last_test' => 'tests', 'asks' => 'open questions'];
@@ -525,6 +528,7 @@ class UiView extends View
             'changes' => $changes,
             'stateLine' => $now !== '' ? $now : ($state !== '' ? $state : null),
             'task' => $task,
+            'dibs' => $dibs,
             'taskHref' => $task !== null && $taskUrl !== null ? str_replace('{id}', (string)$task, $taskUrl) : null,
             'commitSha' => $commit !== null && is_string($commit['sha'] ?? null) ? substr($commit['sha'], 0, 7) : null,
             'commitSubject' => $commit !== null && is_string($commit['subject'] ?? null) ? $commit['subject'] : '',

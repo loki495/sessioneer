@@ -167,6 +167,8 @@ test_cli_away.php 8
 test_digest.php 3
 test_dibs_lookup.php 4
 test_dibs_popup_browser.php 4
+test_dibs_chips.php 5
+test_dibs_chips_browser.php 4
 test_push_alerts.php 3
 test_push_levels.php 10
 test_ui_away_browser.php 120
