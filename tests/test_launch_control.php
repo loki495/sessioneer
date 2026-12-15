@@ -268,6 +268,22 @@ assert_equal($bareId, $row['resolved_agent_session_id'] ?? null, 'with the conve
 assert_equal(null, act(['action' => 'launch', 'agent_session_id' => $bareId])['name'] ?? null, 'a launch on that conversation is refused');
 assert_contains('--take-over', (string)act(['action' => 'launch', 'agent_session_id' => $bareId])['message'], 'pointing at --take-over');
 
+echo "Terminal Claude: show and history (read-only)\n";
+$sidecarsBefore = glob((string)getenv('SIDECAR_DIR') . '/*') ?: [];
+$bareByPid = act(['action' => 'launch_show', 'target' => (string)$bare['pid'], 'history' => 2]);
+assert_equal(true, $bareByPid['ok'] ?? null, 'a terminal process is shown by pid' . (($bareByPid['ok'] ?? false) === true ? '' : ' - got ' . json_encode($bareByPid)));
+assert_equal(true, $bareByPid['bare'] ?? null, 'marked as a terminal process');
+assert_equal($bareId, $bareByPid['agent_session_id'] ?? null, 'with the conversation it runs');
+assert_equal('unknown', $bareByPid['status'] ?? null, 'and no guessed status');
+assert_true(count($bareByPid['history'] ?? []) > 0 && count($bareByPid['history']) <= 2, 'history N returns at most N transcript entries');
+$bareById = act(['action' => 'launch_show', 'target' => $bareId]);
+assert_equal($bare['pid'], $bareById['pid'] ?? null, 'and by conversation id');
+assert_true(!array_key_exists('history', $bareById), 'with no history unless asked for');
+assert_contains('No tracked session found', (string)act(['action' => 'launch_show', 'target' => '999999'])['message'], 'a pid that is not a terminal process is a handled error');
+assert_contains('No tracked session found', (string)act(['action' => 'launch_show', 'target' => 'cccccccc-1111-4111-8111-cccccccccccc'])['message'], 'so is a conversation nothing runs');
+assert_equal($sidecarsBefore, glob((string)getenv('SIDECAR_DIR') . '/*') ?: [], 'showing a terminal process writes no sidecar');
+assert_true(pid_alive($bare['pid']), 'and stops nothing');
+
 echo "Terminal Claude: take over\n";
 assert_contains('needs a process id', (string)act(['action' => 'launch_take_over', 'target' => ''])['message'], 'a blank target is refused');
 assert_contains('not a currently running claude process', (string)act(['action' => 'launch_take_over', 'target' => '999999'])['message'], 'a pid that is not a Claude process is refused');
