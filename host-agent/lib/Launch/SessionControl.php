@@ -68,7 +68,7 @@ class SessionControl
         $name = self::resolve((string)($request['target'] ?? ''));
 
         if ($name === null) {
-            return self::not_found($request);
+            return self::show_bare($request) ?? self::not_found($request);
         }
 
         $detail = self::dispatch(['action' => 'session_detail', 'session' => $name]);
@@ -83,6 +83,64 @@ class SessionControl
 
         if ($limit > 0) {
             $history = self::dispatch(['action' => 'session_history', 'session' => $name, 'limit' => min($limit, 200)]);
+            $shown['history'] = ($history['ok'] ?? false) === true ? ($history['entries'] ?? []) : [];
+        }
+
+        return $shown;
+    }
+
+    /**
+     * Read-only view of a terminal ("bare") Claude process, which has no
+     * sidecar row: `target` is its pid or the conversation id it runs, and the
+     * transcript comes straight from the conversation id. Nothing is written
+     * and no status is guessed (`status` is `unknown`: a bare process fires no
+     * Sessioneer hooks). Null when no bare process matches.
+     *
+     * @param array<string, mixed> $request
+     * @return array<string, mixed>|null
+     */
+    private static function show_bare(array $request): ?array
+    {
+        $target = trim((string)($request['target'] ?? ''));
+
+        if ($target === '') {
+            return null;
+        }
+
+        $row = null;
+
+        foreach (self::bare()['bare'] as $candidate) {
+            $matchesPid = ctype_digit($target) && (int)($candidate['pid'] ?? 0) === (int)$target;
+
+            if ($matchesPid || ($candidate['resolved_agent_session_id'] ?? null) === $target) {
+                $row = $candidate;
+
+                break;
+            }
+        }
+
+        if ($row === null) {
+            return null;
+        }
+
+        $conversation = is_string($row['resolved_agent_session_id'] ?? null) ? $row['resolved_agent_session_id'] : null;
+        $shown = [
+            'ok' => true,
+            'name' => 'bare-' . (int)$row['pid'],
+            'bare' => true,
+            'pid' => (int)$row['pid'],
+            'agent' => 'claude',
+            'runtime' => 'terminal',
+            'status' => 'unknown',
+            'workdir' => $row['cwd'] ?? null,
+            'title' => $row['resolved_title'] ?? null,
+            'agent_session_id' => $conversation,
+        ];
+        $limit = (int)($request['history'] ?? 0);
+
+        if ($limit > 0) {
+            $profile = is_string($row['resolved_profile'] ?? null) ? $row['resolved_profile'] : null;
+            $history = $conversation === null ? ['ok' => false] : self::dispatch(['action' => 'archived_session_history', 'agent_session_id' => $conversation, 'profile' => $profile, 'limit' => min($limit, 200)]);
             $shown['history'] = ($history['ok'] ?? false) === true ? ($history['entries'] ?? []) : [];
         }
 
