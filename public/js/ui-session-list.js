@@ -69,7 +69,7 @@
     }
     // What the session is waiting on, else the last message.
     function rowPreview(x) {
-      if (x.blocked_reason) { return 'Needs input: ' + x.blocked_reason; }
+      if (x.blocked_reason) { return 'Needs input: ' + (window.UiPrompt ? UiPrompt.headline(x.blocked_reason) : x.blocked_reason); }
       var m = x.last_message;
       var text = '';
       if (m && Array.isArray(m.blocks)) { m.blocks.forEach(function (b) { if (!text && b.text) { text = String(b.text); } }); }

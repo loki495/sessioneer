@@ -300,6 +300,17 @@ On top of the usual card:
 
 Answer buttons, folder trust, multi-question prompts and read-only behavior on the card are unchanged.
 
+**Decision brief.** A question written as a decision brief (rule 930: `Decide:`, `Context:`, `Why:`, `Risk:` as `low`,
+`high` or `irreversible`, and an optional `If no answer:`, one per line; the older `Where:`, `Reversible:` and
+`No answer:` markers read the same) is drawn by `UiPrompt.briefHtml` (`public/js/ui-prompt.js`) on the session page,
+in the answer round and inside question forms: the Decide line as a bold headline, the Context line muted below it, the
+Why line in an accent-edged callout, a risk chip (Low risk green, High risk amber, Cannot be undone red) with the
+note after its comma, and the default in italics. A `(Recommended)` option label gets a small **Recommended** tag; the
+label text itself is unchanged, so the answer sent back still matches. Dashboard cards, the list rows, push
+notifications and the digest show only the Decide line (`HostAgent\Services\PromptBrief::headline`, and
+`UiPrompt.headline` in the browser). Any question without a Decide line is drawn as before. Test:
+`tests/test_prompt_brief.php` (the browser half runs in node).
+
 ### Read state
 
 A card is unread when the newest transcript entry is not yours and either you have never viewed the session or its
