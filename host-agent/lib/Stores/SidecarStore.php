@@ -193,6 +193,9 @@ class SidecarStore
         if (isset($updateParent)) {
             $updateParent->execute([$data['spawned_by'] !== null ? json_encode($data['spawned_by']) : null, $sessionName]);
         }
+        if (array_key_exists('task_id', $data)) {
+            self::set_task_id($sessionName, $data['task_id'] !== null ? (int)$data['task_id'] : null);
+        }
     }
 
     /** @param list<string> $tags */

@@ -27,7 +27,7 @@ class GitFactsService
             return null;
         }
 
-        $status = self::git($dir, ['status', '--porcelain=v2', '--branch']);
+        $status = self::git($dir, ['status', '--porcelain=v2', '--branch', '--untracked-files=all']);
 
         if ($status === null) {
             return null;
