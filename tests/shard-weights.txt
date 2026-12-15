@@ -165,6 +165,7 @@ test_away_stores.php 3
 test_away_web.php 12
 test_cli_away.php 8
 test_digest.php 3
+test_session_details_overflow_browser.php 4
 test_dibs_lookup.php 4
 test_dibs_popup_browser.php 4
 test_dibs_chips.php 5
