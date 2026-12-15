@@ -757,3 +757,9 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 .ui-brief-default { font-style: italic; }
 .ui-rec { margin-left: 2px; padding: 0 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
 .ui-q > .ui-brief { padding: 4px 0; }
+
+/* Card details: everything under the chips folds away until the Details chip is tapped. */
+.ui-card-more { display: flex; flex-direction: column; gap: 6px; }
+.ui-card:not(.is-open) .ui-card-more { display: none; }
+.ui-more-toggle { cursor: pointer; border: 0; font: inherit; position: relative; z-index: 1; }
+#ui-panel-sessions .ui-card .ui-chips:not(.ui-facts) > .ui-more-toggle { display: inline-flex; }
