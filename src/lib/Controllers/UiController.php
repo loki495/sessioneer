@@ -53,7 +53,7 @@ class UiController extends Controller
             'counts' => UiView::counts($sessions, $inboxConfig['interactive_limit']),
             'inboxConfig' => $inboxConfig,
             'sessions' => $sessions,
-            'sessionsHtml' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template']),
+            'sessionsHtml' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template'], $listResult['dibs_cards'] ?? []),
             'bareHtml' => UiView::bare_html($bare, $csrfToken),
             'hooksMissing' => $agentReachable && (bool)($hookResult['ok'] ?? false) && !($hookResult['installed'] ?? false),
             'pushTimerSeconds' => (bool)($pushTimerResult['ok'] ?? false) ? (int)($pushTimerResult['interval_seconds'] ?? 0) : null,
@@ -235,7 +235,7 @@ class UiController extends Controller
         echo json_encode([
             'ok' => true,
             'counts' => UiView::counts($sessions, $inboxConfig['interactive_limit']),
-            'sessions_html' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template']),
+            'sessions_html' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template'], $listResult['dibs_cards'] ?? []),
             'bare_html' => UiView::bare_html($listResult['bare'] ?? [], $csrfToken),
             'away_html' => UiView::away_banner_html($inboxConfig['away']),
         ]);

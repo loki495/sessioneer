@@ -10,6 +10,84 @@ use Throwable;
 /** Cached, optional read-only view of the Dibs live claims command. */
 class DibsLookupService
 {
+    /** @param list<array<string, mixed>> $sessions
+     *  @return array{sessions:list<array<string, mixed>>, cards:array<string, array<string, mixed>>}
+     */
+    public static function annotate_list(array $sessions): array
+    {
+        $command = trim(Config::sessioneer_config('SESSIONEER_LIVE_CLAIMS_CMD', ''));
+        $rows = null;
+        if ($command !== '') {
+            $dir = Config::cache_dir();
+            if (!is_dir($dir)) @mkdir($dir, 0700, true);
+            $path = $dir . '/dibs_live_claims.json';
+            $ttl = max(15, min(30, (int)Config::sessioneer_config('SESSIONEER_LIVE_CLAIMS_CACHE_SECONDS', '20')));
+            $cached = self::read_cache($path, hash('sha256', $command), $ttl);
+            if ($cached['hit']) $rows = $cached['rows'];
+            else self::start_refresh($dir);
+        }
+        $cards = [];
+        foreach ($sessions as &$session) {
+            $session['dibs'] = null;
+            if ($rows === null) continue;
+            $id = is_string($session['agent_session_id'] ?? null) ? $session['agent_session_id'] : '';
+            $task = $session['record']['task']['value'] ?? null;
+            $selected = null;
+            foreach ($rows as $row) {
+                if ($id !== '' && str_ends_with($row['agentName'], ':' . $id)) { $selected = $row; break; }
+            }
+            if ($selected === null && is_numeric($task) && (int)$task > 0) {
+                foreach ($rows as $row) if ($row['issueId'] === (int)$task) { $selected = $row; break; }
+                $selected ??= ['issueId' => (int)$task, 'state' => null, 'agentName' => null, 'displayAlive' => null, 'parent' => null, 'siblings' => []];
+            }
+            if ($selected === null) continue;
+            $session['dibs'] = array_intersect_key($selected, array_flip(['issueId', 'state', 'agentName', 'displayAlive']));
+            $related = [$selected['issueId']];
+            if ($selected['parent'] !== null) $related[] = $selected['parent']['id'];
+            foreach ($selected['siblings'] as $sibling) $related[] = $sibling['id'];
+            $others = [];
+            foreach ($rows as $claim) {
+                if (!in_array($claim['issueId'], $related, true)) continue;
+                $pos = strrpos($claim['agentName'], ':');
+                $holder = $pos === false ? '' : substr($claim['agentName'], $pos + 1);
+                if ($holder !== '' && $holder !== $id) $others[$holder] = true;
+            }
+            if (is_string($session['name'] ?? null)) $cards[$session['name']] = ['issueId' => $selected['issueId'], 'parentId' => $selected['parent']['id'] ?? null, 'otherCount' => count($others)];
+        }
+        unset($session);
+        return ['sessions' => $sessions, 'cards' => $cards];
+    }
+
+    private static function start_refresh(string $dir): void
+    {
+        if (!function_exists('pcntl_fork') || !function_exists('pcntl_exec')) return;
+        $marker = $dir . '/dibs-live-refresh';
+        clearstatcache(true, $marker);
+        $mtime = @filemtime($marker);
+        if ($mtime !== false && time() - $mtime > 30) @rmdir($marker);
+        if (!@mkdir($marker, 0700)) return;
+        $worker = dirname(__DIR__, 2) . '/dibs_lookup_refresh.php';
+        $pid = pcntl_fork();
+        if ($pid === -1) { @rmdir($marker); return; }
+        if ($pid > 0) return;
+        // The socket response must not wait for the detached worker's descriptors.
+        foreach (get_resources() as $resource) {
+            if (get_resource_type($resource) === 'stream') @fclose($resource);
+        }
+        $stdin = @fopen('/dev/null', 'r');
+        $stdout = @fopen('/dev/null', 'w');
+        $stderr = @fopen('/dev/null', 'w');
+        pcntl_exec(PHP_BINARY, [$worker]);
+        @rmdir($marker);
+        exit(1);
+    }
+
+    /** Called in the detached worker; releases the marker even on failure. */
+    public static function refresh_cache(): void
+    {
+        try { self::claims(); } finally { @rmdir(Config::cache_dir() . '/dibs-live-refresh'); }
+    }
+
     /** @return array<string, mixed>|null */
     public static function detail(?string $conversationId, ?int $fallbackTaskId): ?array
     {
