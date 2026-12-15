@@ -158,7 +158,7 @@ class DroppedService
     }
 
     /** True when the conversation holds a live claim, false when it holds none, null when the check cannot say. */
-    private static function claims_held(string $command, string $conversationId): ?bool
+    public static function claims_held(string $command, string $conversationId): ?bool
     {
         $result = ProcessRunner::run_process(['timeout', '-k', '5', self::CLAIMS_TIMEOUT_SECONDS, 'sh', '-c', $command . ' "$1"', 'sh', $conversationId]);
         $shape = json_decode($result['stdout']);
