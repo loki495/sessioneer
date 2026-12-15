@@ -173,7 +173,10 @@ final class InboxService
 
         $row['inbox']['blocks'] = $waiters;
 
-        return $detail + ['record' => $row['record'], 'seen' => $row['seen'], 'inbox' => $row['inbox']];
+        $task = $row['record']['task']['value'] ?? null;
+        $taskId = is_numeric($task) && (int)$task > 0 ? (int)$task : null;
+        return $detail + ['record' => $row['record'], 'seen' => $row['seen'], 'inbox' => $row['inbox'],
+            'dibs' => DibsLookupService::detail(is_string($detail['agent_session_id'] ?? null) ? $detail['agent_session_id'] : null, $taskId)];
     }
 
     /**
