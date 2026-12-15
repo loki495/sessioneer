@@ -206,3 +206,4 @@ test_git_facts_service.php 1
 test_project_status_dibs.php 4
 test_project_status_classifier.php 3
 test_project_status_git.php 4
+test_project_status_sessions.php 3

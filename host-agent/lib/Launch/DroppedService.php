@@ -24,7 +24,6 @@ use HostAgent\Stores\SidecarStore;
 class DroppedService
 {
     private const DROPPED_TIMEOUT_SECONDS = '30';
-    private const CLAIMS_TIMEOUT_SECONDS = '15';
     private const RESUMABLE_AGENTS = ['claude', 'codex', 'opencode'];
 
     /**
@@ -80,7 +79,7 @@ class DroppedService
         $items = [];
 
         foreach ($candidates as $item) {
-            $held = self::claims_held($claimsCmd, (string)$item['conversation_id']);
+            $held = ClaimIdentity::claims_held($claimsCmd, (string)$item['conversation_id']);
 
             if ($held === null) {
                 return self::refuse('The claims check (SESSIONEER_CLAIMS_CMD) failed, so no dropped work is listed');
@@ -140,17 +139,15 @@ class DroppedService
      */
     public static function parse(array $row): array
     {
-        $agentName = (string)$row['agentName'];
-        $parts = explode(':', $agentName);
-        $id = count($parts) >= 3 ? end($parts) : '';
+        $identity = ClaimIdentity::parse((string)$row['agentName']);
 
         return [
             'task_id' => $row['issueId'],
             'title' => is_string($row['title'] ?? null) ? $row['title'] : '',
             'how' => is_string($row['how'] ?? null) ? $row['how'] : '',
             'temporary' => ($row['temporary'] ?? false) === true,
-            'agent' => $parts[0],
-            'conversation_id' => preg_match('/^[A-Za-z0-9_.-]+$/', (string)$id) === 1 ? $id : null,
+            'agent' => $identity['agent'],
+            'conversation_id' => $identity['conversation_id'],
             'last_seen_at' => $row['lastSeenAt'] ?? null,
             'ended_at' => $row['endedAt'] ?? null,
             'paths' => is_array($row['paths'] ?? null) ? array_values(array_filter($row['paths'], 'is_string')) : [],
@@ -160,17 +157,7 @@ class DroppedService
     /** True when the conversation holds a live claim, false when it holds none, null when the check cannot say. */
     public static function claims_held(string $command, string $conversationId): ?bool
     {
-        $result = ProcessRunner::run_process(['timeout', '-k', '5', self::CLAIMS_TIMEOUT_SECONDS, 'sh', '-c', $command . ' "$1"', 'sh', $conversationId]);
-        $shape = json_decode($result['stdout']);
-        $decoded = json_decode($result['stdout'], true);
-
-        if ($result['exit'] !== 0 || !is_array($decoded)) {
-            return null;
-        }
-
-        $claims = is_array($shape) ? $decoded : (is_object($shape) && is_array($shape->claims ?? null) ? $decoded['claims'] : null);
-
-        return is_array($claims) ? $claims !== [] : null;
+        return ClaimIdentity::claims_held($command, $conversationId);
     }
 
     /**
