@@ -818,6 +818,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'launch_resume_packet':
             return \HostAgent\Launch\ResumePacketService::packet($request);
 
+        case 'launch_adopt':
+            return \HostAgent\Launch\AdoptService::adopt($request);
+
         case 'launch_kill':
             return LaunchService::kill($request);
 

@@ -60,6 +60,7 @@ function usage(): string
       Replace a session: sessioneer --replaces SOURCE [--session RECEIVER] [--json]
       Dropped work:      sessioneer --dropped [--json]
       Resume a step:     sessioneer --resume-packet ID [--json]  |  sessioneer --resume-packet ID --launch [--model M] [--effort E] [--profile P] [--mode MODE] [--workdir DIR]
+      Manage a plan:     sessioneer --adopt ID [--dry-run] [--force] [--json] [--model M] [--effort E] [--profile P] [--mode MODE] [--workdir DIR]
       Away and back:     sessioneer --away [NOTE] [--for DURATION | --until TIME] [--json]  |  sessioneer --back [--json]
       Digest:            sessioneer --digest [--since TIME] [--json]
       Tell the parent:   sessioneer --child-report blocked|turn_end [--detail TEXT]
@@ -183,6 +184,13 @@ function usage(): string
                         starts a headless Claude session bound to the step with that prompt.
       --launch          with --resume-packet: start the session (--model, --effort, --profile, --mode,
                         --workdir apply only then)
+      --adopt ID        start a manager session for Dibs plan ID (needs SESSIONEER_STEP_CMD,
+                        SESSIONEER_LIVE_CLAIMS_CMD, SESSIONEER_DROPPED_CMD and SESSIONEER_CLAIMS_CMD):
+                        the plan prompt, a board of each step (done, live, lapsed, blocked,
+                        unclaimed) and the manager rules, bound to the plan and tagged
+                        orchestrator and project NAME. Takes no prompt; --dry-run prints the prompt
+                        without starting anything, --force adopts a plan that has a live claim,
+                        --model, --effort, --profile, --mode and --workdir shape the session.
       --resets          list each agent profile's stored quota reset time (unknown when none).
                         Read-only.
       --schedule-reset AGENT[:PROFILE]
@@ -222,7 +230,7 @@ function usage(): string
                         holds a claim and the source is idle and claim-free. --agent,
                         --model, --effort, --profile, --workdir and --set-name shape it.
       --prompt TEXT     with --rotate, a self-contained prompt (at most 8000 characters)
-      --dry-run         with --rotate, print the prompt and receiver without starting it
+      --dry-run         with --rotate or --adopt, print the prompt (and receiver) without starting it
       --offer           post an offer to rotate the calling session, for the dashboard,
                         from --handoff, --plan or a PROMPT of at most 8000 characters
       --clear           with --offer, dismiss the calling session's live offer
@@ -438,7 +446,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -519,7 +527,7 @@ if (isset($opts['task']) || in_array('--task', $argv, true)) {
     foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'resets', 'child-report'] as $flag) {
         if (isset($opts[$flag])) fail("--task does not apply to --{$flag}");
     }
-    foreach (['list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped', 'resume-packet'] as $flag) {
+    foreach (['list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped', 'resume-packet', 'adopt'] as $flag) {
         if (isset($opts[$flag])) fail('--task only applies to launching or resuming a session');
     }
     $agent = $opts['agent'] ?? 'claude';
@@ -599,6 +607,47 @@ if ($packetId !== null || in_array('--resume-packet', $argv, true)) {
         echo 'started ', $plain((string)($reply['name'] ?? '')), "\n";
     } else {
         echo $plain((string)($reply['packet'] ?? '')), "\n";
+    }
+
+    exit($ok ? 0 : 1);
+}
+
+$adoptId = $opts['adopt'] ?? null;
+
+if ($adoptId !== null || in_array('--adopt', $argv, true)) {
+    if (!is_string($adoptId) || !preg_match('/\A[1-9][0-9]{0,9}\z/', $adoptId)) fail('--adopt must be a Dibs id, digits only');
+    if ($prompt !== '') fail('--adopt takes no prompt');
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, ['adopt', 'json', 'dry-run', 'force', 'model', 'effort', 'profile', 'mode', 'workdir'], true)) fail("--{$given} does not apply to --adopt");
+    }
+
+    $reply = AgentClient::agent_call(array_filter([
+        'action' => 'launch_adopt',
+        'plan_id' => $adoptId,
+        'dry_run' => isset($opts['dry-run']) ? true : null,
+        'force' => isset($opts['force']) ? true : null,
+        'model' => $opt('model'),
+        'effort' => $opt('effort'),
+        'profile' => $opt('profile'),
+        'starting_mode' => $opt('mode'),
+        'workdir' => $workdir,
+        'from' => $self,
+    ], static fn (mixed $value): bool => $value !== null));
+    $ok = ($reply['ok'] ?? false) === true;
+    $plain = static fn (string $value): string => preg_replace('/[\x00-\x08\x0b-\x1f\x7f\x{80}-\x{9f}]/u', '', $value) ?? '';
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif (!$ok) {
+        fwrite(STDERR, 'sessioneer: ' . $plain((string)($reply['message'] ?? 'adopt failed')) . "\n");
+    } elseif (isset($opts['dry-run'])) {
+        echo $plain((string)($reply['prompt'] ?? '')), "\n";
+    } else {
+        echo 'started ', $plain((string)($reply['name'] ?? '')), "\n";
+
+        if (isset($reply['tags_error'])) {
+            fwrite(STDERR, 'sessioneer: tag not added: ' . $plain((string)$reply['tags_error']) . "\n");
+        }
     }
 
     exit($ok ? 0 : 1);

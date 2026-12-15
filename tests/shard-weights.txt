@@ -200,4 +200,7 @@ test_cli_dropped.php 5
 test_resume_packet_service.php 10
 test_resume_packet_launch.php 12
 test_cli_resume_packet.php 8
+test_adopt_service.php 20
+test_adopt_launch.php 15
+test_cli_adopt.php 10
 test_git_facts_service.php 1
