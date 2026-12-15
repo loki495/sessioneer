@@ -191,6 +191,11 @@ class SqliteDb
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS project_status_cache (
+                cache_key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                fetched_at REAL NOT NULL
+            );
             SQL;
     }
 

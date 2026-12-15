@@ -48,6 +48,8 @@ The `asks` field holds a Codex conversation's open questions as a JSON list of a
 **`session_offers`** - at most one live offer per session: the decision it was posted with (`origin` says whether a hook or the agent posted it), the handoff or plan id, the prompt, and `created_at`, `expires_at` (24 hours), `dismissed_at` and `launched_at`. The dashboard's list and session detail read it to draw the flow band, and `--next --post` and `--offer` write it. A `reservation` token identifies a dispatch attempt: a failed send or a failed launch with no receiver identity releases only that reservation, preserving its payload and expiry for retry without changing a replacement offer. A failed fresh launch that names an existing receiver keeps the offer consumed to prevent a duplicate. Used, dismissed and expired rows remain as tombstones so repeated stale taps are refused; an explicit continuation preparation can remove a dismissed or expired row only if it was never launched or reserved. Continuation receiver launches atomically reserve only the selected handoff and plan; a changed or missing offer is refused without consuming its replacement; an explicit clear or a new post removes or replaces them. A live agent-posted offer is not replaced by a hook-posted one.
 
 
+**`project_status_cache`** - one row per key (`cache_key`, `value_json`, `fetched_at`): the assembled Project status page (`ProjectStatusCacheStore`), served for `PROJECT_STATUS_CACHE_TTL_SECONDS` and then refreshed in the background ([socket](socket.md#project-status-actions)).
+
 The four `parent_notify_*` tables belong to automatic parent notices ([Peer messaging](cli.md#automatic-notices-to-the-parent)); `ParentNotifyStore::db()` creates them.
 
 | Table | Columns | Meaning |

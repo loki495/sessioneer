@@ -493,6 +493,14 @@ function sessioneer_dispatch_action(array $request): array
         case 'quick_prompt_dispose':
             return (new \HostAgent\Services\QuickPromptService())->dispose($request);
 
+        case 'project_status':
+            return (new \HostAgent\Services\ProjectStatus\ProjectStatusService())->status();
+
+        case 'project_timeline':
+            return is_string($request['project'] ?? null)
+                ? (new \HostAgent\Services\ProjectStatus\ProjectStatusService())->timeline($request['project'])
+                : ['ok' => false, 'message' => 'Unknown project'];
+
         case 'away_set':
             return \HostAgent\Services\AwayActionService::away_set($request);
 

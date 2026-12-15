@@ -207,3 +207,5 @@ test_project_status_dibs.php 4
 test_project_status_classifier.php 3
 test_project_status_git.php 4
 test_project_status_sessions.php 3
+test_project_status_service.php 3
+test_project_status_actions.php 2
