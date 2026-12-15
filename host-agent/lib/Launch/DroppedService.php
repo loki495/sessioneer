@@ -104,7 +104,7 @@ class DroppedService
     }
 
     /** @return list<array<string, mixed>>|null */
-    private static function dropped_items(string $command): ?array
+    public static function dropped_items(string $command): ?array
     {
         $result = ProcessRunner::run_process(['timeout', '-k', '5', self::DROPPED_TIMEOUT_SECONDS, 'sh', '-c', $command]);
 
@@ -138,7 +138,7 @@ class DroppedService
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */
-    private static function parse(array $row): array
+    public static function parse(array $row): array
     {
         $agentName = (string)$row['agentName'];
         $parts = explode(':', $agentName);

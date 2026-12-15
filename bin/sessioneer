@@ -59,6 +59,7 @@ function usage(): string
       Waiting on others: sessioneer --waiting-on SESSION[,SESSION] | none [--session TARGET] [--json]
       Replace a session: sessioneer --replaces SOURCE [--session RECEIVER] [--json]
       Dropped work:      sessioneer --dropped [--json]
+      Resume a step:     sessioneer --resume-packet ID [--json]  |  sessioneer --resume-packet ID --launch [--model M] [--effort E] [--profile P] [--mode MODE] [--workdir DIR]
       Away and back:     sessioneer --away [NOTE] [--for DURATION | --until TIME] [--json]  |  sessioneer --back [--json]
       Digest:            sessioneer --digest [--since TIME] [--json]
       Tell the parent:   sessioneer --child-report blocked|turn_end [--detail TEXT]
@@ -176,6 +177,12 @@ function usage(): string
                         hold no Dibs claim; never forced, one result line per child
       --dropped         list Dibs tasks that were started and left (needs SESSIONEER_DROPPED_CMD), with
                         workdir, git state and a resume command. Read-only; with --json prints the host reply.
+      --resume-packet ID
+                        print the one prompt that picks up dropped Dibs step ID (needs SESSIONEER_STEP_CMD):
+                        step contract, latest checkpoint, live git facts. Read-only; with --launch it
+                        starts a headless Claude session bound to the step with that prompt.
+      --launch          with --resume-packet: start the session (--model, --effort, --profile, --mode,
+                        --workdir apply only then)
       --resets          list each agent profile's stored quota reset time (unknown when none).
                         Read-only.
       --schedule-reset AGENT[:PROFILE]
@@ -431,7 +438,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -512,7 +519,7 @@ if (isset($opts['task']) || in_array('--task', $argv, true)) {
     foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'resets', 'child-report'] as $flag) {
         if (isset($opts[$flag])) fail("--task does not apply to --{$flag}");
     }
-    foreach (['list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped'] as $flag) {
+    foreach (['list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped', 'resume-packet'] as $flag) {
         if (isset($opts[$flag])) fail('--task only applies to launching or resuming a session');
     }
     $agent = $opts['agent'] ?? 'claude';
@@ -552,6 +559,52 @@ if (getenv('SESSIONEER_AGENT_SOCKET') === false || getenv('SESSIONEER_AGENT_SOCK
 
 // A Codex session carries no SESSIONEER_SELF; its thread id is its session name.
 $self = getenv('SESSIONEER_SELF') ?: getenv('CODEX_THREAD_ID') ?: null;
+
+$packetId = $opts['resume-packet'] ?? null;
+
+if ($packetId !== null || in_array('--resume-packet', $argv, true)) {
+    if (!is_string($packetId) || !preg_match('/\A[1-9][0-9]{0,9}\z/', $packetId)) fail('--resume-packet must be a Dibs id, digits only');
+    if ($prompt !== '') fail('--resume-packet takes no prompt');
+    $launchOptions = ['model', 'effort', 'profile', 'mode', 'workdir'];
+    $allowed = isset($opts['launch']) ? ['resume-packet', 'json', 'launch', ...$launchOptions] : ['resume-packet', 'json'];
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, $allowed, true)) fail("--{$given} does not apply to --resume-packet" . (in_array($given, $launchOptions, true) ? ' without --launch' : ''));
+    }
+
+    $launch = isset($opts['launch']);
+    $packetWorkdir = $launch ? $opt('workdir') : null;
+    if ($packetWorkdir !== null && $packetWorkdir[0] !== '/') {
+        $packetWorkdir = realpath($packetWorkdir) ?: $packetWorkdir;
+    }
+
+    $reply = AgentClient::agent_call(array_filter([
+        'action' => 'launch_resume_packet',
+        'step_id' => $packetId,
+        'launch' => $launch ?: null,
+        'model' => $launch ? $opt('model') : null,
+        'effort' => $launch ? $opt('effort') : null,
+        'profile' => $launch ? $opt('profile') : null,
+        'starting_mode' => $launch ? $opt('mode') : null,
+        'workdir' => $packetWorkdir,
+        'from' => $launch ? $self : null,
+    ], static fn (mixed $value): bool => $value !== null));
+    $ok = ($reply['ok'] ?? false) === true;
+    $plain = static fn (string $value): string => preg_replace('/[\x00-\x08\x0b-\x1f\x7f\x{80}-\x{9f}]/u', '', $value) ?? '';
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif (!$ok) {
+        fwrite(STDERR, 'sessioneer: ' . $plain((string)($reply['message'] ?? 'resume packet failed')) . "\n");
+    } elseif ($launch) {
+        echo 'started ', $plain((string)($reply['name'] ?? '')), "\n";
+    } else {
+        echo $plain((string)($reply['packet'] ?? '')), "\n";
+    }
+
+    exit($ok ? 0 : 1);
+}
+
+if (isset($opts['launch'])) fail('--launch only applies to --resume-packet');
 
 $tagValues = [];
 try {
