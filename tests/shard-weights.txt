@@ -196,3 +196,7 @@ test_ask_dismiss.php 12
 test_ui_session_asks_browser.php 60
 test_dropped_service.php 35
 test_cli_dropped.php 5
+test_resume_packet_service.php 10
+test_resume_packet_launch.php 12
+test_cli_resume_packet.php 8
+test_git_facts_service.php 1
