@@ -211,3 +211,7 @@ test_project_status_service.php 3
 test_project_status_actions.php 2
 test_ui_project_status.php 5
 test_ui_project_status_browser.php 14
+test_cli_task_binding.php 5
+test_task_binding_agents.php 5
+test_task_binding_launch.php 5
+test_project_status_map.php 2
