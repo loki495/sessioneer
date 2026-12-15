@@ -25,6 +25,7 @@
 
   var state = {
     filter: 'all',
+    cardOpen: {},
     pollMs: parseInt(load('v2-poll', '3000'), 10) || 3000,
     showWorkers: load('v2-show-workers', '0') === '1',
     hideIdle: load('v2-hide-idle', '0') === '1',
@@ -389,6 +390,17 @@
     applyFilters();
   }
 
+  function applyCardOpen(card) {
+    var on = !!state.cardOpen[card.getAttribute('data-session')];
+    card.classList.toggle('is-open', on);
+    var t = card.querySelector('[data-act="toggle-more"]');
+    if (t) {
+      t.setAttribute('aria-expanded', on ? 'true' : 'false');
+      t.setAttribute('aria-label', on ? 'Hide details' : 'Show details');
+      t.innerHTML = on ? 'Details &#9652;' : 'Details &#9662;';
+    }
+  }
+
   function applyFilters() {
     var visible = 0;
     var agentChoice = filterGroups.dashboard.agent.value;
@@ -396,6 +408,7 @@
     var query = /** @type {HTMLInputElement} */ (document.getElementById('ui-session-filter')).value.trim().toLowerCase();
     var view = currentView();
     $all('#ui-cards .ui-card[data-session]').forEach(function (card) {
+      applyCardOpen(card);
       var status = card.getAttribute('data-status');
       var selectedTag = document.getElementById('ui-tag-filter').value;
       var idle = view === 'list' ? status === 'idle' : card.getAttribute('data-bucket') === 'idle';
@@ -609,6 +622,11 @@
     switch (el.getAttribute('data-act')) {
       case 'focus':
         setFocus({ key: el.getAttribute('data-project'), label: card.getAttribute('data-project-label') });
+        break;
+      case 'toggle-more':
+        state.cardOpen[name] = !state.cardOpen[name];
+        if (!state.cardOpen[name]) { delete state.cardOpen[name]; }
+        applyCardOpen(card);
         break;
       case 'focus-clear':
         setFocus(null);

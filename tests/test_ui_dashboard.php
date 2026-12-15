@@ -165,8 +165,8 @@ try {
     // --- the flow band on a card, from the stored overlay; the full contract is in test_flow_band.php ---
     require_once dirname(__DIR__) . '/vendor/autoload.php';
     $flowRow = ['name' => 'c1', 'agent' => 'claude', 'runtime' => 'headless', 'status' => 'idle', 'activity' => time() - 7200, 'flow' => ['state' => 'ROTATE', 'why' => 'cache is cold', 'trigger' => 'cold_cache', 'close_call' => false, 'receiver' => null, 'reset_at' => null, 'needs_approval' => false, 'warnings' => []]];
-    assert_contains('data-flow-host', \App\Views\UiView::card_html($flowRow, 'x'), 'card: a ROTATE overlay renders the flow band');
-    assert_true(!str_contains(\App\Views\UiView::card_html(array_diff_key($flowRow, ['flow' => 1]), 'x'), 'data-flow-host'), 'card: no overlay, no band (the card never decides by itself)');
+    assert_contains('data-flow-chip', \App\Views\UiView::card_html($flowRow, 'x'), 'card: a ROTATE overlay renders the rotate chip');
+    assert_true(!str_contains(\App\Views\UiView::card_html(array_diff_key($flowRow, ['flow' => 1]), 'x'), 'data-flow-chip'), 'card: no overlay, no band (the card never decides by itself)');
     assert_true(!str_contains($body, 'data-advise'), 'GET /: no advice markup any more');
     assert_contains('ui-flow.js', $body, 'GET /: loads the flow script');
     assert_true(!str_contains($body, 'ui-advise.js'), 'GET /: the advice script is not loaded');

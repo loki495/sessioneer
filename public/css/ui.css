@@ -767,3 +767,9 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 #ui-dropped .ui-dropped-path { font-family: var(--mono); font-size: 0.76rem; }
 #ui-dropped .ui-card-actions { align-items: flex-start; }
 #ui-dropped .ui-btn { min-height: 32px; }
+
+/* Card details: everything under the chips folds away until the Details chip is tapped. */
+.ui-card-more { display: flex; flex-direction: column; gap: 6px; }
+.ui-card:not(.is-open) .ui-card-more { display: none; }
+.ui-more-toggle { cursor: pointer; border: 0; font: inherit; position: relative; z-index: 1; }
+#ui-panel-sessions .ui-card .ui-chips:not(.ui-facts) > .ui-more-toggle { display: inline-flex; }

@@ -594,6 +594,8 @@ try {
         $set();
         ms_open($page, $base);
         ms_select_mode($page);
+        // The folder line sits under the collapsed details; open them without going through a tap.
+        ms_eval($page, 'window.__ms.card("a-idle").classList.add("is-open")');
         $spots = [
             ['a-idle', '.ui-title', 'the title link'],
             ['a-idle', '.ui-path', 'the folder line'],
