@@ -21,6 +21,7 @@ details sheet.
 | Templates | `src/partials/ui/` |
 | Design tokens and the dashboard's styling | `public/css/ui.css` (hand-written, no build step) |
 | Session page styling | `public/css/ui-session.css` (uses the same tokens) |
+| Project status page (`/project-status`, `/project-status-data`, `/project-timeline`) | `UiController::projectStatus()`, `projectStatusData()`, `projectTimeline()`; `UiView::project_status_page()`, `project_status_html()`, `project_timeline_html()`; `src/partials/ui/project-status*.php`, `project-card.php`, `project-timeline.php`; `public/css/ui-project-status.css`; `public/js/ui-project-status.js` (plain ES5) |
 | Dashboard behaviour (tabs, filters, polling, actions) | `public/js/ui.js` (plain ES5) |
 | Session-flow band (rotation and wait decisions) | `public/js/ui-flow.js` (plain ES5, mounts on `[data-flow-host]`) |
 | Session page behaviour | `public/js/ui-session.js` (transcript, polling, prompts, footer; `public/js/ui-prompt.js` draws prompts and collects their answers, shared with the answer round) and `public/js/ui-session-sheets.js` (controls, details, files, search, viewers) |
@@ -686,6 +687,48 @@ Rows carry `launched_by` and `waiting_on` (see docs/cli.md, "Hierarchy fields").
 ### Quota tint
 
 A row whose `quota_exhausted` is exactly `true` (docs/cli.md, "Quota field") gets a dim red background so you can see which sessions cannot work until a reset. The dashboard card carries class `ui-quota-out` and `data-quota="out"`; the sessions popup row (`.sess-srow`) carries the same. `false`, `null` and a missing field render plain. Text keeps 4.5:1 contrast on the tint (3:1 for the blocked status bar), the status dot and star are no worse than on a healthy card, and the current popup row keeps its inset outline. The tint changes the background only: borders, outlines, the status bar and the nesting accent stay as on an untinted row. The quota reading behind it is cached for 30 seconds (docs/cli.md, "Quota field"), so polls do not pay the roughly 0.5 s cost of reading it.
+
+## Project status page (`/project-status`)
+
+A read-only page that answers "what is the state of each project" from the host agent's `project_status` action
+([socket](socket.md#project-status-actions)); it is a different thing from the dashboard's **Projects** view, which groups
+sessions into lanes. It opens from the **Project status** link at the top of the dashboard's Status tab, and the back
+arrow returns to the dashboard. `GET /project-status?embed=1` is the variant for the wide layout's pane: the back link is
+hidden and a session link posts the same `open` message to the shell that the session page uses (the shell itself does not
+load this page on its own; the pane only ever shows a session or an archived transcript).
+
+The page is rendered on the server and is never built from a model call. From top to bottom:
+
+- **Updated N min ago**, with `· refreshing…` when the host agent returned a stale cached page. While that note is shown the
+  page fetches `/project-status-data` (the same body as JSON, `{ok, stale, html}`) every 6 seconds, at most 5 times, and swaps
+  the body in; **Refresh** does the same once. Folds the reader had open stay open across a swap.
+- **Stale (n)**: the cross-project stale list, above the cards. Each row has the kind (dropped task, untouched task,
+  uncommitted changes, unpushed commits, unmerged branch, idle worktree), a link to the project's card, the age in days, what
+  it is (task id and title, or branch and path) and the host's reason. The oldest come first. With nothing stale it says so.
+- One **card per project**: the five counts (done, in progress, planned, bugs, requests), the newest plan's progress bar, the
+  next-up task with its handoff line, the in-flight claims (a task whose claim has no live session carries a **dropped**
+  badge, one with a session links to it), the bug and request lists, and the git section per repository (branch, uncommitted
+  and unpushed counts or **clean**, the last five commits, branches not merged into the default branch with their age,
+  and sibling worktrees). Git, and Bugs when there are any, start open; the rest are folds. A group with no mapped repository has no git
+  section and no timeline and carries a **no repo** chip.
+- **7-day timeline**: a fold on every mapped card. The first time it opens it fetches `/project-timeline?project=<key>`
+  (a JSON `{ok, html}` or `{ok: false, message}`) and shows seven UTC days, today first, each with the tasks closed, the
+  commits and the sessions that were active. Opening it again does not fetch again; a failed load shows the reason and a
+  later open retries.
+
+States. **Populated** is the above. **Degraded**: a card whose source failed carries a **degraded** chip and a banner with
+the host's message (for example that closed-task counts need `SESSIONEER_PROJECTS_SUMMARY_CMD`, or that a plan could not be
+read); a count the host could not read is a dash, never a zero, and a repository that could not be read says so on its
+own row. A timeline source that failed is announced inside the timeline in the same way. **Empty**: no card is drawn and the
+page says how to add a project. **Failed**: when the host answers `ok: false` (Dibs unreadable) or cannot be reached, the
+page shows only an unavailable banner with the message, with no counts and no stale list.
+
+Layout: one column up to 759px, two columns from 760px and three from 1500px, with no horizontal scroll at 390px,
+1100px or wider (every agent string wraps). Every string from the host agent is HTML-escaped. The page goes through the
+service worker like any other page, so the last copy is available offline. Tests: `tests/test_ui_project_status.php`
+(the page, its states, escaping and both JSON endpoints against a fake host agent) and
+`tests/test_ui_project_status_browser.php` (the layout at 390, 1100 and 1600px, the timeline, Refresh, polling and the
+embed variant in Chrome; set `PS_SCREENSHOT_DIR` to a directory to write a screenshot per width).
 
 ## Offline reading
 

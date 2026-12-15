@@ -389,6 +389,105 @@ class UiView extends View
         return self::render('ui/wake-list', ['rowsHtml' => $rows, 'truncated' => $truncated]);
     }
 
+    private const STALE_KINDS = [
+        'dropped_task' => 'Dropped task',
+        'untouched_task' => 'Untouched task',
+        'uncommitted' => 'Uncommitted changes',
+        'unpushed' => 'Unpushed commits',
+        'unmerged_branch' => 'Unmerged branch',
+        'idle_worktree' => 'Idle worktree',
+    ];
+
+    private const COUNT_LABELS = ['done' => 'Done', 'in_progress' => 'In progress', 'planned' => 'Planned', 'bugs' => 'Bugs', 'requests' => 'Requests'];
+
+    /** @param array<string, mixed> $data result (the host agent's project_status reply) and embed */
+    public static function project_status_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : [];
+
+        return self::render('ui/project-status', [
+            'embed' => !empty($data['embed']),
+            'stale' => ($result['cache']['stale'] ?? false) === true,
+            'bodyHtml' => self::project_status_html($result),
+        ]);
+    }
+
+    /**
+     * The page body: a failure banner, or the stale list above one card per project. A failed page carries no counts,
+     * and a count the host could not read stays an unknown dash, never a zero.
+     *
+     * @param array<string, mixed> $result the host agent's project_status reply
+     */
+    public static function project_status_html(array $result): string
+    {
+        if (($result['ok'] ?? false) !== true) {
+            return self::render('ui/project-status-body', [
+                'failed' => true,
+                'message' => (string)($result['message'] ?? 'The host agent did not answer'),
+                'cardsHtml' => '',
+                'staleItems' => [],
+                'updated' => null,
+                'stale' => false,
+            ]);
+        }
+
+        $projects = array_values(array_filter(is_array($result['projects'] ?? null) ? $result['projects'] : [], 'is_array'));
+        $labels = [];
+        $cardsHtml = '';
+
+        foreach ($projects as $card) {
+            $labels[(string)($card['key'] ?? '')] = (string)($card['label'] ?? $card['key'] ?? '');
+            $cardsHtml .= self::render('ui/project-card', [
+                'card' => $card,
+                'anchor' => self::project_anchor((string)($card['key'] ?? '')),
+                'countLabels' => self::COUNT_LABELS,
+            ]);
+        }
+
+        $staleItems = [];
+
+        foreach (is_array($result['stale_items'] ?? null) ? $result['stale_items'] : [] as $item) {
+            if (is_array($item)) {
+                $key = (string)($item['project'] ?? '');
+                $staleItems[] = $item + ['kind_label' => self::STALE_KINDS[(string)($item['kind'] ?? '')] ?? 'Stale', 'project_label' => $labels[$key] ?? $key, 'anchor' => self::project_anchor($key)];
+            }
+        }
+
+        $at = is_string($result['generated_at'] ?? null) ? strtotime($result['generated_at']) : false;
+
+        return self::render('ui/project-status-body', [
+            'failed' => false,
+            'message' => '',
+            'cardsHtml' => $cardsHtml,
+            'staleItems' => $staleItems,
+            'updated' => $at === false ? null : self::relative_time($at),
+            'stale' => ($result['cache']['stale'] ?? false) === true,
+        ]);
+    }
+
+    /**
+     * One project's timeline, newest day first, each source named in `degraded` explained instead of shown as an empty day.
+     *
+     * @param array<string, mixed> $result the host agent's project_timeline reply
+     */
+    public static function project_timeline_html(array $result): string
+    {
+        $days = array_reverse(array_values(array_filter(is_array($result['days'] ?? null) ? $result['days'] : [], 'is_array')));
+        $degraded = [];
+
+        foreach (is_array($result['degraded'] ?? null) ? $result['degraded'] : [] as $source => $message) {
+            $degraded[(string)$source] = (string)$message;
+        }
+
+        return self::render('ui/project-timeline', ['days' => $days, 'degraded' => $degraded]);
+    }
+
+    /** An element id for a project key; the key is operator config but still reaches an attribute, so it is reduced to id-safe characters. */
+    private static function project_anchor(string $key): string
+    {
+        return 'ps-' . preg_replace('/[^A-Za-z0-9_-]/', '-', $key);
+    }
+
     /**
      * The health checks, grouped by their section, for the dashboard's Health
      * fold. Rendered on demand by GET /status.php so a ~0.5 s agent check does

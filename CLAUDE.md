@@ -575,7 +575,9 @@ pending prompt and waiting-on sessions at read time. See docs/cli.md,
   `tests/test_ui_wide_layout_browser.php`, `tests/test_ui_dashboard.php`, `tests/test_ui_session.php`,
   `tests/test_ui_session_browser.php`, `tests/test_ui_session_agent.php`,
   `tests/test_session_effort_context_browser.php` and
-  `tests/test_opencode_question_page_browser.php` passing.
+  `tests/test_opencode_question_page_browser.php` passing. The Project status page (`/project-status`: `UiController::projectStatus()`,
+  `src/partials/ui/project-*.php`, `public/js/ui-project-status.js`, `public/css/ui-project-status.css`; docs/ui.md, "Project status page")
+  has `tests/test_ui_project_status.php` and `tests/test_ui_project_status_browser.php`.
 - **`public/js/*.js` is plain ES5** (`var`, `function`, no `const`/`let`,
   arrow functions, `Set`, or template literals) — no transpiler in this
   project, and mobile Safari compatibility has repeatedly been the reason
