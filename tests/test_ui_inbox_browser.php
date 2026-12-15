@@ -64,6 +64,8 @@ function iub_rows(int $now): array
 /** The visible, whitespace-collapsed text of one card. */
 function iub_card_text(array &$page, string $name): string
 {
+    cdp_evaluate($page, '(function () { var c = document.querySelector(".ui-card[data-session=" + JSON.stringify(' . json_encode($name) . ') + "]"); var t = c && c.querySelector("[data-act=toggle-more]"); if (t && !c.classList.contains("is-open")) { t.click(); } }())');
+
     return (string)ibb($page, 'window.__ib.cardText(' . json_encode($name) . ')');
 }
 

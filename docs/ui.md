@@ -184,24 +184,13 @@ the host agent's JSON result, and forwards to `tags_set`; `POST /action` with
 ## The session-flow band
 
 A session with a context or quota decision can show a band on its dashboard card. Reset-wait decisions can also
-show on the session page and in its details sheet; rotation actions are omitted there. The band draws a decision the host agent has already stored: the `flow` the `list` overlay attaches to
+show on the session page and in its details sheet; the rotation chip is card-only. The band draws a decision the host agent has already stored: the `flow` the `list` overlay attaches to
 an idle row whose cache is cold or whose context is at `CTX_GO_MAX` tokens or more, or the decision a live offer
 carries when the row has none. The overlay reads stored Claude and Codex context snapshots in a batch, so an idle row at the context threshold gets a band even while its cache is warm. Missing or malformed readings stay unknown; this list path does not read transcripts or query live managers for context. Nothing is sent to the host and no model runs until someone taps a button.
 
-A `ROTATE` decision offers:
-
-- **Start receiver**, only when the offer carries a handoff id, starts a fresh session from that handoff and
-  opens it.
-- **Hand off and start**, when there is no handoff id yet, and **Take over from transcript** both send one
-  `/rotate` turn to the idle source, which writes its own handoff and starts the receiver. The page stays on the
-  source, which is the session running that turn.
-- **Continue here** keeps the session where it is.
-- **Ask a small model**, only for a close call (a quota rotation whose reset is less than an hour away, with a
-  receiver that has room), asks that receiver's model whether to wait for the reset or rotate now. It is the only
-  button that calls a model, and it launches nothing by itself.
-- **Edit in form** opens the dashboard with its New Session sheet prefilled in `sessionStorage`: the receiver's
-  agent and account when the decision names one, otherwise the session's own, the session's folder, and the
-  offer's prompt when it has one. It starts nothing.
+A `ROTATE` decision draws one chip on the card ("Rotate: " and the reason) and no buttons; rotating is done in the session details Actions section,
+with `/rotate`, `sessioneer --next` or the New Session form. The host actions behind the old buttons
+(`flow_rotate`, `flow_rotate_request`, `flow_judge`) remain.
 
 `PARK` and `WAIT` offer **Wait for reset** (dismisses the offer) and, below it, one **Wait for reset: AGENT PROFILE, in 2 h 5 min**
 button per profile with a stored reset time. The page render asks the host for those times (`flow_resets`) only when
@@ -761,3 +750,10 @@ It talks to the real host agent, so actions are real. The Host allowlist accepts
 the bind address.
 
 The Details Actions section checks `flow_continuation` once when opened and recommends Rotate session or Take over in new session, with a reason. A live idle source with a readable empty claims list and a current handoff or plan recommends rotation; unavailable or unsafe facts recommend takeover. The check is read-only. Rotate posts `flow_continue_rotate`, which checks the source, claims and offer again before starting a receiver; an idle source without ready context or clear claims is asked to prepare rotation instead. Both choices remain available, including on archived conversations, where rotation is refused if the source is unavailable.
+
+## Collapsed card details
+
+A dashboard card shows its title row, its chips, the flow band, the fact chips (task, commit, tests), the wait line, More context and a blocked prompt. The session name, folder,
+status line, preview and "since you looked" lines sit under a **Details** chip and start collapsed. The
+open state is kept per session name in memory (`state.cardOpen`) and re-applied after every poll, so a refresh
+does not close a card you opened.
