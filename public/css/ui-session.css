@@ -213,6 +213,7 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 /* ---- sheets ---- */
 .sess-kv { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .sess-kv > div { min-width: 0; }
+.sess-kv > button { flex: none; white-space: nowrap; line-height: 1.2; }
 .sess-kv small { display: block; font-size: 0.72rem; color: var(--text-muted); }
 .sess-kv code { display: block; font-size: 0.78rem; overflow-wrap: anywhere; }
 .sess-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -334,6 +335,11 @@ body:has(dialog[open], .sess-viewer:not([hidden]), .sess-fullscreen:not([hidden]
 /* details sheet: one panel per topic */
 .sess-sec { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--accent-line); }
 .sess-sec[hidden] { display: none; }
+/* Long unbroken task and session text must not expand the details sheet sideways. */
+#sess-info .ui-sheet-body, #sess-info .sess-sec, #sess-info .ui-col { min-width: 0; }
+#sess-info .ui-sheet-body { overflow-wrap: anywhere; }
+#sess-info .sess-dibs { min-width: 0; }
+#sess-info .ui-sheet-head, #sess-info .sess-head-actions { flex-wrap: wrap; }
 .sess-srow-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0; }
 .sess-srow-chips .ui-chip { padding: 0 7px; font-size: 0.66rem; }
 .sess-srow-text small { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
