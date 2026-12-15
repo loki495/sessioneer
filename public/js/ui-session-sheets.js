@@ -191,6 +191,31 @@
     return '';
   }
 
+  function dibsInfo(d) {
+    var dibs = d.dibs;
+    if (!dibs || !dibs.issueId) { return ''; }
+    function taskLink(id, title) {
+      var label = 'task ' + id + (title ? ' · ' + title : '');
+      var template = dibs.taskUrlTemplate;
+      if (typeof template !== 'string' || !/^https?:\/\//i.test(template)) { return esc(label); }
+      return '<a class="ui-inline-link" target="_blank" rel="noopener noreferrer" href="' + esc(template.replace('{id}', String(id))) + '">' + esc(label) + '</a>';
+    }
+    function otherHolders(holders) {
+      var names = (holders || []).filter(function (holder) { return !holder.isCurrent; }).map(function (holder) {
+        return holder.session ? sessionLink(holder.session) : esc(holder.agentName);
+      });
+      return names.length ? ' · ' + names.join(', ') : '';
+    }
+    var html = '<div class="sess-dibs"><h3>Dibs</h3><p>' + taskLink(dibs.issueId, dibs.title) + (dibs.state ? ' · ' + esc(dibs.state) : '') + otherHolders(dibs.holders) + '</p>';
+    if (dibs.parent) { html += '<p>Plan: ' + taskLink(dibs.parent.id, dibs.parent.title) + otherHolders(dibs.parent.holders) + '</p>'; }
+    if (dibs.siblings && dibs.siblings.length) {
+      html += '<ul>' + dibs.siblings.map(function (step) {
+        return '<li>' + taskLink(step.id, step.title) + ' · ' + esc(step.state) + otherHolders(step.holders) + '</li>';
+      }).join('') + '</ul>';
+    }
+    return html + '</div>';
+  }
+
   var continuationToken = 0;
   var continuation = { action: 'takeover', why: 'Checking continuation options…' };
   var continuationBusy = false;
@@ -211,6 +236,7 @@
     var pct = d.context_used_percentage;
     html += kv('Context used', typeof pct === 'number' && isFinite(pct) ? Math.round(pct) + '%' : '', false);
     html += hierarchyInfo(d);
+    html += dibsInfo(d);
 
     body.innerHTML = html;
 
