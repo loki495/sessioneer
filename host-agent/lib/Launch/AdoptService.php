@@ -338,7 +338,7 @@ class AdoptService
                 $holds = false;
 
                 if ($conversation !== null) {
-                    $held[$conversation] ??= DroppedService::claims_held($claimsCommand, $conversation);
+                    $held[$conversation] ??= ClaimIdentity::claims_held($claimsCommand, $conversation);
 
                     if ($held[$conversation] === null) {
                         return 'The claims check (SESSIONEER_CLAIMS_CMD) failed, so the board cannot be built';

@@ -154,12 +154,6 @@ class DroppedService
         ];
     }
 
-    /** True when the conversation holds a live claim, false when it holds none, null when the check cannot say. */
-    public static function claims_held(string $command, string $conversationId): ?bool
-    {
-        return ClaimIdentity::claims_held($command, $conversationId);
-    }
-
     /**
      * @param array<string, mixed> $item
      * @return array<string, mixed>
