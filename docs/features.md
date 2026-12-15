@@ -506,6 +506,11 @@ deliberately narrow.
 - UI: the mobile-first web UI (`/`, `/session`, `/archived-session`; details, coverage and what is
   deferred in `docs/ui.md`). The old classic UI is gone (its URLs answer 404); the old `/v2` page
   URLs redirect to the plain ones.
+- Project status: `/project-status`, linked from the dashboard's Status tab, shows one card per project (counts of
+  done, in progress, planned, bugs and requests, plan progress, next up, in-flight claims with a dropped badge, git state,
+  and a 7-day timeline) under a cross-project stale list. It is classified on the host from Dibs and git with no model
+  call, served from a cache, and marks a card degraded, with the reason, when a source failed. Details in `docs/ui.md`,
+  "Project status page", and the actions in `docs/socket.md`.
 - Wide layout: from 1100px the session list is a sidebar and the open session or archived transcript shows
   beside it, Search, Archived and Status open over that pane, and `n` jumps to the next session waiting on a
   prompt. Details in `docs/ui.md`, "Wide layout".

@@ -293,6 +293,47 @@ class UiController extends Controller
         echo json_encode($out);
     }
 
+    /** The Project status page: one card per project plus the cross-project stale list, from the host agent's cached page. */
+    public function projectStatus(): void
+    {
+        AuthService::start_app_session();
+        AuthService::close_app_session();
+        // The page is a cached snapshot with its own "as of" line; a browser copy older than that would contradict it.
+        header('Cache-Control: private, no-cache');
+
+        echo UiView::project_status_page([
+            'result' => AgentClient::agent_call(['action' => 'project_status']),
+            'embed' => ($_GET['embed'] ?? '') === '1',
+        ]);
+    }
+
+    /** The same body as the page, as JSON: the page replaces itself with it while the host agent refreshes a stale cache. */
+    public function projectStatusData(): void
+    {
+        $this->start_readonly_json();
+
+        $result = AgentClient::agent_call(['action' => 'project_status']);
+
+        echo json_encode([
+            'ok' => ($result['ok'] ?? false) === true,
+            'stale' => ($result['cache']['stale'] ?? false) === true,
+            'html' => UiView::project_status_html($result),
+        ]);
+    }
+
+    /** One project's 7-day timeline as rendered markup; the key is only a lookup, the host agent decides what it names. */
+    public function projectTimeline(): void
+    {
+        $this->start_readonly_json();
+
+        $project = substr(trim((string)($_GET['project'] ?? '')), 0, 100);
+        $result = AgentClient::agent_call(['action' => 'project_timeline', 'project' => $project]);
+
+        echo json_encode(($result['ok'] ?? false) === true
+            ? ['ok' => true, 'html' => UiView::project_timeline_html($result)]
+            : ['ok' => false, 'message' => (string)($result['message'] ?? 'Unknown error')]);
+    }
+
     /** A valid at job number: ASCII digits, no leading zero. */
     private static function wake_job(mixed $value): ?int
     {

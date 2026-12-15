@@ -209,3 +209,5 @@ test_project_status_git.php 4
 test_project_status_sessions.php 3
 test_project_status_service.php 3
 test_project_status_actions.php 2
+test_ui_project_status.php 5
+test_ui_project_status_browser.php 14

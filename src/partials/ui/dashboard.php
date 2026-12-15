@@ -115,6 +115,11 @@
   </section>
 
   <section class="ui-panel" id="ui-panel-status" data-panel="status" hidden>
+    <a class="ui-card ui-card-flat ui-col" id="ui-project-status-link" href="/project-status">
+      <h2 class="ui-section-title">Project status</h2>
+      <span class="ui-muted ui-small">Per project: counts, bugs, requests, git state, dropped work and stale items.</span>
+    </a>
+
     <details class="ui-card ui-card-flat ui-col ui-fold" open>
       <summary class="ui-section-title">Usage</summary>
       <div id="ui-quota" class="ui-quota"><span class="ui-muted ui-small">Loading&hellip;</span></div>
