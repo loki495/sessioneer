@@ -21,6 +21,7 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 
 use HostAgent\Services\CodexWebSocketFrames;
 use HostAgent\Stores\SessionStatusStore;
+use HostAgent\Stores\SessionStateStore;
 use HostAgent\Stores\SqliteDb;
 
 $dir = sys_get_temp_dir() . '/sessioneer-test-codex-bridge-' . bin2hex(random_bytes(4));
@@ -40,6 +41,8 @@ function start_bridge(string $dir, string $name, array $extraEnv): array
     $env = array_merge(getenv(), [
         'CODEX_BRIDGE_SOCKET' => $socket,
         'SESSIONS_SQLITE_FILE' => $dir . '/status.sqlite',
+        'HOME_ROOT' => $dir . '/home',
+        'SESSIONEER_SELF' => '',
     ], $extraEnv);
     $process = proc_open(['php', dirname(__DIR__) . '/host-agent/codex_bridge.php'], [
         0 => ['file', '/dev/null', 'r'],
@@ -410,6 +413,106 @@ try {
     assert_equal('permission', pending_prompt($bridgeSocket, $E)['tool_name'] ?? null, 'and stays pending');
     $daemon->send(['id' => $secondInterrupt['id'] ?? 0, 'result' => (object)[]]);
     fclose($interruptClient);
+
+    // The bridge receives notifications without hooks; the rollout is the source of asks.
+    $rolloutDir = $dir . '/home/.codex/sessions/2026/12/14';
+    mkdir($rolloutDir, 0700, true);
+    $rollout = static function (string $thread, string $contents) use ($rolloutDir): void {
+        file_put_contents($rolloutDir . '/rollout-2026-12-14T00-00-00-' . $thread . '.jsonl', $contents);
+    };
+    $line = static fn(string $text): string => json_encode([
+        'timestamp' => '2026-12-14T00:00:00Z', 'type' => 'response_item',
+        'payload' => ['type' => 'message', 'role' => 'assistant', 'content' => [['type' => 'output_text', 'text' => $text]]],
+    ]) . "\n";
+    $sync = static function () use ($daemon): void {
+        static $id = 500;
+        $id++;
+        $daemon->send(['id' => $id, 'method' => 'unknown/sync', 'params' => []]);
+        assert_equal(-32601, $daemon->expect(reply_to($id), 1.0)['error']['code'] ?? null, 'the daemon processed preceding notifications');
+    };
+    $recordThread = 'thread-record';
+    $finalText = "[work 42 | Bridge goal | feature]\nDecided by default: use SQLite\nNow: reviewing\nWaiting on Andres: approval.";
+    $rollout($recordThread, $line('[ask db | Which database? | SQLite;Postgres]'));
+    $item = ['id' => 'message-final', 'type' => 'agentMessage', 'text' => $finalText];
+    $daemon->send(['method' => 'item/completed', 'params' => ['threadId' => $recordThread, 'turnId' => 'turn-record', 'item' => $item]]);
+    $sync();
+    assert_true(isset(SessionStateStore::read($recordThread)['asks']), 'item/completed exposes an ask before turn completion');
+    $daemon->send(['method' => 'turn/completed', 'params' => ['threadId' => $recordThread, 'turn' => ['id' => 'turn-record', 'status' => 'completed', 'items' => [$item]]]]);
+    assert_true(wait_until(static fn(): bool => (SessionStatusStore::read_status($recordThread)['status'] ?? null) === 'idle', 1.0), 'turn completion is processed');
+    $sync();
+    $record = SessionStateStore::read($recordThread);
+    assert_equal('Bridge goal', $record['goal']['value'] ?? null, 'turn completion records the final message goal');
+    assert_equal(42, $record['task']['value'] ?? null, 'turn completion records the task');
+    assert_equal('reviewing', $record['now']['value'] ?? null, 'turn completion records Now');
+    assert_equal('Waiting on Andres: approval.', $record['state']['value'] ?? null, 'turn completion records the final status');
+    assert_equal(['Decided by default: use SQLite'], $record['decided']['value'] ?? null, 'turn completion records decisions');
+    assert_equal('Which database?', $record['asks']['value'][0]['question'] ?? null, 'the rollout question is recorded');
+    assert_equal(['SQLite', 'Postgres'], $record['asks']['value'][0]['options'] ?? null, 'the rollout options are recorded');
+    assert_equal('open', $record['asks']['value'][0]['state'] ?? null, 'the rollout question is open');
+    $daemon->send(['method' => 'turn/started', 'params' => ['threadId' => $recordThread, 'turn' => ['id' => 'turn-record']]]);
+    assert_true(wait_until(static fn(): bool => (SessionStatusStore::read_status($recordThread)['status'] ?? null) === 'working', 1.0), 'replay starts');
+    $daemon->send(['method' => 'item/completed', 'params' => ['threadId' => $recordThread, 'turnId' => 'turn-record', 'item' => $item]]);
+    $daemon->send(['method' => 'turn/completed', 'params' => ['threadId' => $recordThread, 'turn' => ['id' => 'turn-record', 'status' => 'completed', 'items' => [$item]]]]);
+    assert_true(wait_until(static fn(): bool => (SessionStatusStore::read_status($recordThread)['status'] ?? null) === 'idle', 1.0), 'replay completes');
+    $sync();
+    assert_equal($record, SessionStateStore::read($recordThread), 'replaying notifications preserves values and timestamps');
+
+    // Some app-server completions omit items; the matching completed message supplies the final text.
+    $fallbackThread = 'thread-final-fallback';
+    $fallbackItem = ['id' => 'final', 'type' => 'agentMessage', 'text' => '[work 88 | Fallback goal | feature]'];
+    $daemon->send(['method' => 'turn/started', 'params' => ['threadId' => $fallbackThread, 'turn' => ['id' => 'turn-a']]]);
+    $daemon->send(['method' => 'item/completed', 'params' => ['threadId' => $fallbackThread, 'turnId' => 'turn-a', 'item' => $fallbackItem]]);
+    $daemon->send(['method' => 'turn/completed', 'params' => ['threadId' => $fallbackThread, 'turn' => ['id' => 'turn-a', 'status' => 'completed']]]);
+    $sync();
+    assert_equal('Fallback goal', SessionStateStore::read($fallbackThread)['goal']['value'] ?? null, 'completion without items records the matching completed agent message');
+    assert_equal(88, SessionStateStore::read($fallbackThread)['task']['value'] ?? null, 'fallback records the matching message task');
+
+    // A later empty turn must not reuse a previous turn's completed message.
+    SessionStateStore::merge($fallbackThread, ['goal' => 'Sentinel after first turn']);
+    $daemon->send(['method' => 'turn/started', 'params' => ['threadId' => $fallbackThread, 'turn' => ['id' => 'turn-b']]]);
+    $daemon->send(['method' => 'turn/completed', 'params' => ['threadId' => $fallbackThread, 'turn' => ['id' => 'turn-b', 'status' => 'completed']]]);
+    $sync();
+    assert_equal('Sentinel after first turn', SessionStateStore::read($fallbackThread)['goal']['value'] ?? null, 'a new turn without an agent message does not reuse the previous final text');
+
+    foreach (['different' => ['id' => 'turn-other', 'status' => 'completed'], 'missing' => ['status' => 'completed']] as $case => $completedTurn) {
+        $id = 'thread-turn-' . $case;
+        SessionStateStore::merge($id, ['goal' => 'Sentinel']);
+        $daemon->send(['method' => 'turn/started', 'params' => ['threadId' => $id, 'turn' => ['id' => 'turn-original']]]);
+        $daemon->send(['method' => 'item/completed', 'params' => ['threadId' => $id, 'turnId' => 'turn-original', 'item' => $fallbackItem]]);
+        $daemon->send(['method' => 'turn/completed', 'params' => ['threadId' => $id, 'turn' => $completedTurn]]);
+        $sync();
+        assert_equal('Sentinel', SessionStateStore::read($id)['goal']['value'] ?? null, "a completion with {$case} turn id cannot reuse the cached message");
+    }
+
+    foreach (['plain' => $line('Nothing to ask.'), 'malformed' => "garbage [ask x\n"] as $suffix => $contents) {
+        $id = 'thread-' . $suffix;
+        $rollout($id, $contents);
+        $daemon->send(['method' => 'item/completed', 'params' => ['threadId' => $id, 'turnId' => 'turn-empty', 'item' => ['id' => 'i', 'type' => 'agentMessage', 'text' => 'Done']]]);
+        $daemon->send(['method' => 'turn/completed', 'params' => ['threadId' => $id, 'turn' => ['id' => 'turn-empty', 'status' => 'completed', 'items' => []]]]);
+        assert_true(wait_until(static fn(): bool => (SessionStatusStore::read_status($id)['status'] ?? null) === 'idle', 1.0), "{$suffix} rollout completion is processed");
+        $sync();
+        assert_true(!isset(SessionStateStore::read($id)['asks']), "{$suffix} rollout creates no asks");
+    }
+
+    // A broken session-record table must not take down the protocol or status writer.
+    $db = new PDO('sqlite:' . $statusDb);
+    $db->exec('DROP TABLE session_state');
+    $db->exec('CREATE TABLE session_state (bogus TEXT)');
+    $rollout('thread-broken-record', $line('[ask broken | Still alive?]'));
+    $daemon->send(['method' => 'item/completed', 'params' => ['threadId' => 'thread-broken-record', 'turnId' => 't', 'item' => $item]]);
+    $daemon->send(['method' => 'turn/completed', 'params' => ['threadId' => 'thread-broken-record', 'turn' => ['id' => 't', 'status' => 'completed', 'items' => [$item]]]]);
+    assert_true(wait_until(static fn(): bool => (SessionStatusStore::read_status('thread-broken-record')['status'] ?? null) === 'idle', 1.0), 'a record store failure leaves status processing alive');
+    $daemon->send(['id' => 190, 'method' => 'unknown/afterRecordFailure', 'params' => ['threadId' => 'thread-broken-record']]);
+    assert_equal(-32601, $daemon->expect(reply_to(190), 1.0)['error']['code'] ?? null, 'the bridge answers protocol requests after record store failure');
+    assert_true(is_array(ask_bridge($bridgeSocket, 'sessioneer/pendingPrompt', ['threadId' => 'thread-broken-record'])), 'the bridge socket remains responsive after record store failure');
+    $db = null;
+    foreach (glob($rolloutDir . '/*') ?: [] as $file) unlink($file);
+    rmdir($rolloutDir);
+    rmdir(dirname($rolloutDir));
+    rmdir(dirname(dirname($rolloutDir)));
+    rmdir(dirname(dirname(dirname($rolloutDir))));
+    rmdir($dir . '/home/.codex');
+    rmdir($dir . '/home');
 
     proc_terminate($bridge);
     fclose($accepted);
