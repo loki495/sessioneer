@@ -9,7 +9,8 @@ use HostAgent\Services\ProcessRunner;
 
 /**
  * Read-only view of one Dibs Group, reached only through the commands in SESSIONEER_PROJECTS_CMD
- * (`todo:agent:list`) and SESSIONEER_PROJECTS_SUMMARY_CMD (`todo:agent:summary`), never a database.
+ * (`todo:agent:list`), SESSIONEER_PROJECTS_SUMMARY_CMD (`todo:agent:summary`) and, for one plan,
+ * SESSIONEER_PROJECTS_SHOW_CMD (`todo:agent:show`), never a database.
  *
  * The list is the truth for open work and fails closed: an unset, failing, timed-out or wrong-shaped
  * command returns ok:false with no tasks, never a partial list. `todo:agent:list` carries closed tasks
@@ -119,6 +120,72 @@ class DibsReader
         }
 
         return ['ok' => true, 'closed_total' => $closed['count'], 'closed_recent' => $recent];
+    }
+
+    /**
+     * One plan with its children and comments. The comments are requested whole: the default page holds the
+     * oldest 50, and the handoff line comes from the newest one.
+     *
+     * @return array<string, mixed> ok with the decoded `todo:agent:show` object as `plan`
+     */
+    public static function plan(int $planId): array
+    {
+        if ($planId <= 0) {
+            return self::refuse('A plan needs a positive Dibs task id');
+        }
+
+        $command = trim(Config::sessioneer_config('SESSIONEER_PROJECTS_SHOW_CMD', ''));
+
+        if ($command === '') {
+            return self::refuse('Plan progress is unavailable: SESSIONEER_PROJECTS_SHOW_CMD is not set');
+        }
+
+        $show = self::run($command . ' --all-comments -- "$1"', [(string)$planId]);
+
+        if ($show === null || ($show['id'] ?? null) !== $planId || !is_array($show['children'] ?? null) || !array_is_list($show['children'])) {
+            return self::refuse('The Dibs show command (SESSIONEER_PROJECTS_SHOW_CMD) failed or printed output that is not the plan');
+        }
+
+        return ['ok' => true, 'plan' => $show];
+    }
+
+    /**
+     * Every Dibs group that holds at least one task, read from the unfiltered list (an empty group is invisible).
+     *
+     * @return array<string, mixed> ok with `groups`, a list of {area, group, title}
+     */
+    public static function groups(): array
+    {
+        $command = trim(Config::sessioneer_config('SESSIONEER_PROJECTS_CMD', ''));
+
+        if ($command === '') {
+            return self::refuse('Project status is off: SESSIONEER_PROJECTS_CMD is not set');
+        }
+
+        $rows = self::run($command, [])['tasks'] ?? null;
+
+        if (!is_array($rows) || !array_is_list($rows)) {
+            return self::refuse('The Dibs list command (SESSIONEER_PROJECTS_CMD) failed or printed output that is not a task list');
+        }
+
+        $groups = [];
+
+        foreach ($rows as $row) {
+            foreach (is_array($row) && is_array($row['memberships'] ?? null) ? $row['memberships'] : [] as $membership) {
+                if (is_array($membership) && is_int($membership['area'] ?? null) && is_int($membership['groupId'] ?? null) && $membership['groupId'] > 0) {
+                    $groups[$membership['area'] . ':' . $membership['groupId']] ??= [
+                        'area' => $membership['area'],
+                        'group' => $membership['groupId'],
+                        'title' => is_string($membership['group'] ?? null) && $membership['group'] !== '' ? $membership['group'] : 'Group ' . $membership['groupId'],
+                    ];
+                }
+            }
+        }
+
+        $groups = array_values($groups);
+        usort($groups, static fn (array $a, array $b): int => [$a['area'], $a['group']] <=> [$b['area'], $b['group']]);
+
+        return ['ok' => true, 'groups' => $groups];
     }
 
     /** @return array{ok: false, message: string} */

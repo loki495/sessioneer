@@ -376,6 +376,14 @@ class Config
         return self::sessioneer_config('CACHE_DIR', '/run/user/' . getmyuid() . '/sessioneer-cache');
     }
 
+    /** How long the assembled project status page is served without a refresh (stale-while-revalidate after that). */
+    public static function project_status_cache_ttl_seconds(): float
+    {
+        $value = self::sessioneer_config('PROJECT_STATUS_CACHE_TTL_SECONDS', '');
+
+        return is_numeric($value) && (float)$value >= 0 ? (float)$value : 60.0;
+    }
+
     /**
      * See SessionListCacheStore's own doc comment for why this is a
      * fraction of a second rather than a minutes-scale TTL - it only needs
