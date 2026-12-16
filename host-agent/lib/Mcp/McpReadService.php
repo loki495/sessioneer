@@ -177,6 +177,6 @@ final class McpReadService
     {
         $text = is_array($message) ? ($message['text'] ?? null) : $message;
 
-        return is_string($text) ? mb_strimwidth($text, 0, self::MESSAGE_LIMIT, '…', 'UTF-8') : null;
+        return is_string($text) ? mb_strimwidth(TranscriptRedactor::redact($text), 0, self::MESSAGE_LIMIT, '…', 'UTF-8') : null;
     }
 }

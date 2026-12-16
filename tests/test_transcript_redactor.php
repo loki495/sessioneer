@@ -83,4 +83,17 @@ assert_equal('[redacted]', $redacted[1]['nested']['content'], 'nested strings ar
 assert_equal('[redacted]', $redacted[1]['nested']['items'][0], 'strings in nested lists are redacted');
 assert_equal(7, $redacted[1]['nested']['items'][1], 'non-strings in nested lists are unchanged');
 
+echo "Review fixes\n";
+assert_equal('{"token": [redacted]}', $redact('{"token": "x"}'), 'a quoted JSON key still has its value replaced');
+assert_equal('{"api_key":[redacted]}', $redact('{"api_key":"abc"}'), 'a compact JSON key is replaced');
+assert_equal('run --password [redacted] now', $redact('run --password hunter2 now'), 'a --password flag value is replaced');
+assert_equal('x --token=[redacted]', $redact('x --token=abc'), 'a --token= flag value is replaced');
+assert_equal('[redacted]', $redact("-----BEGIN RSA PRIVATE KEY-----\nMIIabc"), 'a PEM block with no END marker is redacted to the end');
+$entries = TranscriptRedactor::redact_entries(['password' => 'hunter2', 'db_key' => 'k', 'name' => 'ok', 'nested' => ['Authorization' => 'x', 'count' => 3]]);
+assert_equal('[redacted]', $entries['password'], 'a value under a secret array key is replaced');
+assert_equal('[redacted]', $entries['db_key'], 'including a *_key array key');
+assert_equal('ok', $entries['name'], 'other values are kept');
+assert_equal('[redacted]', $entries['nested']['Authorization'], 'nested secret keys are replaced');
+assert_equal(3, $entries['nested']['count'], 'and other nested values are kept');
+
 test_exit();
