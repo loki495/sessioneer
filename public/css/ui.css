@@ -757,3 +757,13 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 .ui-brief-default { font-style: italic; }
 .ui-rec { margin-left: 2px; padding: 0 6px; border-radius: 999px; font-size: 0.68rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
 .ui-q > .ui-brief { padding: 4px 0; }
+
+/* Dashboard "Dropped work": long titles, branches and folder names wrap instead of widening the page. */
+#ui-dropped { margin-top: 12px; overflow-wrap: anywhere; min-width: 0; max-width: 100%; box-sizing: border-box; }
+#ui-dropped .ui-dropped-head { margin: 0; font-size: 0.95rem; }
+#ui-dropped .ui-dropped-row { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--border); }
+/* Not .ui-chips/.ui-path/.ui-meta: the wide layout hides or truncates those inside every .ui-card of the sessions panel. */
+#ui-dropped .ui-dropped-line { display: flex; flex-wrap: wrap; gap: 4px 8px; min-width: 0; font-size: 0.8rem; color: var(--text-muted); }
+#ui-dropped .ui-dropped-path { font-family: var(--mono); font-size: 0.76rem; }
+#ui-dropped .ui-card-actions { align-items: flex-start; }
+#ui-dropped .ui-btn { min-height: 32px; }

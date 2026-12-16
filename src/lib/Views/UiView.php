@@ -533,6 +533,51 @@ class UiView extends View
     }
 
     /**
+     * The dashboard's "Dropped work" group: a Dibs task that was started and left, one row each. Empty unless the host
+     * sent an ok list with at least one valid row; the host list is already compact, but every field is still escaped
+     * and a row without an integer task_id is skipped.
+     *
+     * @param array<string, mixed> $listResult the host `list` reply
+     */
+    public static function dropped_html(array $listResult): string
+    {
+        $work = $listResult['dropped_work'] ?? null;
+
+        if (!is_array($work) || ($work['ok'] ?? null) !== true || !is_array($work['items'] ?? null)) {
+            return '';
+        }
+
+        $rows = [];
+
+        foreach ($work['items'] as $item) {
+            if (!is_array($item) || !is_int($item['task_id'] ?? null)) {
+                continue;
+            }
+
+            $workdir = is_string($item['workdir'] ?? null) ? rtrim($item['workdir'], '/') : '';
+            $git = is_array($item['git'] ?? null) ? $item['git'] : null;
+            $parts = [];
+
+            if ($git !== null) {
+                is_string($git['branch'] ?? null) && $git['branch'] !== '' && $parts[] = $git['branch'];
+                is_int($git['dirty'] ?? null) && $git['dirty'] > 0 && $parts[] = $git['dirty'] . ' dirty';
+                is_int($git['unpushed'] ?? null) && $git['unpushed'] > 0 && $parts[] = $git['unpushed'] . ' unpushed';
+            }
+
+            $rows[] = [
+                'id' => $item['task_id'],
+                'title' => is_string($item['title'] ?? null) ? $item['title'] : '',
+                'how' => is_string($item['how'] ?? null) ? $item['how'] : '',
+                'dir' => $workdir === '' ? '' : basename($workdir),
+                'git' => implode(' · ', $parts),
+                'can_resume' => ($item['can_resume'] ?? false) === true,
+            ];
+        }
+
+        return $rows === [] ? '' : self::render('ui/dropped', ['rows' => $rows]);
+    }
+
+    /**
      * @param array<string, mixed> $s
      * @param array<string, mixed> $resets
      */

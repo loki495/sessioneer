@@ -284,6 +284,32 @@ in **Needs you**, **Running**, **Ready for you** or **Problems**, a banner reads
 hard to keep in mind: finish or park one." The New Session sheet shows the same line. The tab badge, the page title
 prefix and the subtitle count **Needs you** sessions.
 
+### Dropped work
+
+A **Dropped work (N)** group lists Dibs tasks that were started and left, the same items as `sessioneer --dropped`
+([cli.md](cli.md#dropped-work)). It sits right after the session cards, outside the Inbox, Projects and List
+groupings, and is not touched by the filters. Each row shows the title, the task id, the `how` chip (`lapsed` or
+`abandoned`), the work directory's last segment and git facts (branch, dirty and unpushed counts, when the directory
+is a git work tree). The list is read from a cache of `DROPPED_DASHBOARD_CACHE_SECONDS` (default 60) that a detached
+worker refreshes, so a page load never waits on the Dibs command. The group is hidden when `SESSIONEER_DROPPED_CMD`
+is unset, when the list is empty, and whenever the list could not be read (cold cache, command failure, wrong output
+shape, failing claims check): it fails closed and never shows a stale or partial list.
+
+**Resume in new worker** starts a headless Claude session on that step, with the same resume packet as
+`sessioneer --resume-packet ID --launch` ([cli.md](cli.md#resume-packet)). Only a tap starts a worker; nothing runs
+automatically. The browser sends only the task id; the host reads the work directory from a fresh list, never from
+the request. The button is disabled when no work directory is known. The host refuses, with the reason as a toast,
+when:
+
+- a tracked session is already bound to the task;
+- the task is no longer dropped on that fresh list, or the list cannot be read;
+- the `claude/personal` quota is at or above `QUOTA_PARK` (an unreadable quota does not block);
+- another tap for the same task holds its per-task lock (two taps start one worker).
+
+A started row's button becomes a **Started** chip linking to the new session. Tests: `tests/test_dropped_dashboard.php`
+(host list and cache), `tests/test_dropped_resume.php` (the `dropped_resume` action), `tests/test_ui_dropped.php` and
+`tests/test_ui_dropped_browser.php` (the group and the button).
+
 ### Card content
 
 On top of the usual card:

@@ -171,6 +171,8 @@ Exit status is 0 whenever `--next` can decide, `UNKNOWN` and `PARK` included, an
 
 `--dropped` joins what Dibs knows about abandoned claims with what the host knows about sessions and git. `SESSIONEER_DROPPED_CMD`, in the host agent's environment, is a shell command run as `sh -c '<command>'` with no arguments and a 30 second limit; it prints JSON, either a list or `{"items": [...]}`, each item with `issueId`, `title`, `temporary`, `how`, `agentName`, `lastSeenAt`, `endedAt` and `paths`. For Dibs that is `docker exec -u www-data dibs-app php artisan todo:agent:dropped` (see `host-agent/.env.example`). The repository hard-codes no Dibs access.
 
+The dashboard shows the same list as a **Dropped work** group; its **Resume in new worker** button launches the same resume packet as `--resume-packet ID --launch` (see [ui.md](ui.md#dropped-work)).
+
 The claim's `agentName` is `<agent>:<session name>:<conversation id>`; the session name may contain colons or spaces, the id is the last part. For each task the host:
 
 1. Skips it when there is no usable conversation id, when a tracked session has that id (any status), or when `SESSIONEER_CLAIMS_CMD` returns a claim for it.
@@ -448,7 +450,7 @@ The CLI sends one `launch`, `launch_kill`, `launch_list`, `launch_send`, `launch
 
 `--wait` is client-side only: after the `launch` reply (sent once the prompt is accepted, so the turn has started) the CLI polls the dashboard's own `session_detail` request every 2 seconds and stops at status `idle` or a `last_turn_error`. No new host-agent action. `--json` only changes what that loop prints: the same values it already has, in one object, on success and on failure alike.
 
-Tests: `tests/test_launch.php`, `tests/test_launch_codex.php`, `tests/test_launch_ollama.php`, `tests/test_launch_opencode.php`, `tests/test_session_wake.php` (`--wake`'s `at` job), `tests/test_launch_control.php` (show, answer, interrupt, send as user, kill, bare, take over), `tests/test_cli_control.php` (option rules, requests built, output), `tests/test_cli_usage.php`, `tests/test_cli_wait.php`, `tests/test_cli_flow.php` (`--next`), `tests/test_cli_flow_rotate.php` (`--rotate`, `--offer`) and `tests/test_cli_flow_removed.php`, `tests/test_dropped_service.php` and `tests/test_cli_dropped.php` (`--dropped`).
+Tests: `tests/test_launch.php`, `tests/test_launch_codex.php`, `tests/test_launch_ollama.php`, `tests/test_launch_opencode.php`, `tests/test_session_wake.php` (`--wake`'s `at` job), `tests/test_launch_control.php` (show, answer, interrupt, send as user, kill, bare, take over), `tests/test_cli_control.php` (option rules, requests built, output), `tests/test_cli_usage.php`, `tests/test_cli_wait.php`, `tests/test_cli_flow.php` (`--next`), `tests/test_cli_flow_rotate.php` (`--rotate`, `--offer`) and `tests/test_cli_flow_removed.php`, `tests/test_dropped_service.php` and `tests/test_cli_dropped.php` (`--dropped`), `tests/test_dropped_dashboard.php`, `tests/test_dropped_resume.php`, `tests/test_ui_dropped.php` and `tests/test_ui_dropped_browser.php` (the dashboard's Dropped work group).
 
 ## Hierarchy fields
 
