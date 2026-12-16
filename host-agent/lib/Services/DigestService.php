@@ -60,7 +60,12 @@ final class DigestService
             if ($group === null) {
                 $idle++;
             } else {
-                $groups[$group][] = self::listed_item($row, $record, $since, $group === 'needs_you');
+                $item = self::listed_item($row, $record, $since, $group === 'needs_you');
+                $lines = in_array($group, ['needs_you', 'waiting'], true) ? self::value($record, 'waiting_items') : null;
+
+                foreach (is_array($lines) && $lines !== [] ? $lines : [null] as $line) {
+                    $groups[$group][] = array_merge($item, ['waiting_item' => $line]);
+                }
             }
         }
 
@@ -198,6 +203,7 @@ final class DigestService
             'question' => $question,
             'options' => $options,
             'url' => self::url($id, $name),
+            'waiting_item' => null,
             'sort_at' => $record['state']['at'] ?? (is_int($row['activity'] ?? null) ? $row['activity'] : 0),
         ];
     }
@@ -237,6 +243,7 @@ final class DigestService
             'question' => null,
             'options' => [],
             'url' => self::url($id, $name),
+            'waiting_item' => null,
             'sort_at' => $record === [] ? 0 : max(array_column($record, 'at')),
         ];
     }
@@ -351,7 +358,7 @@ final class DigestService
     {
         $project = is_array($item['project'] ?? null) ? ' [' . $item['project']['label'] . ']' : '';
         $state = is_array($item['state'] ?? null) ? (string)$item['state']['value'] : '';
-        $head = $item['headline'] . $project;
+        $head = $item['headline'] . $project . (is_string($item['waiting_item'] ?? null) ? ': ' . $item['waiting_item'] : '');
 
         if ($group === 'needs_you') {
             $waiting = is_int($item['waiting_since'] ?? null) ? ' waiting ' . self::duration($now - $item['waiting_since']) : '';
