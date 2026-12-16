@@ -325,13 +325,10 @@ class SessionStateService
             }
         }
 
-        $lines = array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $final) ?: []), static fn (string $l): bool => $l !== ''));
+        $fields['state'] = StatusLine::extract($final) ?: null;
+        $fields['waiting_items'] = StatusLine::waiting_items($final);
 
-        foreach (array_slice($lines, -3) as $line) {
-            if (preg_match(StatusLine::pattern(), $line) === 1) {
-                $fields['state'] = $line;
-            }
-
+        foreach (array_slice(StatusLine::lines($final), -3) as $line) {
             if (str_starts_with($line, 'Now:') && trim(substr($line, 4)) !== '') {
                 $fields['now'] = trim(substr($line, 4));
             }
