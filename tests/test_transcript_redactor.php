@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * TranscriptRedactor: secrets in transcript text are replaced, ordinary content is kept.
+ */
+
+require_once __DIR__ . '/../vendor/autoload.php';
+require_once __DIR__ . '/lib/assert.php';
+
+use HostAgent\Services\TranscriptRedactor;
+
+$redact = static fn (string $text): string => TranscriptRedactor::redact($text);
+
+echo "Authorization and bearer\n";
+assert_equal('[redacted]', $redact('Bearer abc123'), 'a bearer token is replaced');
+assert_equal('Authorization: [redacted]', $redact('Authorization: Basic dXNlcjpwYXNz'), 'an authorization header value is replaced');
+assert_equal('Authorization: [redacted]', $redact('Authorization: Bearer abc123'), 'a bearer authorization header is replaced');
+
+echo "Key and value\n";
+assert_equal('token=[redacted]', $redact('token=abc123'), 'token= value is replaced keeping the key');
+assert_equal('secret: [redacted]', $redact('secret: hunter2'), 'secret: value is replaced keeping the key');
+assert_equal('password=[redacted]', $redact('password=p@ss'), 'password= value is replaced');
+assert_equal('passwd: [redacted]', $redact('passwd: xyz'), 'passwd value is replaced');
+assert_equal('api_key=[redacted]', $redact('api_key=abc'), 'api_key value is replaced');
+assert_equal('API-KEY: [redacted]', $redact('API-KEY: abc'), 'api-key value is replaced');
+assert_equal('client_secret=[redacted]', $redact('client_secret=abc'), 'client_secret value is replaced');
+assert_equal('access_key: [redacted]', $redact('access_key: abc'), 'access_key value is replaced');
+assert_equal('token=[redacted] ink', $redact('token=abc ink'), 'only the value is replaced');
+assert_equal('api_key=[redacted]', $redact('api_key="a b"'), 'quoted values are replaced');
+
+echo "Token shapes\n";
+assert_equal('[redacted]', $redact('sk-ant-api03-abcdefghijk'), 'an Anthropic key is replaced');
+assert_equal('[redacted]', $redact('sk-abcdefghijklmnopqrstuvwx'), 'a long sk- key is replaced');
+assert_equal('[redacted]', $redact('ghp_abcdefghijklmnopqrstuvwx'), 'a ghp token is replaced');
+assert_equal('[redacted]', $redact('gho_abcdefghijklmnopqrstuvwx'), 'a gho token is replaced');
+assert_equal('[redacted]', $redact('github_pat_abcdefghijklmnopqrstuvwx'), 'a github_pat token is replaced');
+assert_equal('[redacted]', $redact('AKIAABCDEFGHIJKLMNOP'), 'an AWS access key is replaced');
+assert_equal('[redacted]', $redact('xoxb-12345-abcdef'), 'a Slack bot token is replaced');
+assert_equal('[redacted]', $redact('xoxa-12345-abcdef'), 'a Slack app token is replaced');
+assert_equal('[redacted]', $redact('xoxp-12345-abcdef'), 'a Slack user token is replaced');
+assert_equal('[redacted]', $redact('eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop'), 'a JWT is replaced');
+
+echo "PEM blocks\n";
+$pem = "before\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\nafter";
+assert_equal("before\n[redacted]\nafter", $redact($pem), 'a PEM private key block is replaced whole');
+
+echo "Environment assignments\n";
+assert_equal('DB_PASSWORD=[redacted]', $redact('DB_PASSWORD=supersecret'), 'a *_PASSWORD env value is replaced');
+assert_equal('APP_SECRET=[redacted]', $redact('APP_SECRET=abc123'), 'a *_SECRET env value is replaced');
+assert_equal('GITHUB_TOKEN=[redacted]', $redact('GITHUB_TOKEN=abc123'), 'a *_TOKEN env value is replaced');
+assert_equal('AWS_KEY=[redacted]', $redact('AWS_KEY=abc123'), 'a *_KEY env value is replaced');
+
+echo "ANSI and unchanged content\n";
+assert_equal('plain red text', $redact("\x1b[31mplain red text\x1b[0m"), 'ANSI escape sequences are stripped');
+$prose = 'I updated the service and the parser handles it.';
+assert_equal($prose, $redact($prose), 'normal prose is unchanged');
+$sha = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4';
+assert_equal($sha, $redact($sha), 'a 40-hex commit sha is unchanged');
+$uuid = '123e4567-e89b-12d3-a456-426614174000';
+assert_equal($uuid, $redact($uuid), 'a UUID is unchanged');
+$path = '/home/andres/www/personal/sessioneer/tests/file.php';
+assert_equal($path, $redact($path), 'a file path is unchanged');
+$code = 'function redact(string $text): string { return $text; }';
+assert_equal($code, $redact($code), 'ordinary code is unchanged');
+
+echo "Invalid UTF-8\n";
+assert_equal('[unreadable]', $redact("bad \xFF bytes"), 'invalid UTF-8 returns [unreadable]');
+
+echo "Entries\n";
+$entries = [
+    ['type' => 'text', 'text' => 'secret: hunter2', 'count' => 3, 'ok' => true, 'none' => null],
+    ['nested' => ['content' => 'Bearer abc123', 'items' => ['sk-ant-api03-abcdefghijk', 7]]],
+];
+$redacted = TranscriptRedactor::redact_entries($entries);
+assert_equal('secret: [redacted]', $redacted[0]['text'], 'entry string values are redacted');
+assert_equal('text', $redacted[0]['type'], 'entry keys and non-secret strings are kept');
+assert_equal(3, $redacted[0]['count'], 'integer values are unchanged');
+assert_equal(true, $redacted[0]['ok'], 'boolean values are unchanged');
+assert_equal(null, $redacted[0]['none'], 'null values are unchanged');
+assert_equal('[redacted]', $redacted[1]['nested']['content'], 'nested strings are redacted');
+assert_equal('[redacted]', $redacted[1]['nested']['items'][0], 'strings in nested lists are redacted');
+assert_equal(7, $redacted[1]['nested']['items'][1], 'non-strings in nested lists are unchanged');
+
+test_exit();
