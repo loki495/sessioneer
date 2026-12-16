@@ -55,6 +55,7 @@ class UiController extends Controller
             'sessions' => $sessions,
             'sessionsHtml' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template'], $listResult['dibs_cards'] ?? []),
             'bareHtml' => UiView::bare_html($bare, $csrfToken),
+            'droppedHtml' => $agentReachable ? UiView::dropped_html($listResult) : '',
             'hooksMissing' => $agentReachable && (bool)($hookResult['ok'] ?? false) && !($hookResult['installed'] ?? false),
             'pushTimerSeconds' => (bool)($pushTimerResult['ok'] ?? false) ? (int)($pushTimerResult['interval_seconds'] ?? 0) : null,
             'vapidPublicKey' => $agentReachable ? (string)(AgentClient::agent_call(['action' => 'push_public_key'])['public_key'] ?? '') : '',
@@ -435,6 +436,7 @@ class UiController extends Controller
                 'runtime' => (string)($_POST['runtime'] ?? ''),
             ]),
             'mark_all_seen' => AgentClient::agent_call(['action' => 'mark_all_seen']),
+            'dropped_resume' => $this->dropped_resume(),
             'ask_context' => AgentClient::agent_call(['action' => 'ask_context', 'session' => is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '']),
             'bulk_check' => $this->bulk_check(),
             'bulk_send' => $this->bulk_send(),
@@ -484,6 +486,22 @@ class UiController extends Controller
         };
 
         echo json_encode($result);
+    }
+
+    /**
+     * The id is checked here only to keep junk off the socket; the host re-validates it and reads the workdir itself.
+     *
+     * @return array<string, mixed>
+     */
+    private function dropped_resume(): array
+    {
+        $id = $_POST['task_id'] ?? null;
+
+        if (!is_string($id) || preg_match('/\A[1-9][0-9]{0,9}\z/', $id) !== 1) {
+            return ['ok' => false, 'message' => 'A numeric task id is required'];
+        }
+
+        return AgentClient::agent_call(['action' => 'dropped_resume', 'task_id' => $id]);
     }
 
     /** @return array<string, mixed> */

@@ -192,6 +192,28 @@
     });
   }
 
+  // ---- dropped work ----
+  // Only a tap starts a worker; the server re-resolves the task, so the button carries nothing but the id.
+  function droppedResume(button) {
+    if (button.disabled) { return; }
+    button.disabled = true;
+    post('/action', { action: 'dropped_resume', task_id: button.getAttribute('data-task') }).then(function (res) {
+      if (!res || res.ok !== true) {
+        button.disabled = false;
+        cfg.toast((res && res.message) || 'Could not start a worker', true);
+        return;
+      }
+      var started;
+      if (typeof res.name === 'string' && res.name !== '') {
+        started = make('a', 'ui-chip', 'Started');
+        started.setAttribute('href', '/session?session=' + encodeURIComponent(res.name));
+      } else {
+        started = make('span', 'ui-chip', 'Started');
+      }
+      button.parentNode.replaceChild(started, button);
+    });
+  }
+
   // ---- answer round ----
   var roundDialog = null;
   var round = { names: [], index: 0, token: 0, timer: null, detail: null };
@@ -419,6 +441,7 @@
         break;
       case 'summarize': summarize(el); break;
       case 'ask-context': askContext(el); break;
+      case 'dropped-resume': droppedResume(el); break;
       case 'round-context': if (inRound) { openContext(round.names[round.index]); } break;
       case 'round-skip': showStep(round.index + 1); break;
       case 'round-close': roundDialog.close(); break;

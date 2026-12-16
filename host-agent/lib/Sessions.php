@@ -203,6 +203,11 @@ function sessioneer_with_inbox(array $result, bool $observe): array
     $result['sessions'] = $dibs['sessions'];
     $result['dibs_cards'] = $dibs['cards'];
     $result['inbox_config'] = InboxService::config();
+    $dropped = \HostAgent\Launch\DroppedDashboardService::snapshot();
+
+    if ($dropped !== null) {
+        $result['dropped_work'] = $dropped;
+    }
 
     return $result;
 }
@@ -822,6 +827,9 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'launch_dropped':
             return \HostAgent\Launch\DroppedService::list($request);
+
+        case 'dropped_resume':
+            return \HostAgent\Launch\DroppedResumeService::resume($request);
 
         case 'launch_resume_packet':
             return \HostAgent\Launch\ResumePacketService::packet($request);

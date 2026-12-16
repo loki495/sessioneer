@@ -525,6 +525,11 @@ deliberately narrow.
   summary, and, for a safe status-line wait, one message asking the session to explain itself. No model runs
   without a tap. Details in `docs/ui.md`; settings (`INBOX_*`, `TASK_URL_TEMPLATE`) in
   `host-agent/.env.example`.
+- Dropped work: the dashboard lists Dibs tasks that were started and left (the `sessioneer --dropped` list)
+  after the session cards, with a one-tap **Resume in new worker** that starts a headless Claude session from the
+  step's resume packet (`--resume-packet ID --launch`). Hidden when `SESSIONEER_DROPPED_CMD` is unset or the list
+  cannot be read; refuses a task that already has a worker, is no longer dropped, or when the quota is at the park
+  line. Details in `docs/ui.md`, "Dropped work"; `DROPPED_DASHBOARD_CACHE_SECONDS` in `host-agent/.env.example`.
 - Session names on cards: every card in the dashboard, the sessions popup and the archived list shows the
   session's own name in monospace under its title (the `claude-headless-…`, `cc-…`, `ag-…`, `oc-…` or
   Codex thread id an agent uses), and the card menu copies it. The title is free-form and can be a whole

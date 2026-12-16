@@ -215,3 +215,7 @@ test_cli_task_binding.php 5
 test_task_binding_agents.php 5
 test_task_binding_launch.php 5
 test_project_status_map.php 2
+test_dropped_dashboard.php 8
+test_dropped_resume.php 8
+test_ui_dropped.php 10
+test_ui_dropped_browser.php 45

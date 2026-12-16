@@ -78,6 +78,7 @@
       <div id="ui-lanes" class="ui-lanes" hidden></div>
       <div id="ui-pool" hidden></div>
     </div>
+    <div id="ui-dropped-slot"><?= $droppedHtml ?></div>
     <p id="ui-filter-empty" class="ui-muted ui-center" hidden>Nothing matches this filter.</p>
     <div id="ui-bare"><?= $bareHtml ?></div>
     <div id="ui-select-bar" class="ui-select-bar" role="toolbar" aria-label="Selected sessions" hidden>
