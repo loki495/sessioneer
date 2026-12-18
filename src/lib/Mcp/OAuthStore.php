@@ -16,6 +16,7 @@ final class OAuthStore
     private const MAX_REGISTRATIONS_PER_HOUR = 20;
     private const MAX_CLIENTS = 100;
     private const MAX_PENDING_AUTH_REQUESTS = 200;
+    private const STALE_CLIENT_SECONDS = 86400;
 
     private function db(): PDO
     {
@@ -94,6 +95,13 @@ final class OAuthStore
                 $pdo->exec('COMMIT');
                 return 'rate';
             }
+            // Registration is open to anyone, so a full table must not lock the owner out for good:
+            // a client older than a day with no live token and no pending request is dropped first.
+            $pdo->prepare(
+                'DELETE FROM clients WHERE issued_at < ?'
+                . ' AND client_id NOT IN (SELECT client_id FROM tokens WHERE revoked = 0 AND expires_at >= ?)'
+                . ' AND client_id NOT IN (SELECT client_id FROM auth_requests WHERE expires_at >= ?)'
+            )->execute([$issuedAt - self::STALE_CLIENT_SECONDS, $issuedAt, $issuedAt]);
             if ((int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn() >= self::MAX_CLIENTS) {
                 $pdo->exec('COMMIT');
                 return 'cap';
