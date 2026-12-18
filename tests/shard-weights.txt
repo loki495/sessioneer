@@ -225,3 +225,4 @@ test_transcript_redactor.php 1
 test_mcp_oauth.php 2
 test_mcp_server.php 2
 test_mcp_routes.php 2
+test_mcp_http.php 3
