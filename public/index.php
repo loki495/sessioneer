@@ -36,9 +36,10 @@ require __DIR__ . '/../vendor/autoload.php';
 
 if (!App\Services\AuthService::request_host_allowed()) {
     http_response_code(421);
-    if ($path === '/api/quick-prompt' || str_starts_with($path, '/api/shortcuts/')) {
+    if ($path === '/api/quick-prompt' || str_starts_with($path, '/api/shortcuts/') || $path === '/mcp' || str_starts_with($path, '/oauth/') || str_starts_with($path, '/.well-known/')) {
         header('Content-Type: application/json; charset=utf-8');
         header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
         echo json_encode(['type' => 'error', 'code' => 'host_not_allowed', 'message' => 'Host not allowed']);
     } else {
         echo 'Host not allowed. Add it to ALLOWED_HOSTS in .env.';
@@ -51,6 +52,10 @@ $router = require __DIR__ . '/../src/routes.php';
 $handler = $router->match($_SERVER['REQUEST_METHOD'], $path);
 // This token API has a JSON 405 contract for every unsupported verb.
 if ($handler === null && $path === '/api/quick-prompt') {
+    $handler = $router->match('GET', $path);
+}
+// Any other verb on /mcp falls back to the GET handler, whose own verb check returns 405.
+if ($handler === null && $path === '/mcp') {
     $handler = $router->match('GET', $path);
 }
 

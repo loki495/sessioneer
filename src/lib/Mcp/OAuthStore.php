@@ -1,0 +1,313 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Mcp;
+
+use PDO;
+
+/** SQLite persistence for the MCP OAuth flow; stores only sha256 hashes of codes, tokens and request ids. */
+final class OAuthStore
+{
+    private ?PDO $pdo = null;
+
+    private const FAILURE_WINDOW = 900;
+    private const REGISTRATION_WINDOW = 3600;
+    private const MAX_REGISTRATIONS_PER_HOUR = 20;
+    private const MAX_CLIENTS = 100;
+    private const MAX_PENDING_AUTH_REQUESTS = 200;
+
+    private function db(): PDO
+    {
+        if ($this->pdo === null) {
+            $dir = McpConfig::state_dir();
+            if (!is_dir($dir) && !mkdir($dir, 0700, true) && !is_dir($dir)) {
+                throw new \RuntimeException('MCP state directory is unavailable');
+            }
+            @chmod($dir, 0700);
+            $path = $dir . '/mcp.sqlite';
+            // The -wal and -shm files are created later by SQLite itself, so chmod alone misses them.
+            $umask = umask(0077);
+            try {
+                $this->pdo = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+                @chmod($path, 0600);
+                $this->pdo->exec('PRAGMA busy_timeout=1000');
+                $this->pdo->exec('PRAGMA journal_mode=WAL');
+            } finally {
+                umask($umask);
+            }
+            self::schema($this->pdo);
+        }
+        return $this->pdo;
+    }
+
+    private static function schema(PDO $pdo): void
+    {
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS clients (client_id TEXT PRIMARY KEY, client_name TEXT, redirect_uris TEXT NOT NULL, issued_at INTEGER NOT NULL)'
+        );
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS auth_requests (request_id_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, code_challenge TEXT NOT NULL, state TEXT, resource TEXT, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)'
+        );
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT NOT NULL UNIQUE, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, code_challenge TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)'
+        );
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS tokens (token_hash TEXT PRIMARY KEY, kind TEXT NOT NULL, client_id TEXT NOT NULL, family_id INTEGER NOT NULL, expires_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0)'
+        );
+        $pdo->exec('CREATE TABLE IF NOT EXISTS failures (at INTEGER NOT NULL)');
+        $pdo->exec('CREATE TABLE IF NOT EXISTS registrations (at INTEGER NOT NULL)');
+        $pdo->exec('CREATE TABLE IF NOT EXISTS rate (at REAL NOT NULL)');
+    }
+
+    private static function secret(int $bytes): string
+    {
+        return rtrim(strtr(base64_encode(random_bytes($bytes)), '+/', '-_'), '=');
+    }
+
+    // -- clients ----------------------------------------------------------------------------
+
+    /** @return array{client_name: ?string, redirect_uris: list<string>}|null */
+    public function client(string $clientId): ?array
+    {
+        $stmt = $this->db()->prepare('SELECT client_name, redirect_uris FROM clients WHERE client_id = ?');
+        $stmt->execute([$clientId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row === false) return null;
+        $uris = json_decode((string)$row['redirect_uris'], true);
+        return [
+            'client_name' => is_string($row['client_name']) ? $row['client_name'] : null,
+            'redirect_uris' => is_array($uris) ? array_values(array_map('strval', $uris)) : [],
+        ];
+    }
+
+    /** Registers a client atomically; returns 'rate' or 'cap' when a limit is hit, else null.
+     * @param list<string> $redirectUris
+     */
+    public function register_client(string $clientId, int $issuedAt, array $redirectUris, ?string $clientName): ?string
+    {
+        $pdo = $this->db();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $pdo->prepare('DELETE FROM registrations WHERE at < ?')->execute([$issuedAt - self::REGISTRATION_WINDOW]);
+            if ((int)$pdo->query('SELECT COUNT(*) FROM registrations')->fetchColumn() >= self::MAX_REGISTRATIONS_PER_HOUR) {
+                $pdo->exec('COMMIT');
+                return 'rate';
+            }
+            if ((int)$pdo->query('SELECT COUNT(*) FROM clients')->fetchColumn() >= self::MAX_CLIENTS) {
+                $pdo->exec('COMMIT');
+                return 'cap';
+            }
+            $stmt = $pdo->prepare('INSERT INTO clients (client_id, client_name, redirect_uris, issued_at) VALUES (?, ?, ?, ?)');
+            $stmt->execute([$clientId, $clientName, (string)json_encode($redirectUris), $issuedAt]);
+            $pdo->prepare('INSERT INTO registrations (at) VALUES (?)')->execute([$issuedAt]);
+            $pdo->exec('COMMIT');
+            return null;
+        } catch (\Throwable $e) {
+            $pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    // -- auth requests ----------------------------------------------------------------------
+
+    /** @param array{request_id_hash: string, client_id: string, redirect_uri: string, code_challenge: string, state: ?string, resource: ?string, expires_at: int} $req */
+    public function create_auth_request(array $req, int $now): bool
+    {
+        $pdo = $this->db();
+        // Any registered client can open the form, so this unauthenticated write prunes and is capped.
+        $pdo->prepare('DELETE FROM auth_requests WHERE expires_at < ?')->execute([$now]);
+        // Used codes outlive their 60 s so a late replay still revokes the tokens issued from them.
+        $pdo->prepare('DELETE FROM codes WHERE expires_at < ?')->execute([$now - McpConfig::refresh_ttl()]);
+        $pdo->prepare('DELETE FROM tokens WHERE expires_at < ?')->execute([$now]);
+        if ((int)$pdo->query('SELECT COUNT(*) FROM auth_requests')->fetchColumn() >= self::MAX_PENDING_AUTH_REQUESTS) {
+            return false;
+        }
+        $stmt = $pdo->prepare(
+            'INSERT INTO auth_requests (request_id_hash, client_id, redirect_uri, code_challenge, state, resource, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([$req['request_id_hash'], $req['client_id'], $req['redirect_uri'], $req['code_challenge'], $req['state'], $req['resource'], $req['expires_at']]);
+        return true;
+    }
+
+    /** @return array{client_id: string, redirect_uri: string, code_challenge: string, state: ?string, resource: ?string, expires_at: int, used: int}|null */
+    public function find_auth_request(string $hash): ?array
+    {
+        $stmt = $this->db()->prepare('SELECT client_id, redirect_uri, code_challenge, state, resource, expires_at, used FROM auth_requests WHERE request_id_hash = ?');
+        $stmt->execute([$hash]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row === false ? null : [
+            'client_id' => (string)$row['client_id'],
+            'redirect_uri' => (string)$row['redirect_uri'],
+            'code_challenge' => (string)$row['code_challenge'],
+            'state' => is_string($row['state']) ? $row['state'] : null,
+            'resource' => is_string($row['resource']) ? $row['resource'] : null,
+            'expires_at' => (int)$row['expires_at'],
+            'used' => (int)$row['used'],
+        ];
+    }
+
+    public function consume_auth_request(string $hash): void
+    {
+        $this->db()->prepare('UPDATE auth_requests SET used = 1 WHERE request_id_hash = ?')->execute([$hash]);
+    }
+
+    // -- codes ------------------------------------------------------------------------------
+
+    public function issue_code(string $codeHash, string $clientId, string $redirectUri, string $codeChallenge, int $expiresAt): void
+    {
+        $stmt = $this->db()->prepare('INSERT INTO codes (code_hash, client_id, redirect_uri, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)');
+        $stmt->execute([$codeHash, $clientId, $redirectUri, $codeChallenge, $expiresAt]);
+    }
+
+    // -- failures (global passphrase lockout) ----------------------------------------------
+
+    public function recent_failures(int $now): int
+    {
+        $pdo = $this->db();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $pdo->prepare('DELETE FROM failures WHERE at < ?')->execute([$now - self::FAILURE_WINDOW]);
+            $count = (int)$pdo->query('SELECT COUNT(*) FROM failures')->fetchColumn();
+            $pdo->exec('COMMIT');
+            return $count;
+        } catch (\Throwable $e) {
+            $pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    public function record_failure(int $now): void
+    {
+        $pdo = $this->db();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $pdo->prepare('DELETE FROM failures WHERE at < ?')->execute([$now - self::FAILURE_WINDOW]);
+            $pdo->prepare('INSERT INTO failures (at) VALUES (?)')->execute([$now]);
+            $pdo->exec('COMMIT');
+        } catch (\Throwable $e) {
+            $pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    // -- code exchange / refresh rotation --------------------------------------------------
+
+    /** @return array{ok: bool, access_token?: string, refresh_token?: string, error?: string} */
+    public function exchange_code(string $codeHash, string $clientId, string $redirectUri, string $verifierChallenge, int $now): array
+    {
+        $pdo = $this->db();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $stmt = $pdo->prepare('SELECT id, client_id, redirect_uri, code_challenge, expires_at, used FROM codes WHERE code_hash = ?');
+            $stmt->execute([$codeHash]);
+            $code = $stmt->fetch(PDO::FETCH_ASSOC);
+            if ($code === false) {
+                $pdo->exec('COMMIT');
+                return ['ok' => false, 'error' => 'invalid_grant'];
+            }
+            $codeId = (int)$code['id'];
+            if ((int)$code['used'] !== 0) {
+                // Reusing a code revokes every token ever issued from it.
+                $pdo->prepare('UPDATE tokens SET revoked = 1 WHERE family_id = ?')->execute([$codeId]);
+                $pdo->exec('COMMIT');
+                return ['ok' => false, 'error' => 'invalid_grant'];
+            }
+            if ((int)$code['expires_at'] <= $now || (string)$code['client_id'] !== $clientId || (string)$code['redirect_uri'] !== $redirectUri) {
+                $pdo->exec('COMMIT');
+                return ['ok' => false, 'error' => 'invalid_grant'];
+            }
+            if (!hash_equals((string)$code['code_challenge'], $verifierChallenge)) {
+                $pdo->exec('COMMIT');
+                return ['ok' => false, 'error' => 'invalid_grant'];
+            }
+            $pdo->prepare('UPDATE codes SET used = 1 WHERE id = ?')->execute([$codeId]);
+            [$access, $refresh] = $this->insert_tokens($pdo, $clientId, $codeId, $now);
+            $pdo->exec('COMMIT');
+            return ['ok' => true, 'access_token' => $access, 'refresh_token' => $refresh];
+        } catch (\Throwable $e) {
+            $pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    /** @return array{ok: bool, access_token?: string, refresh_token?: string, error?: string} */
+    public function rotate_refresh(string $refreshHash, string $clientId, int $now): array
+    {
+        $pdo = $this->db();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $stmt = $pdo->prepare('SELECT kind, client_id, family_id, expires_at, revoked, used FROM tokens WHERE token_hash = ?');
+            $stmt->execute([$refreshHash]);
+            $row = $stmt->fetch(PDO::FETCH_ASSOC);
+            if ($row === false || (string)$row['kind'] !== 'refresh' || (int)$row['revoked'] !== 0 || (string)$row['client_id'] !== $clientId) {
+                $pdo->exec('COMMIT');
+                return ['ok' => false, 'error' => 'invalid_grant'];
+            }
+            $familyId = (int)$row['family_id'];
+            if ((int)$row['used'] !== 0) {
+                // Presenting an already-rotated refresh token revokes the whole family.
+                $pdo->prepare('UPDATE tokens SET revoked = 1 WHERE family_id = ?')->execute([$familyId]);
+                $pdo->exec('COMMIT');
+                return ['ok' => false, 'error' => 'invalid_grant'];
+            }
+            if ((int)$row['expires_at'] <= $now) {
+                $pdo->exec('COMMIT');
+                return ['ok' => false, 'error' => 'invalid_grant'];
+            }
+            $pdo->prepare('UPDATE tokens SET used = 1 WHERE token_hash = ?')->execute([$refreshHash]);
+            [$access, $refresh] = $this->insert_tokens($pdo, $clientId, $familyId, $now);
+            $pdo->exec('COMMIT');
+            return ['ok' => true, 'access_token' => $access, 'refresh_token' => $refresh];
+        } catch (\Throwable $e) {
+            $pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    public function authenticate_token(string $hash, int $now): ?string
+    {
+        $stmt = $this->db()->prepare('SELECT client_id, kind, revoked, expires_at FROM tokens WHERE token_hash = ?');
+        $stmt->execute([$hash]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if ($row === false || (string)$row['kind'] !== 'access' || (int)$row['revoked'] !== 0 || (int)$row['expires_at'] <= $now) {
+            return null;
+        }
+        return (string)$row['client_id'];
+    }
+
+    /** @return array{string, string} the plaintext access and refresh tokens */
+    private function insert_tokens(PDO $pdo, string $clientId, int $familyId, int $now): array
+    {
+        $access = self::secret(32);
+        $refresh = self::secret(32);
+        $stmt = $pdo->prepare('INSERT INTO tokens (token_hash, kind, client_id, family_id, expires_at, revoked, used) VALUES (?, ?, ?, ?, ?, 0, 0)');
+        $stmt->execute([hash('sha256', $access), 'access', $clientId, $familyId, $now + McpConfig::access_ttl()]);
+        $stmt->execute([hash('sha256', $refresh), 'refresh', $clientId, $familyId, $now + McpConfig::refresh_ttl()]);
+        return [$access, $refresh];
+    }
+
+    // -- /mcp rate limit (rolling 60 s, shared across PHP workers) -------------------------
+
+    /** @return array<string, mixed>|null */
+    public static function rate_limit(): ?array
+    {
+        $store = new self();
+        $pdo = $store->db();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $now = microtime(true);
+            $pdo->prepare('DELETE FROM rate WHERE at < ?')->execute([$now - 60]);
+            if ((int)$pdo->query('SELECT COUNT(*) FROM rate')->fetchColumn() >= McpConfig::rate_limit()) {
+                $pdo->exec('COMMIT');
+                return ['_http' => 429, 'error' => 'rate_limited'];
+            }
+            $pdo->prepare('INSERT INTO rate (at) VALUES (?)')->execute([$now]);
+            $pdo->exec('COMMIT');
+            return null;
+        } catch (\Throwable $e) {
+            $pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+}
