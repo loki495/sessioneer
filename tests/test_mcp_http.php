@@ -218,7 +218,8 @@ echo "MCP gate\n";
 $main = $startServer('main', static fn (string $base): array => $baseEnv($base));
 $base = $main['base'];
 
-[$token, , $formHtml, $submitR, $tokR] = $bootstrap($base, '<script>alert(1)</script>');
+[$token, $clientId, $formHtml, $submitR, $tokR] = $bootstrap($base, '<script>alert(1)</script>');
+$clientId = is_string($clientId) ? $clientId : '';
 $tokBody = json_decode($tokR['body'], true);
 $refreshToken = is_array($tokBody) ? ($tokBody['refresh_token'] ?? null) : null;
 $code = is_string(redirect_query($submitR)['code'] ?? null) ? redirect_query($submitR)['code'] : '';
@@ -244,8 +245,8 @@ assert_equal(401, $r['status'], 'wrong bearer is 401');
 assert_contains('error="invalid_token"', $r['headers']['www-authenticate'] ?? '', 'wrong bearer adds error=invalid_token');
 $assertHeaders($r, 'wrong bearer /mcp');
 
-// content type not JSON -> 415
-$r = $mcpCall($base, $token, '{"jsonrpc":"2.0","id":1,"method":"ping"}', ['-H', 'Content-Type: text/plain']);
+// content type not JSON -> 415 (single Content-Type, no application/json from mcpCall)
+$r = curl_request('POST', $base . '/mcp', ['-H', 'Authorization: Bearer ' . $token, '-H', 'Content-Type: text/plain', '--data-binary', '{"jsonrpc":"2.0","id":1,"method":"ping"}']);
 assert_equal(415, $r['status'], 'text/plain on /mcp is 415');
 $assertHeaders($r, 'text/plain /mcp');
 
@@ -338,7 +339,8 @@ $assertHeaders($call, 'tools/call');
 // ---- rate limit: the 3rd request in the window is 429 with Retry-After: 60 -------------------
 
 echo "Rate limit\n";
-$rate = $startServer('rate', static fn (string $base): array => $baseEnv($base, ['MCP_RATE_LIMIT' => '2']));
+$rateStateDir = $root . '/rate-state';
+$rate = $startServer('rate', static fn (string $base): array => $baseEnv($base, ['MCP_RATE_LIMIT' => '2', 'MCP_STATE_DIR' => $rateStateDir]));
 $rateBase = $rate['base'];
 [$rateToken] = $bootstrap($rateBase, 'rate client');
 $rateToken = is_string($rateToken) ? $rateToken : '';
@@ -363,8 +365,7 @@ foreach ($serverHandles as $handle) {
     }
 }
 $mainLog = (string)file_get_contents($main['log']);
-assert_true(str_contains($mainLog, '/mcp'), 'log has at least one /mcp line');
-assert_true(str_contains($mainLog, '/oauth/token'), 'log has at least one /oauth/token line');
+assert_contains(substr($clientId, 0, 8), $mainLog, 'log carries the client_id prefix (8 chars)');
 foreach (array_filter([$token, $refreshToken, $code, $passphrase], 'is_string') as $secret) {
     assert_true(!str_contains($mainLog, $secret), 'log never contains a secret');
 }
