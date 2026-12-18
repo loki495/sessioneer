@@ -153,6 +153,7 @@ assert_true(is_string($r['result']['serverInfo']['version']) && $r['result']['se
 assert_true(array_key_exists('instructions', $r['result']), 'instructions present');
 
 assert_equal('2025-03-26', $handle('{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}')['result']['protocolVersion'], '2025-03-26 echoed');
+assert_equal('2025-11-25', $handle('{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}')['result']['protocolVersion'], '2025-11-25 echoed');
 assert_equal('2025-06-18', $handle('{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":"2024-01-01"}}')['result']['protocolVersion'], 'unsupported protocolVersion falls back to 2025-06-18');
 
 $r = $handle('{"jsonrpc":"2.0","id":4,"method":"ping"}');
