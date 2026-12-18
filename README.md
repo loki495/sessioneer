@@ -73,6 +73,9 @@ from a real one.
   See ["Command line"](#command-line) below and [`docs/cli.md`](docs/cli.md).
 - **Quick Prompt (optional)**: a bearer-token `POST /api/quick-prompt` starts a
   new headless session from a phone shortcut (see "iOS Quick Prompt" below).
+- **Remote MCP server (optional)**: a read-only `POST /mcp` with its own OAuth
+  2.1 login, so a claude.ai connector can see session end states
+  ([docs/mcp.md](docs/mcp.md)).
 - **Rename sessions**: from a session card's `...` menu or the session page's
   details, set your own name for any session; leave it empty to go back to the
   agent's title.
@@ -142,7 +145,7 @@ agent-specific notes.
 
 ## Network binding (read this)
 
-There is **no dashboard login** - the network binding *is* its access control. The optional Quick Prompt endpoint additionally requires its own bearer token. This
+There is **no dashboard login** - the network binding *is* its access control. The optional Quick Prompt endpoint additionally requires its own bearer token. The optional MCP server requires its own OAuth token, and only its paths may be exposed publicly ([docs/mcp.md](docs/mcp.md), "Exposing it"). This
 app is intentionally **not** meant to be reachable from the public
 internet - it can create and kill agent sessions on your machine.
 

@@ -49,6 +49,14 @@ services:
       SHORTCUTS_API_TOKEN: ${SHORTCUTS_API_TOKEN:-}
       SHORTCUTS_RATE_LIMIT: ${SHORTCUTS_RATE_LIMIT:-60}
       QUICK_PROMPT_STATE_DIR: /var/www/quick-prompt-state
+      # Read-only MCP server (docs/mcp.md); mcp.sqlite lives in the quick prompt state volume.
+      MCP_ENABLED: ${MCP_ENABLED:-}
+      MCP_PUBLIC_BASE_URL: ${MCP_PUBLIC_BASE_URL:-}
+      MCP_AUTHORIZE_PASSPHRASE_HASH: ${MCP_AUTHORIZE_PASSPHRASE_HASH:-}
+      MCP_ALLOWED_REDIRECT_URIS: ${MCP_ALLOWED_REDIRECT_URIS:-}
+      MCP_ACCESS_TOKEN_TTL: ${MCP_ACCESS_TOKEN_TTL:-3600}
+      MCP_REFRESH_TOKEN_TTL: ${MCP_REFRESH_TOKEN_TTL:-2592000}
+      MCP_RATE_LIMIT: ${MCP_RATE_LIMIT:-60}
     volumes:
       # Code is mounted, not copied into the image, so edits show up on the
       # next request with no rebuild/restart needed. public/ (the docroot -
