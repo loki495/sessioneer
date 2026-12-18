@@ -219,3 +219,9 @@ test_dropped_dashboard.php 8
 test_dropped_resume.php 8
 test_ui_dropped.php 10
 test_ui_dropped_browser.php 45
+test_end_state_service.php 1
+test_mcp_read_service.php 1
+test_transcript_redactor.php 1
+test_status_line_sections.php 1
+test_status_line_waiting_items.php 3
+test_format_bypass_log.php 1

@@ -912,6 +912,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'flow_resets':
             return \HostAgent\SessionFlow\ResetSchedule::resets();
 
+        case 'mcp_read':
+            return \HostAgent\Mcp\McpReadService::handle($request);
+
         case 'flow_schedule':
             return \HostAgent\SessionFlow\ResetSchedule::schedule($request);
 

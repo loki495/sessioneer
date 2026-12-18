@@ -255,6 +255,14 @@ The remaining Inbox cards have one section per non-empty bucket, titled `<label>
 5. **Idle**: everything else. Starts collapsed.
 6. **Problems**: a turn error or an exhausted quota (exhausted sessions appear in **Out of quota** instead).
 
+The status line comes from the final reply, which the UI reads in the rule 1226 format: `## Result` first, optional
+sections (`## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on`, `## Links`), and `## Status`
+last. `## Status` holds exactly one of six phrases (`Safe to archive this session.`, `Continue in this session: ...`,
+`Continue in a different session: ...`, `Waiting on Andres: ...`, `Waiting on other work: ...`, `All planned work is
+done.`), with trailing `[complete ...]` or `[work ...]` lines ignored. A reply with no `## Status` heading still parses
+by the old rule: the status line among its last three non-empty lines. Each line of `## Waiting on` is one waiting item;
+the digest lists them one per line, while the Inbox keeps one card in one bucket per session.
+
 A session lands in the first bucket that matches, so a working session is **Running** even when its status line
 still says it waits on you. Every section except **Needs you** sorts newest activity first. Worker sessions are not
 nested under their parent in Inbox or Projects; a card shows a "spawned by" line instead. **Hide idle unstarred**
