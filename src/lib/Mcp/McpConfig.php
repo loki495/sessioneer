@@ -18,6 +18,18 @@ final class McpConfig
         return is_string($hash) && $hash !== '' && str_starts_with($hash, '$');
     }
 
+    /** Write tools are offered only when the operator opts in with exactly 1; re-read on every call. */
+    public static function write_enabled(): bool
+    {
+        return getenv('MCP_WRITE_ENABLED') === '1' && self::enabled();
+    }
+
+    /** @return list<string> */
+    public static function scopes_supported(): array
+    {
+        return self::write_enabled() ? ['sessions:read', 'sessions:write'] : ['sessions:read'];
+    }
+
     public static function base_url(): string
     {
         $url = getenv('MCP_PUBLIC_BASE_URL');
@@ -67,6 +79,17 @@ final class McpConfig
     public static function rate_limit(): int
     {
         return self::int_env('MCP_RATE_LIMIT', 60, 1, 600);
+    }
+
+    public static function write_rate_limit(): int
+    {
+        return self::int_env('MCP_WRITE_RATE_LIMIT', 10, 1, 100);
+    }
+
+    public static function debug(): bool
+    {
+        $value = getenv('SESSIONEER_DEBUG');
+        return is_string($value) && in_array(strtolower($value), ['1', 'true', 'yes', 'on'], true);
     }
 
     public static function state_dir(): string

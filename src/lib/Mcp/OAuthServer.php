@@ -89,7 +89,7 @@ final class OAuthServer
             '_http' => 200,
             'resource' => McpConfig::resource(),
             'authorization_servers' => [McpConfig::base_url()],
-            'scopes_supported' => ['sessions:read'],
+            'scopes_supported' => McpConfig::scopes_supported(),
             'bearer_methods_supported' => ['header'],
         ];
     }
@@ -110,7 +110,7 @@ final class OAuthServer
             'grant_types_supported' => ['authorization_code', 'refresh_token'],
             'code_challenge_methods_supported' => ['S256'],
             'token_endpoint_auth_methods_supported' => ['none'],
-            'scopes_supported' => ['sessions:read'],
+            'scopes_supported' => McpConfig::scopes_supported(),
         ];
     }
 
@@ -266,6 +266,7 @@ final class OAuthServer
                 'request_id' => $requestId,
                 'client_name' => $client['client_name'],
                 'redirect_host' => parse_url($redirectUri, PHP_URL_HOST) ?? '',
+                'write_offered' => McpConfig::write_enabled(),
                 'error' => null,
             ],
         ];
@@ -329,6 +330,7 @@ final class OAuthServer
                     'request_id' => $requestId,
                     'client_name' => $client !== null ? $client['client_name'] : null,
                     'redirect_host' => parse_url($req['redirect_uri'], PHP_URL_HOST) ?? '',
+                    'write_offered' => McpConfig::write_enabled(),
                     'error' => 'Wrong passphrase',
                 ],
             ];
@@ -336,7 +338,9 @@ final class OAuthServer
 
         $this->store->release_attempt($reservation['failure_id'] ?? 0);
         $code = self::b64url(random_bytes(32));
-        $this->store->issue_code(hash('sha256', $code), $req['client_id'], $req['redirect_uri'], $req['code_challenge'], $now + self::CODE_TTL);
+        // Write is granted only by the checkbox's exact value while the gate is on at this moment.
+        $scope = McpConfig::write_enabled() && ($post['grant_write'] ?? null) === '1' ? 'sessions:read sessions:write' : 'sessions:read';
+        $this->store->issue_code(hash('sha256', $code), $req['client_id'], $req['redirect_uri'], $req['code_challenge'], $now + self::CODE_TTL, $scope);
         $this->store->consume_auth_request(hash('sha256', $requestId));
         return self::redirect($req['redirect_uri'], ['code' => $code, 'state' => $req['state'], 'iss' => $issuer]);
     }
@@ -402,7 +406,7 @@ final class OAuthServer
             'token_type' => 'Bearer',
             'expires_in' => McpConfig::access_ttl(),
             'refresh_token' => is_string($result['refresh_token'] ?? null) ? $result['refresh_token'] : '',
-            'scope' => 'sessions:read',
+            'scope' => is_string($result['scope'] ?? null) ? $result['scope'] : 'sessions:read',
         ];
     }
 
@@ -426,7 +430,7 @@ final class OAuthServer
             'token_type' => 'Bearer',
             'expires_in' => McpConfig::access_ttl(),
             'refresh_token' => is_string($result['refresh_token'] ?? null) ? $result['refresh_token'] : '',
-            'scope' => 'sessions:read',
+            'scope' => is_string($result['scope'] ?? null) ? $result['scope'] : 'sessions:read',
         ];
     }
 
@@ -441,7 +445,6 @@ final class OAuthServer
             $token = $match[1];
         }
         if (!is_string($token)) return null;
-        $clientId = $this->store->authenticate_token(hash('sha256', $token), ($this->now)());
-        return $clientId === null ? null : ['client_id' => $clientId, 'scope' => 'sessions:read'];
+        return $this->store->authenticate_token(hash('sha256', $token), ($this->now)());
     }
 }

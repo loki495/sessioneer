@@ -844,6 +844,8 @@ function sessioneer_dispatch_action(array $request): array
             return LaunchService::list_sessions($request);
 
         case 'launch_send':
+            // Only McpWriteService may name an external sender; a socket request never gets the connector's stamp.
+            unset($request['external_sender']);
             $r = LaunchService::send($request);
             ParentNotifyService::note_send($request, $r);
 
@@ -914,6 +916,9 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'mcp_read':
             return \HostAgent\Mcp\McpReadService::handle($request);
+
+        case 'mcp_write':
+            return \HostAgent\Mcp\McpWriteService::handle($request);
 
         case 'flow_schedule':
             return \HostAgent\SessionFlow\ResetSchedule::schedule($request);

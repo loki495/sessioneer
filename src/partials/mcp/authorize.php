@@ -12,6 +12,7 @@
   .error { background: #fee2e2; color: #b91c1c; padding: 8px 12px; border-radius: 6px; margin-bottom: 16px; }
   label { display: block; font-weight: 600; margin-bottom: 4px; }
   input[type=password] { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; margin-bottom: 16px; }
+  .write-grant { font-weight: 400; margin-bottom: 16px; }
   .actions { display: flex; gap: 12px; }
   button { flex: 1; padding: 10px; border: 0; border-radius: 6px; font-weight: 600; cursor: pointer; }
   .approve { background: #16a34a; color: #fff; }
@@ -29,6 +30,9 @@
       <input type="hidden" name="request_id" value="<?= $this->e($request_id ?? '') ?>">
       <label for="passphrase">Authorize passphrase</label>
       <input type="password" id="passphrase" name="passphrase" autocomplete="current-password">
+      <?php if (!empty($write_offered)): ?>
+        <label class="write-grant"><input type="checkbox" name="grant_write" value="1"> Also allow this client to send messages to your sessions and answer their prompts. Answering can approve a permission prompt, which lets that session run the command it asked for.</label>
+      <?php endif; ?>
       <div class="actions">
         <button type="submit" name="decision" value="approve" class="approve">Approve</button>
         <button type="submit" name="decision" value="deny" class="deny">Deny</button>
