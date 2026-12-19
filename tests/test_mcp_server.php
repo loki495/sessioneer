@@ -18,16 +18,17 @@ use App\Mcp\McpTools;
 // ---- tools ----------------------------------------------------------------------------------
 
 echo "Tool names\n";
-assert_equal(['list_sessions', 'get_session', 'digest', 'quota_resets'], McpTools::NAMES, 'exactly the four read tools');
+$readNames = ['list_sessions', 'get_session', 'digest', 'quota_resets', 'list_ai_docs', 'get_ai_doc', 'get_cli_usage', 'get_usage', 'get_next', 'list_wakes', 'list_dropped', 'list_peers'];
+assert_equal($readNames, McpTools::NAMES, 'exactly the twelve read tools: the original four, then amendment 4 section A in order');
 
 echo "Definitions\n";
 $defs = McpTools::definitions();
-assert_equal(4, count($defs), 'four definitions');
+assert_equal(12, count($defs), 'twelve read definitions');
 $byName = [];
 foreach ($defs as $d) {
     $byName[$d['name']] = $d;
 }
-assert_equal(['list_sessions', 'get_session', 'digest', 'quota_resets'], array_keys($byName), 'one definition per name, in NAMES order');
+assert_equal($readNames, array_keys($byName), 'one definition per name, in NAMES order');
 
 foreach ($defs as $d) {
     foreach (['name', 'title', 'description', 'inputSchema', 'annotations'] as $k) {

@@ -269,14 +269,15 @@ $method = static function (string $base, string $token, string $m, string $param
 };
 $toolNames = static fn (array $r): array => array_column($r['body']['result']['tools'] ?? [], 'name');
 
-$readTools = ['list_sessions', 'get_session', 'digest', 'quota_resets'];
+$readTools = ['list_sessions', 'get_session', 'digest', 'quota_resets', 'list_ai_docs', 'get_ai_doc', 'get_cli_usage', 'get_usage', 'get_next', 'list_wakes', 'list_dropped', 'list_peers'];
+$runTools = ['launch_session', 'resume_session', 'kill_session', 'schedule_wake', 'cancel_wake', 'schedule_reset', 'rotate_session', 'offer_rotation'];
 // Carried by the malformed-reply, rate-limited and down calls, so every log and database can be scanned for them.
 $runMarker = 'RUNMARK' . bin2hex(random_bytes(8));
 $runSecret = 'sk-ant-api03-' . bin2hex(random_bytes(20));
 $markedMessage = "hi {$runMarker} {$runSecret}";
 $rateText = 'Write rate limit reached; try again later';
-$instructions = 'Use the sessioneer tools to read tracked agent sessions; when allowed, send them messages and answer their prompts.';
-$checkboxLabel = 'Also allow this client to send messages to your sessions and answer their prompts. Answering can approve a permission prompt, which lets that session run the command it asked for.';
+$instructions = 'Use the sessioneer tools to read tracked agent sessions, the sessioneer CLI reference and the AI workflow docs; when allowed, message, answer, start, resume, wake, rotate and stop sessions.';
+$checkboxLabel = 'Also allow this client to send messages to your sessions, answer their prompts, and start, resume, wake, rotate and stop sessions. Answering can approve a permission prompt, which lets that session run the command it asked for.';
 
 // ---- servers --------------------------------------------------------------------------------
 
@@ -348,10 +349,10 @@ assert_equal($readTools, $toolNames($method($on['base'], $refreshedReadToken, 't
 echo "Initialize\n";
 assert_equal($instructions, $method($on['base'], $writeToken, 'initialize', '{"protocolVersion":"2025-06-18"}')['body']['result']['instructions'] ?? null, 'gate on, write token: instructions');
 assert_equal($instructions, $method($on['base'], $readToken, 'initialize', '{"protocolVersion":"2025-06-18"}')['body']['result']['instructions'] ?? null, 'gate on, read token: instructions');
-$instructionsToday = 'Use the sessioneer tools to read tracked agent sessions.';
+$instructionsToday = 'Use the sessioneer tools to read tracked agent sessions, the sessioneer CLI reference and the AI workflow docs.';
 foreach (['off' => $off, "'true'" => $offOdd] as $label => $srv) {
     foreach (['write' => $writeToken, 'read' => $readToken] as $kind => $tokenValue) {
-        assert_equal($instructionsToday, $method($srv['base'], $tokenValue, 'initialize', '{"protocolVersion":"2025-06-18"}')['body']['result']['instructions'] ?? null, "gate {$label}, {$kind} token: instructions are exactly today's");
+        assert_equal($instructionsToday, $method($srv['base'], $tokenValue, 'initialize', '{"protocolVersion":"2025-06-18"}')['body']['result']['instructions'] ?? null, "gate {$label}, {$kind} token: the amendment-4 gate-off instructions");
     }
 }
 
@@ -359,14 +360,18 @@ foreach (['off' => $off, "'true'" => $offOdd] as $label => $srv) {
 
 echo "tools/list\n";
 $listRead = $method($on['base'], $readToken, 'tools/list');
-assert_equal($readTools, $toolNames($listRead), 'deny 1: read token, gate on: only the four read tools');
+assert_equal($readTools, $toolNames($listRead), 'deny 1: read token, gate on: only the twelve read tools');
 $listWrite = $method($on['base'], $writeToken, 'tools/list');
 $writeNames = $toolNames($listWrite);
-assert_equal($readTools, array_slice($writeNames, 0, 4), 'success 3: write token, gate on: the four read tools come first');
-assert_equal(['send_message', 'answer_prompt'], array_slice($writeNames, 4), 'success 3: write token, gate on: then send_message and answer_prompt, in that order, nothing else');
+assert_equal($readTools, array_slice($writeNames, 0, 12), 'success 3: write token, gate on: the twelve read tools come first');
+$writeTail = array_slice($writeNames, 12);
+sort($writeTail);
+$writeExpected = array_merge(['send_message', 'answer_prompt'], $runTools);
+sort($writeExpected);
+assert_equal($writeExpected, $writeTail, 'success 3: write token, gate on: then exactly send_message, answer_prompt and the eight run tools (22 in all)');
 assert_equal(
-    canonical(array_slice($listRead['body']['result']['tools'] ?? [], 0, 4)),
-    canonical(array_slice($listWrite['body']['result']['tools'] ?? [], 0, 4)),
+    canonical(array_slice($listRead['body']['result']['tools'] ?? [], 0, 12)),
+    canonical(array_slice($listWrite['body']['result']['tools'] ?? [], 0, 12)),
     'the read tool definitions are identical for both tokens'
 );
 
@@ -429,7 +434,7 @@ echo "Deny 2: gate off with a write token\n";
 foreach (['off' => $off, "'true'" => $offOdd] as $label => $srv) {
     $listOffW = $method($srv['base'], $writeToken, 'tools/list');
     $listOffR = $method($srv['base'], $readToken, 'tools/list');
-    assert_equal($readTools, $toolNames($listOffW), "gate {$label}: a write token lists only the four read tools");
+    assert_equal($readTools, $toolNames($listOffW), "gate {$label}: a write token lists only the twelve read tools");
     $sameId = static fn (string $raw): string => (string)preg_replace('/"id":\d+/', '"id":0', $raw);
     assert_equal($sameId($listOffR['raw']), $sameId($listOffW['raw']), "gate {$label}: tools/list is byte-for-byte the read token's (ids aside)");
     foreach (['send_message' => ['target' => 'cc-a', 'message' => 'hi'], 'answer_prompt' => ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes']] as $name => $args) {
@@ -666,7 +671,7 @@ $rows = $audit($stateOn);
 $row = end($rows) ?: [];
 $cols = array_keys($row);
 sort($cols);
-$expectedCols = ['answers', 'at', 'client', 'detail', 'id', 'label', 'option', 'outcome', 'target', 'text_chars', 'tool'];
+$expectedCols = ['answers', 'at', 'client', 'detail', 'id', 'label', 'option', 'outcome', 'params', 'target', 'text_chars', 'tool'];
 assert_equal($expectedCols, $cols, 'write_audit has exactly the contract columns');
 assert_true((int)($row['at'] ?? 0) >= $before && (int)($row['at'] ?? 0) <= $after, 'audit at is the unix time of the call');
 assert_equal($writeClient8, $row['client'] ?? null, 'audit client is the first 8 chars of the client id');
@@ -677,6 +682,7 @@ assert_true(($row['text_chars'] ?? null) !== null && (int)$row['text_chars'] !==
 assert_equal(null, col($row, 'option'), 'audit option null for a send');
 assert_equal(null, col($row, 'label'), 'audit label null for a send');
 assert_equal(null, col($row, 'answers'), 'audit answers null for a send');
+assert_equal(null, col($row, 'params'), 'amendment 4: audit params NULL for a send');
 assert_equal('ok', $row['outcome'] ?? null, 'success 1: audit outcome ok');
 assert_equal('Sent', $row['detail'] ?? null, 'success 1: audit detail is the host message');
 assert_true(!in_array($msg, array_map('strval', $row), true), 'the message text is not stored');
@@ -694,6 +700,7 @@ assert_equal('ok', $row['outcome'] ?? null, 'success 2: audit outcome ok');
 assert_equal('Answered', $row['detail'] ?? null, 'success 2: audit detail is the host message');
 assert_equal(null, col($row, 'text_chars'), 'audit text_chars NULL when no text is sent');
 assert_equal(null, col($row, 'answers'), 'audit answers NULL for an option call');
+assert_equal(null, col($row, 'params'), 'amendment 4: audit params NULL for an answer');
 
 $res = $call($on['base'], $writeToken, 'answer_prompt', ['target' => 'cc-q', 'option' => 3, 'expected_label' => 'No', 'text' => 'not that file ✗']);
 $rows = $audit($stateOn);

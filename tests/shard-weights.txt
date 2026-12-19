@@ -228,3 +228,7 @@ test_mcp_server.php 2
 test_mcp_routes.php 2
 test_mcp_http.php 3
 test_mcp_write_server.php 33
+test_mcp_read_tools_extra.php 4
+test_mcp_run_schedule.php 3
+test_mcp_run_server.php 10
+test_mcp_run_service.php 45
