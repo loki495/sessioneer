@@ -325,7 +325,7 @@ assert_equal(200, $list['status'], 'tools/list over HTTP is 200');
 $listBody = json_decode($list['body'], true);
 $tools = is_array($listBody) ? ($listBody['result']['tools'] ?? []) : [];
 $names = array_column($tools, 'name');
-assert_equal(['list_sessions', 'get_session', 'digest', 'quota_resets'], $names, 'tools/list returns the four tool names');
+assert_equal(['list_sessions', 'get_session', 'digest', 'quota_resets', 'list_ai_docs', 'get_ai_doc', 'get_cli_usage', 'get_usage', 'get_next', 'list_wakes', 'list_dropped', 'list_peers'], $names, 'tools/list returns the twelve read tool names (write gate off)');
 $assertHeaders($list, 'tools/list');
 
 // tools/call with no host agent reachable -> isError with the unavailable text

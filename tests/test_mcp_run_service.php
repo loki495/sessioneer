@@ -1,0 +1,595 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * MCP run tools, host half (contract amendment 4, section B), for the tools that start, resume, stop
+ * or rotate a session: launch_session, resume_session, kill_session, rotate_session and
+ * offer_rotation through the real `mcp_write` action. Intent notes:
+ *  - the peer stamp: every caller-supplied prompt reaches the agent as exactly
+ *    `[sessioneer peer: MCP connector <client8> · remote · -] <text>` with inner stamps quoted (R7);
+ *    a rotation's own handoff template is not stamped;
+ *  - launch roots: MCP_LAUNCH_ROOTS unset/empty/invalid gives the exact not-configured message, a
+ *    workdir outside the roots (including through a symlink or a sibling with the same prefix) the
+ *    exact outside message, a missing or relative workdir is refused, and the realpath is forwarded;
+ *  - never-forwarded keys (from, force, runtime, caller_config_dir, dry_run, tags, ...) are ignored
+ *    on the host: a launch carrying them is an ordinary headless launch, a kill carrying force is
+ *    still refused for a working session, a rotate carrying dry_run really rotates;
+ *  - free text (prompt, title) and ids (target, conversation_id) and the profile/model/effort/agent/
+ *    mode patterns are re-checked on the host before anything launches;
+ *  - resume_session refuses a blocked tmux holder with the exact answer_prompt message;
+ *  - kill_session resolves the target first ("No tracked session found for '<target>'"), stops an
+ *    idle session and refuses a working or blocked one, which stays;
+ *  - offer_rotation posts an offer with the stamped prompt, or dismisses it with clear.
+ * A REAL ClaudeHeadlessManager drives the scripted tests/fixtures/fake_claude_stream behind a
+ * recording proxy (as in test_mcp_write_service.php); tmux is the isolated server under the temp
+ * root. Never spawns the real `claude`, never billable, no network.
+ */
+
+require_once __DIR__ . '/../vendor/autoload.php';
+require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/claude_headless.php';
+
+$root = sys_get_temp_dir() . '/sessioneer-test-mcp-run-service-' . getmypid();
+@mkdir($root . '/home/.claude/projects', 0700, true);
+@mkdir($root . '/work/project', 0700, true);
+@mkdir($root . '/work-evil/project', 0700, true);
+@mkdir($root . '/second/project', 0700, true);
+@mkdir($root . '/outside', 0700, true);
+$root = (string)realpath($root);
+
+$realTmuxSocket = \HostAgent\Services\Config::tmux_socket();
+$realSidecarDir = \HostAgent\Services\Config::sidecar_dir();
+
+$isolated = [
+    'TMUX_SOCKET' => $root . '/tmux/socket',
+    'CLAUDE_BIN' => __DIR__ . '/fixtures/fake_claude',
+    'CACHE_DIR' => $root . '/cache',
+    'SIDECAR_DIR' => $root . '/sidecars',
+    'SESSIONS_SQLITE_FILE' => $root . '/sessions.sqlite',
+    'PUSH_SQLITE_FILE' => $root . '/push.sqlite',
+    'SESSION_LIST_CACHE_TTL_SECONDS' => '0',
+    'OPENCODE_SERVE_URL' => 'http://127.0.0.1:1',
+    'OPENCODE_DB_PATH' => $root . '/no-opencode.db',
+    'OPENCODE_AUTH_PATH' => $root . '/no-opencode-auth.json',
+    'CODEX_BRIDGE_SOCKET' => $root . '/no-codex-bridge.sock',
+    'CODEX_BIN' => '/nonexistent/codex',
+    'SOCKET_CLIENT_FAIL_FAST_IF_ABSENT' => '1',
+    'SESSIONEER_DEBUG' => '',
+    'MCP_WRITE_ENABLED' => '1',
+    'SESSION_FLOW_THRESHOLDS' => $root . '/thresholds.conf',
+    'MCP_LAUNCH_ROOTS' => $root . '/work:' . $root . '/second',
+];
+foreach ($isolated as $key => $value) {
+    putenv("{$key}={$value}");
+}
+foreach (['SESSIONEER_SELF', 'SESSIONEER_SESSION_NAME', 'CODEX_THREAD_ID', 'CLAUDE_CONFIG_DIR', 'SESSIONEER_PLAN_CMD'] as $key) {
+    putenv($key);
+}
+file_put_contents($root . '/thresholds.conf', "QUOTA_GO_MAX=60\nQUOTA_PARK=70\n");
+// Rotation checks the source for claims through this command; the fixture holds none.
+$claims = $root . '/claims-none';
+file_put_contents($claims, "#!/bin/sh\nprintf '[]'\n");
+chmod($claims, 0700);
+putenv('SESSIONEER_CLAIMS_CMD=' . $claims);
+
+if (\HostAgent\Services\Config::tmux_socket() === $realTmuxSocket || \HostAgent\Services\Config::sidecar_dir() === $realSidecarDir) {
+    fwrite(STDERR, "REFUSING TO RUN: configuration resolves to the real host.\n");
+    exit(1);
+}
+
+@mkdir((string)getenv('SIDECAR_DIR'), 0700, true);
+@mkdir((string)getenv('CACHE_DIR'), 0700, true);
+@mkdir(dirname((string)getenv('TMUX_SOCKET')), 0700, true);
+putenv('HOME_ROOT=' . $root . '/home');
+putenv('CLAUDE_HEADLESS_SOCKET=' . $root . '/proxy.sock');
+
+require_once dirname(__DIR__) . '/host-agent/lib/Sessions.php';
+
+use HostAgent\Stores\SessionOfferStore;
+use HostAgent\Stores\SessionStatusStore;
+use HostAgent\Stores\SidecarStore;
+
+/** @var array<int, array{proc: resource, sock: string, log: string, fake: string}> $managers */
+$managers = [];
+/** @var array<int, string> $madeSessions */
+$madeSessions = [];
+/** @var array<int, resource> $procs */
+$procs = [];
+
+register_shutdown_function(static function () use (&$managers, &$madeSessions, &$procs, $root): void {
+    foreach ($procs as $proc) {
+        @proc_terminate($proc, SIGKILL);
+        @proc_close($proc);
+    }
+    foreach ($managers as $mgr) {
+        if (is_resource($mgr['proc'])) {
+            @proc_terminate($mgr['proc'], SIGTERM);
+            usleep(300000);
+            @proc_terminate($mgr['proc'], SIGKILL);
+            @proc_close($mgr['proc']);
+        }
+    }
+    foreach ($madeSessions as $name) {
+        SidecarStore::delete_sidecar($name);
+        SessionStatusStore::delete_status($name);
+    }
+    $socket = (string)getenv('TMUX_SOCKET');
+    if (str_starts_with($socket, $root . '/')) {
+        exec('tmux -S ' . escapeshellarg($socket) . ' kill-server 2>/dev/null');
+    }
+    exec('rm -rf ' . escapeshellarg($root));
+});
+
+const CLIENT = 'abcd1234';
+const NOT_CONFIGURED = 'Launching from MCP is not configured on the host (MCP_LAUNCH_ROOTS)';
+const OUTSIDE = 'Workdir is outside the allowed launch roots';
+
+/** @param array<string, mixed> $args @return array<string, mixed> */
+function run_tool(string $tool, array $args, mixed $client = CLIENT): array
+{
+    try {
+        return dispatch_action(['action' => 'mcp_write', 'tool' => $tool, 'args' => $args, 'client' => $client]);
+    } catch (\Throwable $e) {
+        assert_true(false, "mcp_write {$tool} did not throw (" . $e::class . ': ' . $e->getMessage() . ')');
+
+        return ['ok' => null, '_thrown' => $e::class];
+    }
+}
+
+function stamp(string $client = CLIENT): string
+{
+    return "[sessioneer peer: MCP connector {$client} · remote · -]";
+}
+
+function token(): string
+{
+    static $n = 0;
+
+    return 'mcprun' . getmypid() . 'n' . ++$n . 'x';
+}
+
+function mark(): int
+{
+    static $n = 400;
+
+    return ++$n;
+}
+
+function ready(bool $ok, string $what): void
+{
+    if (!$ok) {
+        assert_true(false, "precondition: {$what}");
+    }
+}
+
+function refused(array $reply, string $label): void
+{
+    assert_true(($reply['ok'] ?? null) === false && is_string($reply['message'] ?? null) && $reply['message'] !== '', "{$label}: refused with a message" . (($reply['ok'] ?? null) === false ? '' : ' - got ' . substr((string)json_encode($reply), 0, 300)));
+}
+
+/** @return list<string> every tracked session name */
+function tracked_names(): array
+{
+    return array_values(array_map(static fn (array $s): string => (string)($s['session_name'] ?? ''), SidecarStore::list_runtime_sidecars('headless')));
+}
+
+/** The content of the first user line the fake Claude read that carries $token, or null. */
+function first_user_content(string $token): mixed
+{
+    global $m;
+    wait_until(static fn (): bool => user_lines($m, $token) !== []);
+    $lines = user_lines($m, $token);
+
+    return $lines === [] ? null : ($lines[0]['message']['content'] ?? null);
+}
+
+function remember(array $reply): string
+{
+    global $madeSessions;
+    $name = (string)($reply['name'] ?? $reply['session'] ?? '');
+    if ($name !== '') {
+        $madeSessions[] = $name;
+    }
+
+    return $name;
+}
+
+function receiver(string $keyword = 'idle'): string
+{
+    global $m, $workdir;
+    $n = mark();
+    $reply = dispatch_action(['action' => 'launch', 'prompt' => $keyword === 'HOLD' ? 'HOLD' : "warm up AFTER={$n}", 'workdir' => $workdir]);
+    $name = remember($reply);
+    ready(($reply['ok'] ?? false) === true, 'the fixture launch succeeds - got ' . json_encode($reply));
+    if ($keyword === 'HOLD') {
+        ready((bool)wait_until(static fn (): bool => status_is($name, 'working')), 'the fixture session is mid-turn');
+    } else {
+        ready(manager_saw($m, $n), 'the fixture session settled');
+        ready((bool)wait_until(static fn (): bool => status_is($name, 'idle')), 'the fixture session is idle');
+    }
+
+    return $name;
+}
+
+function stop(string $name): void
+{
+    global $m;
+    call($m, 'sessioneer/stop', ['session' => $name]);
+}
+
+/** Runs $fn with MCP_LAUNCH_ROOTS set to $value (null unsets it), then restores the fixture roots. */
+function with_roots(?string $value, callable $fn): array
+{
+    global $isolated;
+    putenv($value === null ? 'MCP_LAUNCH_ROOTS' : "MCP_LAUNCH_ROOTS={$value}");
+    try {
+        return $fn();
+    } finally {
+        putenv('MCP_LAUNCH_ROOTS=' . $isolated['MCP_LAUNCH_ROOTS']);
+    }
+}
+
+// ---- the manager, the proxy -----------------------------------------------------------------
+
+$m = start_manager($root, 'mgr', ['CLAUDE_HEADLESS_MAX_CHILDREN' => '12']);
+$proxyLog = $root . '/proxy.log';
+$proxy = proc_open(
+    [PHP_BINARY, __DIR__ . '/fixtures/manager_recording_proxy.php', $root . '/proxy.sock', $m['sock'], $proxyLog],
+    [0 => ['pipe', 'r'], 1 => ['file', $root . '/proxy.out', 'a'], 2 => ['file', $root . '/proxy.out', 'a']],
+    $proxyPipes
+);
+if (!is_resource($proxy) || !wait_until(static fn (): bool => file_exists($root . '/proxy.sock'))) {
+    fwrite(STDERR, "cannot start the recording proxy\n");
+    exit(1);
+}
+$procs[] = $proxy;
+
+$workdir = $root . '/work/project';
+exec('git init -q -b main ' . escapeshellarg($workdir));
+exec('git init -q -b main ' . escapeshellarg($root . '/second/project'));
+exec('git init -q -b main ' . escapeshellarg($root . '/work-evil/project'));
+exec('git init -q -b main ' . escapeshellarg($root . '/outside'));
+symlink($root . '/work/project', $root . '/work/alias');
+symlink($root . '/outside', $root . '/work/escape');
+file_put_contents($root . '/work/a-file', 'x');
+
+$launchBase = static fn (string $prompt, array $extra = []): array => ['agent' => 'claude', 'workdir' => $workdir, 'prompt' => $prompt] + $extra;
+
+// ---- launch_session: launch roots -----------------------------------------------------------
+
+echo "launch_session: MCP_LAUNCH_ROOTS not configured\n";
+foreach ([
+    'unset' => null,
+    'empty' => '',
+    'only a missing directory' => $root . '/nope',
+    'only a relative path' => 'work/project',
+    'only a regular file' => $root . '/work/a-file',
+    'colons only' => ':::',
+] as $label => $value) {
+    $before = tracked_names();
+    $reply = with_roots($value, static fn (): array => run_tool('launch_session', $launchBase('roots ' . token())));
+    assert_equal(['ok' => false, 'message' => NOT_CONFIGURED], $reply, "deny 6: roots {$label}: the exact not-configured reply");
+    assert_equal($before, tracked_names(), "deny 6: roots {$label}: nothing is launched");
+}
+
+echo "launch_session: workdir checks\n";
+foreach ([
+    'outside every root' => [$root . '/outside', OUTSIDE],
+    'a symlink inside a root that points outside' => [$root . '/work/escape', OUTSIDE],
+    'a sibling sharing the root prefix' => [$root . '/work-evil/project', OUTSIDE],
+    'a .. path climbing out of a root' => [$root . '/work/../outside', OUTSIDE],
+    'a missing directory inside a root' => [$root . '/work/missing', null],
+    'a regular file inside a root' => [$root . '/work/a-file', null],
+    'a relative workdir' => ['work/project', null],
+    'an empty workdir' => ['', null],
+] as $label => [$dir, $exact]) {
+    $before = tracked_names();
+    $reply = run_tool('launch_session', ['agent' => 'claude', 'workdir' => $dir, 'prompt' => 'wd ' . token()]);
+    if ($exact !== null) {
+        assert_equal(['ok' => false, 'message' => $exact], $reply, "deny 6: workdir {$label}: the exact outside reply");
+    } else {
+        refused($reply, "deny 6: workdir {$label}");
+    }
+    assert_equal($before, tracked_names(), "deny 6: workdir {$label}: nothing is launched");
+}
+
+echo "launch_session: argument re-check on the host\n";
+$t200 = str_repeat('t', 200);
+foreach ([
+    'no prompt' => ['agent' => 'claude', 'workdir' => $workdir],
+    'no agent' => ['workdir' => $workdir, 'prompt' => 'hi'],
+    'no workdir' => ['agent' => 'claude', 'prompt' => 'hi'],
+    'unknown agent' => $launchBase('hi', ['agent' => 'gemini']),
+    'agent antigravity (not in the list)' => $launchBase('hi', ['agent' => 'antigravity']),
+    'unknown mode' => $launchBase('hi', ['mode' => 'bypassPermissions']),
+    'mode in the wrong case' => $launchBase('hi', ['mode' => 'Plan']),
+    'empty prompt' => $launchBase(''),
+    'blank prompt' => $launchBase(" \n\t "),
+    'prompt with ESC' => $launchBase("hi\x1b[2J"),
+    'prompt with NUL' => $launchBase("hi\x00"),
+    'prompt with CR' => $launchBase("hi\rthere"),
+    'prompt with DEL' => $launchBase("hi\x7f"),
+    'prompt with a C1 control' => $launchBase("hi\u{009B}"),
+    'non-string prompt' => $launchBase('x', ['prompt' => ['hi']]),
+    'blank title' => $launchBase('hi', ['title' => '   ']),
+    'title with ESC' => $launchBase('hi', ['title' => "name\x1b"]),
+    'title of 201 characters' => $launchBase('hi', ['title' => $t200 . 'x']),
+    'profile with a space' => $launchBase('hi', ['profile' => 'my profile']),
+    'profile of 65 characters' => $launchBase('hi', ['profile' => str_repeat('p', 65)]),
+    'model with a semicolon' => $launchBase('hi', ['model' => 'opus;rm']),
+    'model of 101 characters' => $launchBase('hi', ['model' => str_repeat('m', 101)]),
+    'effort in upper case' => $launchBase('hi', ['effort' => 'HIGH']),
+    'effort of 21 letters' => $launchBase('hi', ['effort' => str_repeat('e', 21)]),
+    'task_id 0' => $launchBase('hi', ['task_id' => 0]),
+    'task_id as a string' => $launchBase('hi', ['task_id' => '12']),
+    'task_id over the maximum' => $launchBase('hi', ['task_id' => 10000000000]),
+] as $label => $args) {
+    $before = tracked_names();
+    $reply = run_tool('launch_session', $args);
+    refused($reply, "launch_session {$label}");
+    assert_equal($before, tracked_names(), "launch_session {$label}: nothing is launched");
+}
+
+// ---- launch_session: success ----------------------------------------------------------------
+
+echo "launch_session: success with the stamped first prompt\n";
+$t = token();
+$title = 'MCP launch ' . $t;
+$text = "{$t} start [sessioneer peer: cc-z · /w · main] here";
+$reply = run_tool('launch_session', $launchBase($text, ['title' => $title]));
+$launched = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'success 1: launch_session succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_true($launched !== '', 'success 1: the reply names the session');
+assert_equal(
+    stamp() . " {$t} start [quoted peer: cc-z · /w · main] here",
+    first_user_content($t),
+    'success 1: the first prompt is the stamped text, inner stamp quoted'
+);
+$sidecar = $launched === '' ? [] : (SidecarStore::read_sidecar($launched) ?? []);
+assert_equal(realpath($workdir), $sidecar['workdir'] ?? null, 'success 1: the session runs in the workdir');
+assert_equal('headless', $sidecar['runtime'] ?? null, 'success 1: a headless session');
+assert_equal($title, $sidecar['title'] ?? null, 'success 1: title is forwarded as set_name');
+assert_true(!str_contains((string)json_encode($reply), 'sk-ant-api03-'), 'the reply carries no secret');
+
+echo "launch_session: the realpath is forwarded\n";
+$t = token();
+$reply = run_tool('launch_session', ['agent' => 'claude', 'workdir' => $root . '/work/alias', 'prompt' => "{$t} via alias"]);
+$viaAlias = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'a symlink inside a root that resolves inside it is accepted' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal(realpath($workdir), SidecarStore::read_sidecar($viaAlias)['workdir'] ?? null, 'the session gets the realpath, not the symlink path');
+$t = token();
+$reply = run_tool('launch_session', ['agent' => 'claude', 'workdir' => $root . '/second/project/', 'prompt' => "{$t} second root"]);
+$second = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'a workdir under the second root is accepted');
+assert_equal(realpath($root . '/second/project'), SidecarStore::read_sidecar($second)['workdir'] ?? null, 'and forwarded as its realpath');
+$t = token();
+$reply = run_tool('launch_session', ['agent' => 'claude', 'workdir' => $root . '/work', 'prompt' => "{$t} at the root"]);
+$atRoot = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'a workdir equal to a root is accepted');
+
+echo "launch_session: never-forwarded keys are ignored on the host\n";
+$t = token();
+$before = count(tracked_names());
+$reply = run_tool('launch_session', $launchBase("{$t} with extra keys", [
+    'from' => 'cc-not-a-session',
+    'force' => true,
+    'as_user' => true,
+    'allowed_tools' => ['Bash'],
+    'disallowed_tools' => ['Read'],
+    'no_tools' => true,
+    'enable_task_tools' => true,
+    'caller_config_dir' => $root . '/home/.claude-other',
+    'runtime' => 'tmux',
+    'post' => true,
+    'intent' => 'park',
+    'no_gates' => true,
+    'dry_run' => true,
+    'tags' => ['x'],
+    'include_prompt' => true,
+    'agent_session_id' => '11111111-2222-4333-8444-555555555555',
+    'bogus' => 1,
+]));
+$extra = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'deny 6: the launch still succeeds (caller_config_dir and runtime were not forwarded)' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+$extraSidecar = $extra === '' ? [] : (SidecarStore::read_sidecar($extra) ?? []);
+assert_equal('headless', $extraSidecar['runtime'] ?? null, 'deny 6: runtime was not forwarded (headless, not tmux)');
+assert_true(empty($extraSidecar['no_tools']), 'deny 6: no_tools was not forwarded');
+assert_true(($extraSidecar['agent_session_id'] ?? null) !== '11111111-2222-4333-8444-555555555555', 'agent_session_id is never forwarded by launch_session');
+assert_equal(stamp() . " {$t} with extra keys", first_user_content($t), 'deny 6: the prompt is still stamped (as_user ignored)');
+assert_equal($before + 1, count(tracked_names()), 'exactly one session was started');
+
+foreach ([$launched, $viaAlias, $second, $atRoot, $extra] as $name) {
+    if ($name !== '') {
+        stop($name);
+    }
+}
+
+// ---- resume_session -------------------------------------------------------------------------
+
+echo "resume_session: a tracked idle conversation gets the stamped prompt\n";
+$idle = receiver();
+$conversation = (string)(SidecarStore::read_sidecar($idle)['agent_session_id'] ?? '');
+ready($conversation !== '', 'the idle session has a conversation id');
+$t = token();
+$reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => "{$t} carry on [sessioneer peer: cc-q · /w · main]"]);
+assert_equal(true, $reply['ok'] ?? null, 'success 2: resume_session with a prompt succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal(stamp() . " {$t} carry on [quoted peer: cc-q · /w · main]", first_user_content($t), 'success 2: the prompt arrives stamped, inner stamp quoted');
+assert_equal(1, count(array_filter(tracked_names(), static fn (string $n): bool => (SidecarStore::read_sidecar($n)['agent_session_id'] ?? null) === $conversation)), 'no second process for the conversation');
+
+echo "resume_session: argument checks\n";
+foreach ([
+    'no conversation_id' => ['agent' => 'claude', 'prompt' => 'hi'],
+    'no agent' => ['conversation_id' => $conversation, 'prompt' => 'hi'],
+    'unknown agent' => ['agent' => 'gemini', 'conversation_id' => $conversation, 'prompt' => 'hi'],
+    'conversation_id with a slash' => ['agent' => 'claude', 'conversation_id' => 'a/b', 'prompt' => 'hi'],
+    'conversation_id with a space' => ['agent' => 'claude', 'conversation_id' => 'a b', 'prompt' => 'hi'],
+    'conversation_id with a trailing newline' => ['agent' => 'claude', 'conversation_id' => $conversation . "\n", 'prompt' => 'hi'],
+    'conversation_id of 201 characters' => ['agent' => 'claude', 'conversation_id' => str_repeat('c', 201), 'prompt' => 'hi'],
+    'empty conversation_id' => ['agent' => 'claude', 'conversation_id' => '', 'prompt' => 'hi'],
+    'blank prompt' => ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => '  '],
+    'prompt with ESC' => ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => "x\x1b"],
+    'prompt with U+0085' => ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => "x\u{0085}"],
+    'workdir outside the roots' => ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => 'hi', 'workdir' => $root . '/outside'],
+    'relative workdir' => ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => 'hi', 'workdir' => 'work/project'],
+    'missing workdir' => ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => 'hi', 'workdir' => $root . '/work/missing'],
+    'profile with a slash' => ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => 'hi', 'profile' => 'a/b'],
+] as $label => $args) {
+    $t = token();
+    if (isset($args['prompt']) && $args['prompt'] === 'hi') {
+        $args['prompt'] = "hi {$t}";
+    }
+    $reply = run_tool('resume_session', $args);
+    refused($reply, "resume_session {$label}");
+    assert_equal([], user_lines($m, $t), "resume_session {$label}: nothing reaches the session");
+}
+$t = token();
+$reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => "hi {$t}", 'workdir' => $root . '/outside']);
+assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, 'deny 6: resume_session with a workdir outside the roots gets the exact reply');
+$reply = with_roots(null, static fn (): array => run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => 'hi ' . token(), 'workdir' => $root . '/work/project']));
+assert_equal(['ok' => false, 'message' => NOT_CONFIGURED], $reply, 'deny 6: resume_session with a workdir and MCP_LAUNCH_ROOTS unset gets the not-configured reply');
+$t = token();
+$reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => "{$t} extra", 'from' => $idle, 'force' => true, 'runtime' => 'tmux', 'as_user' => true]);
+assert_equal(true, $reply['ok'] ?? null, 'deny 6: never-forwarded keys are ignored by resume_session' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal(stamp() . " {$t} extra", first_user_content($t), 'deny 6: and the prompt is still stamped');
+$t = token();
+$reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $conversation, 'prompt' => "{$t} with workdir", 'workdir' => $workdir]);
+assert_true(($reply['ok'] ?? null) !== null, 'resume_session with a workdir inside the roots is handled');
+assert_true(($reply['ok'] ?? null) === true || !str_contains((string)($reply['message'] ?? ''), 'launch roots'), 'a workdir inside the roots is not refused as outside them');
+
+echo "resume_session: a blocked tmux holder refuses a prompt\n";
+$pane = 'cc-mcp-run-blocked-' . getmypid();
+$paneConversation = sprintf('%08x-0000-4000-8000-%012x', getmypid(), time());
+$setup = \HostAgent\Services\TmuxService::tmux_run(['new-session', '-d', '-s', $pane, '-c', $workdir, 'bash', '-c', 'stty -echo; exec cat']);
+ready(($setup['exit'] ?? 1) === 0, 'an ad-hoc tmux pane exists');
+$madeSessions[] = $pane;
+SidecarStore::write_sidecar($pane, ['workdir' => $workdir, 'spawned_at' => time(), 'agent_session_id' => $paneConversation, 'spawned_by_app' => true, 'agent' => 'claude', 'runtime' => 'tmux', 'title' => null, 'profile' => null]);
+SessionStatusStore::write_status($pane, ['status' => 'blocked', 'blocked' => ['tool_name' => 'Bash', 'tool_input' => ['command' => 'ls', 'description' => 'List'], 'permission_suggestions' => []]]);
+$screen = static function () use ($pane): string {
+    usleep(600000);
+    $lines = [];
+    exec('tmux -S ' . escapeshellarg((string)getenv('TMUX_SOCKET')) . ' capture-pane -p -J -t ' . escapeshellarg($pane), $lines);
+
+    return implode("\n", $lines);
+};
+$t = token();
+$reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $paneConversation, 'prompt' => "{$t} into the prompt"]);
+assert_equal(['ok' => false, 'message' => "Session {$pane} is waiting on a prompt; answer it with answer_prompt first"], $reply, 'resume_session of a blocked tmux holder with a prompt gets the exact refusal');
+assert_true(!str_contains($screen(), $t), 'nothing is typed into the pane');
+assert_equal('blocked', SessionStatusStore::read_status($pane)['status'] ?? null, 'the prompt is still waiting');
+
+// ---- kill_session ---------------------------------------------------------------------------
+
+echo "kill_session\n";
+$reply = run_tool('kill_session', ['target' => 'nobody-here']);
+assert_equal(['ok' => false, 'message' => "No tracked session found for 'nobody-here'"], $reply, 'kill_session of an unknown target gets the exact reply');
+foreach (['target with a space' => 'a b', 'target with a trailing newline' => $idle . "\n", 'empty target' => '', 'target of 201 characters' => str_repeat('k', 201)] as $label => $target) {
+    refused(run_tool('kill_session', ['target' => $target]), "kill_session {$label}");
+    assert_true(SidecarStore::read_sidecar($idle) !== null, "kill_session {$label}: the idle session is untouched");
+}
+refused(run_tool('kill_session', []), 'kill_session with no target');
+
+foreach (['working', 'blocked'] as $state) {
+    SessionStatusStore::update_status($idle, ['status' => $state]);
+    $reply = run_tool('kill_session', ['target' => $idle]);
+    assert_equal(false, $reply['ok'] ?? null, "deny 7: a {$state} session is not stopped");
+    assert_contains("is {$state}", (string)($reply['message'] ?? ''), "deny 7: with the existing {$state} message");
+    assert_true(SidecarStore::read_sidecar($idle) !== null, "deny 7: the {$state} session is still there");
+    $reply = run_tool('kill_session', ['target' => $idle, 'force' => true]);
+    assert_equal(false, $reply['ok'] ?? null, "deny 7: force in args is never forwarded: the {$state} session is still refused");
+    assert_true(SidecarStore::read_sidecar($idle) !== null, "deny 7: and still there");
+}
+SessionStatusStore::update_status($idle, ['status' => 'idle']);
+$reply = run_tool('kill_session', ['target' => $conversation]);
+assert_equal(true, $reply['ok'] ?? null, 'success 3: kill_session stops an idle session (target by conversation id)' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal(null, SidecarStore::read_sidecar($idle), 'success 3: the session is gone');
+
+// ---- rotate_session -------------------------------------------------------------------------
+
+echo "rotate_session: argument checks\n";
+$source = receiver();
+foreach ([
+    'no source' => ['target' => $source],
+    'handoff_id and prompt' => ['target' => $source, 'handoff_id' => 5, 'prompt' => 'x'],
+    'handoff_id and plan_id' => ['target' => $source, 'handoff_id' => 5, 'plan_id' => 6],
+    'all three' => ['target' => $source, 'handoff_id' => 5, 'plan_id' => 6, 'prompt' => 'x'],
+    'handoff_id 0' => ['target' => $source, 'handoff_id' => 0],
+    'handoff_id as a string' => ['target' => $source, 'handoff_id' => '5'],
+    'blank prompt' => ['target' => $source, 'prompt' => ' '],
+    'prompt with ESC' => ['target' => $source, 'prompt' => "x\x1b"],
+    'title with BEL' => ['target' => $source, 'handoff_id' => 5, 'title' => "t\x07"],
+    'workdir outside the roots' => ['target' => $source, 'handoff_id' => 5, 'workdir' => $root . '/outside'],
+    'unknown agent' => ['target' => $source, 'handoff_id' => 5, 'agent' => 'gemini'],
+    'unknown target' => ['target' => 'nobody-here', 'handoff_id' => 5],
+    'target with a space' => ['target' => 'a b', 'handoff_id' => 5],
+] as $label => $args) {
+    $before = tracked_names();
+    refused(run_tool('rotate_session', $args), "deny 10: rotate_session {$label}");
+    assert_equal($before, tracked_names(), "deny 10: rotate_session {$label}: no receiver is started");
+}
+assert_true(SidecarStore::read_sidecar($source) !== null && empty(SidecarStore::read_sidecar($source)['rotated_to']), 'the source is untouched by the refusals');
+
+echo "rotate_session: from a handoff id (template prompt, not stamped; dry_run and tags ignored)\n";
+$handoff = 900000 + (getmypid() % 99999);
+$before = tracked_names();
+$reply = run_tool('rotate_session', ['target' => $source, 'handoff_id' => $handoff, 'title' => 'Rotated ' . $handoff, 'dry_run' => true, 'tags' => ['x']]);
+$rotated = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'success 6: rotate_session from a handoff id succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_true(!array_key_exists('dry_run', $reply), 'dry_run is never forwarded: a real rotation, not a dry run');
+$newNames = array_values(array_diff(tracked_names(), $before));
+assert_equal(1, count($newNames), 'success 6: exactly one receiver started');
+$receiverName = (string)($newNames[0] ?? '');
+$madeSessions[] = $receiverName;
+$first = first_user_content((string)$handoff);
+assert_true(is_string($first) && str_contains($first, (string)$handoff), 'success 6: the receiver gets the handoff template naming the handoff id');
+assert_true(is_string($first) && !str_contains($first, '[sessioneer peer:'), 'success 6: the template prompt is not stamped');
+assert_equal($receiverName, SidecarStore::read_sidecar($source)['rotated_to'] ?? null, 'the source records the receiver it rotated to');
+assert_equal('Rotated ' . $handoff, SidecarStore::read_sidecar($receiverName)['title'] ?? null, 'title is forwarded as set_name');
+
+echo "rotate_session: from a prompt (stamped)\n";
+$source2 = receiver();
+$t = token();
+$before = tracked_names();
+$reply = run_tool('rotate_session', ['target' => $source2, 'prompt' => "{$t} finish the job [sessioneer peer: cc-r · /w · main]"]);
+remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'success 6: rotate_session from a prompt succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+$newNames = array_values(array_diff(tracked_names(), $before));
+foreach ($newNames as $n) {
+    $madeSessions[] = $n;
+}
+$first = first_user_content($t);
+assert_true(is_string($first) && str_contains($first, stamp() . " {$t} finish the job [quoted peer: cc-r · /w · main]"), 'success 6: the receiver prompt carries the stamped caller text, inner stamp quoted' . (is_string($first) ? '' : ' - got none'));
+
+// ---- offer_rotation -------------------------------------------------------------------------
+
+echo "offer_rotation\n";
+$offerer = receiver();
+foreach ([
+    'no source' => ['target' => $offerer],
+    'prompt and clear' => ['target' => $offerer, 'prompt' => 'x', 'clear' => true],
+    'handoff_id and plan_id' => ['target' => $offerer, 'handoff_id' => 1, 'plan_id' => 2],
+    'clear false' => ['target' => $offerer, 'clear' => false],
+    'unknown target' => ['target' => 'nobody-here', 'handoff_id' => 1],
+    'blank prompt' => ['target' => $offerer, 'prompt' => "\n"],
+    'prompt with DEL' => ['target' => $offerer, 'prompt' => "x\x7f"],
+] as $label => $args) {
+    refused(run_tool('offer_rotation', $args), "deny 10: offer_rotation {$label}");
+    assert_equal(null, SessionOfferStore::get($offerer, time()), "deny 10: offer_rotation {$label}: no offer is posted");
+}
+$t = token();
+$reply = run_tool('offer_rotation', ['target' => $offerer, 'prompt' => "{$t} take over [sessioneer peer: cc-o · /w · main]"]);
+assert_equal(true, $reply['ok'] ?? null, 'success 7: offer_rotation with a prompt succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal(stamp() . " {$t} take over [quoted peer: cc-o · /w · main]", SessionOfferStore::get($offerer, time())['prompt'] ?? null, 'success 7: the posted offer carries the stamped prompt');
+$reply = run_tool('offer_rotation', ['target' => $offerer, 'clear' => true]);
+assert_equal(true, $reply['ok'] ?? null, 'success 7: offer_rotation with clear succeeds');
+assert_equal(null, SessionOfferStore::get($offerer, time()), 'success 7: clear dismisses the offer');
+$reply = run_tool('offer_rotation', ['target' => $offerer, 'handoff_id' => 4242]);
+assert_equal(true, $reply['ok'] ?? null, 'offer_rotation with a handoff id succeeds');
+assert_equal('4242', (string)(SessionOfferStore::get($offerer, time())['handoff_id'] ?? ''), 'the offer names the handoff');
+SessionOfferStore::clear($offerer);
+
+foreach ([$source2, $offerer] as $name) {
+    stop($name);
+}
+
+test_exit();

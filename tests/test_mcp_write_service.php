@@ -158,7 +158,10 @@ function is_fingerprint(mixed $value): bool
 
 echo "Allowlist\n";
 assert_true($hasService, 'HostAgent\\Mcp\\McpWriteService exists');
-assert_equal(['send_message', 'answer_prompt'], $hasService ? constant($serviceClass . '::TOOLS') : null, 'TOOLS is exactly send_message and answer_prompt');
+$writeToolsSorted = ['answer_prompt', 'cancel_wake', 'kill_session', 'launch_session', 'offer_rotation', 'resume_session', 'rotate_session', 'schedule_reset', 'schedule_wake', 'send_message'];
+$toolsActual = $hasService ? (array)constant($serviceClass . '::TOOLS') : [];
+sort($toolsActual);
+assert_equal($writeToolsSorted, $toolsActual, 'TOOLS is exactly send_message, answer_prompt and the eight amendment-4 run tools');
 
 $refusedTool = ['ok' => false, 'message' => 'Unknown or refused tool'];
 foreach (['kill', 'list_sessions', 'get_session', 'digest', 'launch_send', 'launch_answer', 'launch', 'interrupt', 'archive', 'send_peer_message', '', 'SEND_MESSAGE', 'send_message ', '../send_message'] as $tool) {
