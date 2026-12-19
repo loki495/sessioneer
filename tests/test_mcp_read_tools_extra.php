@@ -11,6 +11,8 @@ declare(strict_types=1);
  *    regular files of at most 262144 bytes, are listed (sorted, relative to the root, with bytes) or
  *    readable. Untracked, ignored, tracked symlinks (even pointing inside), gitlinks, files reached
  *    through a symlinked directory leaving the root, deleted files and oversized files never are.
+ *    Encoding is not a listing filter: a tracked non-UTF-8 file is listed, and get_ai_doc on it
+ *    gives exactly "<path> is not a text file" (designer ruling on deny 3).
  *    An unset root, a non-directory or a directory outside any work tree is "not configured". Bad
  *    paths (`..`, `.` segments, empty segments, absolute) are refused on the host too. Content is
  *    redacted;
@@ -146,6 +148,7 @@ try {
     file_put_contents($docs . '/exact.md', str_repeat('a', SIZE_LIMIT));
     file_put_contents($docs . '/big.md', str_repeat('b', SIZE_LIMIT + 1));
     file_put_contents($docs . '/latin1.md', "caf\xe9 \xff\xfe not utf-8\n");
+    // Designer ruling: listing never checks encoding, so this tracked non-UTF-8 file is listed; only get_ai_doc refuses it.
     file_put_contents($docs . '/deleted.md', "gone soon\n");
     file_put_contents($docs . '/linked/file.md', "inside before the swap\n");
     file_put_contents($repo . '/top.md', "outside the root\n");
@@ -178,9 +181,11 @@ try {
         && ($modes['latin1.md'] ?? '') === '100644' && !isset($modes['untracked.md']) && !isset($modes['ignored.md']);
     assert_true($fixtureOk, 'precondition: the fixture index has the expected modes - got ' . json_encode($modes));
 
+    $latinBytes = "caf\xe9 \xff\xfe not utf-8\n";
     $listed = [
         ['path' => 'exact.md', 'bytes' => SIZE_LIMIT],
         ['path' => 'guide.md', 'bytes' => strlen($guide)],
+        ['path' => 'latin1.md', 'bytes' => strlen($latinBytes)],
         ['path' => 'skills/nested/deep.md', 'bytes' => 5],
         ['path' => 'skills/run.sh', 'bytes' => strlen("#!/bin/sh\necho run\n")],
     ];
@@ -209,8 +214,8 @@ try {
     foreach ($neverListed as $path) {
         assert_true(!in_array($path, $paths, true), "deny 3: list_ai_docs never lists {$path}");
     }
-    $withoutLatin = array_values(array_filter($files, static fn (mixed $f): bool => !is_array($f) || ($f['path'] ?? null) !== 'latin1.md'));
-    assert_equal($listed, $withoutLatin, 'success 8: exactly the regular tracked files within the size limit, sorted by path, relative to the root, with bytes');
+    assert_equal($listed, $files, 'success 8: exactly the regular tracked files within the size limit, sorted by path, relative to the root, with bytes (encoding is not checked)');
+    assert_true(in_array('latin1.md', $paths, true), 'ruling: a tracked non-UTF-8 file is listed');
     foreach ($files as $f) {
         $keys = is_array($f) ? array_keys($f) : [];
         sort($keys);
@@ -242,8 +247,7 @@ try {
     }
     $latin = read_tool('get_ai_doc', ['path' => 'latin1.md']);
     assert_equal(false, $latin['ok'] ?? null, 'deny 3: a non-UTF-8 tracked file is refused');
-    assert_true(in_array($latin['message'] ?? null, ['latin1.md is not a text file', 'No such AI doc: latin1.md'], true), "deny 3: with the not-a-text-file (or no-such-doc) message - got '" . ($latin['message'] ?? '') . "'");
-    assert_true(!str_contains((string)json_encode($latin), 'caf'), 'and no content');
+    assert_equal(['ok' => false, 'message' => 'latin1.md is not a text file'], $latin, 'deny 3 (ruling): get_ai_doc on a listed non-UTF-8 file gives exactly the not-a-text-file reply, no content');
 
     foreach (['..', '../top.md', './guide.md', 'skills/../guide.md', 'skills/./run.sh', 'skills//run.sh', '/etc/passwd', $docs . '/guide.md', '', 'has space.md', str_repeat('a', 301)] as $bad) {
         $reply = read_tool('get_ai_doc', ['path' => $bad]);
