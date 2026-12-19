@@ -12,7 +12,6 @@ final class OAuthServer
 
     private const AUTH_REQUEST_TTL = 600;
     private const CODE_TTL = 60;
-    private const MAX_LOCKOUT_FAILURES = 5;
 
     /** @param callable():int|null $now */
     public function __construct(?callable $now = null)
@@ -295,7 +294,7 @@ final class OAuthServer
             return ['_http' => 400, 'error' => 'invalid_request'];
         }
 
-        if ($this->store->recent_failures($now) >= self::MAX_LOCKOUT_FAILURES) {
+        if ($this->store->recent_failures($now) >= OAuthStore::MAX_LOCKOUT_FAILURES) {
             return ['_http' => 429, 'error' => 'temporarily_unavailable'];
         }
 
@@ -305,12 +304,23 @@ final class OAuthServer
             return self::redirect($req['redirect_uri'], ['error' => 'access_denied', 'state' => $req['state'], 'iss' => $issuer]);
         }
 
+        $requestHash = hash('sha256', $requestId);
+        $reservation = $this->store->reserve_attempt($requestHash, $now);
+        if ($reservation['status'] === 'locked') {
+            return ['_http' => 429, 'error' => 'temporarily_unavailable'];
+        }
+        if ($reservation['status'] !== 'ok') {
+            return ['_http' => 400, 'error' => 'invalid_request'];
+        }
+
         $hash = getenv('MCP_AUTHORIZE_PASSPHRASE_HASH');
         $passphrase = $post['passphrase'] ?? null;
         $ok = is_string($passphrase) && is_string($hash) && password_verify($passphrase, $hash);
 
         if (($post['decision'] ?? null) !== 'approve' || !$ok) {
-            $this->store->record_failure($now);
+            if (($reservation['attempts'] ?? 0) >= OAuthStore::MAX_ATTEMPTS_PER_REQUEST) {
+                $this->store->consume_auth_request($requestHash);
+            }
             $client = $this->store->client($req['client_id']);
             return [
                 '_http' => 200,
@@ -324,6 +334,7 @@ final class OAuthServer
             ];
         }
 
+        $this->store->release_attempt($reservation['failure_id'] ?? 0);
         $code = self::b64url(random_bytes(32));
         $this->store->issue_code(hash('sha256', $code), $req['client_id'], $req['redirect_uri'], $req['code_challenge'], $now + self::CODE_TTL);
         $this->store->consume_auth_request(hash('sha256', $requestId));
