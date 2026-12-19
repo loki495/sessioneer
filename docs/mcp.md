@@ -8,7 +8,8 @@ or errored. It is off by default.
 It has no write path. The web container sends the host agent exactly one action, `mcp_read`, and the
 host side (`HostAgent\Mcp\McpReadService`) refuses every tool that is not on its own allowlist, so a
 kill, send or answer cannot be reached through this door. No model is called, and every reply passes
-through `TranscriptRedactor` before it leaves the host.
+through `TranscriptRedactor` before it leaves the host. A value the redactor cannot process (a regex
+error on a very large string) is replaced whole by `[redacted]`.
 
 ## Tools
 

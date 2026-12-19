@@ -68,6 +68,22 @@ assert_equal($code, $redact($code), 'ordinary code is unchanged');
 echo "Invalid UTF-8\n";
 assert_equal('[unreadable]', $redact("bad \xFF bytes"), 'invalid UTF-8 returns [unreadable]');
 
+echo "Fail closed on a regex failure\n";
+$pcre_jit = ini_get('pcre.jit');
+$pcre_limit = ini_get('pcre.backtrack_limit');
+$long_secret = 'password=hunter2hunter2 -----BEGIN PRIVATE KEY-----' . str_repeat('a', 5000);
+assert_equal(1, preg_match('//u', $long_secret), 'the crafted input is valid UTF-8');
+ini_set('pcre.jit', '0');
+ini_set('pcre.backtrack_limit', '100');
+$probe = @preg_replace('#-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)#s', 'x', $long_secret);
+assert_equal(null, $probe, 'the low backtrack limit makes a redactor pattern fail');
+$failed = $redact($long_secret);
+ini_set('pcre.jit', (string) $pcre_jit);
+ini_set('pcre.backtrack_limit', (string) $pcre_limit);
+assert_equal('[redacted]', $failed, 'a failing pattern redacts the whole value');
+assert_equal(false, str_contains($failed, 'hunter2'), 'a failing pattern never leaks the secret');
+assert_equal($prose, $redact($prose), 'ini settings are restored and normal text is unchanged');
+
 echo "Entries\n";
 $entries = [
     ['type' => 'text', 'text' => 'secret: hunter2', 'count' => 3, 'ok' => true, 'none' => null],
