@@ -268,6 +268,10 @@ $method = static function (string $base, string $token, string $m, string $param
 $toolNames = static fn (array $r): array => array_column($r['body']['result']['tools'] ?? [], 'name');
 
 $readTools = ['list_sessions', 'get_session', 'digest', 'quota_resets'];
+// Carried by the malformed-reply, rate-limited and down calls, so every log and database can be scanned for them.
+$runMarker = 'RUNMARK' . bin2hex(random_bytes(8));
+$runSecret = 'sk-ant-api03-' . bin2hex(random_bytes(20));
+$markedMessage = "hi {$runMarker} {$runSecret}";
 $rateText = 'Write rate limit reached; try again later';
 $instructions = 'Use the sessioneer tools to read tracked agent sessions; when allowed, send them messages and answer their prompts.';
 $checkboxLabel = 'Also allow this client to send messages to your sessions and answer their prompts. Answering can approve a permission prompt, which lets that session run the command it asked for.';
@@ -313,6 +317,7 @@ assert_true($writeToken !== '', 'precondition: a write token was issued');
 
 $r = $bootstrap($on['base'], null);
 $readToken = $r['token'];
+assert_true($readToken !== '', 'precondition: a read token was issued');
 $readClient = $r['client'];
 assert_equal('sessions:read', $r['tokBody']['scope'] ?? null, 'deny 3: gate on, checkbox unchecked (field absent): scope sessions:read');
 $r0 = $bootstrap($on['base'], '0');
@@ -356,9 +361,7 @@ assert_equal($readTools, $toolNames($listRead), 'deny 1: read token, gate on: on
 $listWrite = $method($on['base'], $writeToken, 'tools/list');
 $writeNames = $toolNames($listWrite);
 assert_equal($readTools, array_slice($writeNames, 0, 4), 'success 3: write token, gate on: the four read tools come first');
-$extra = array_slice($writeNames, 4);
-sort($extra);
-assert_equal(['answer_prompt', 'send_message'], $extra, 'success 3: write token, gate on: plus send_message and answer_prompt, nothing else');
+assert_equal(['send_message', 'answer_prompt'], array_slice($writeNames, 4), 'success 3: write token, gate on: then send_message and answer_prompt, in that order, nothing else');
 assert_equal(
     canonical(array_slice($listRead['body']['result']['tools'] ?? [], 0, 4)),
     canonical(array_slice($listWrite['body']['result']['tools'] ?? [], 0, 4)),
@@ -433,6 +436,26 @@ foreach (['off' => $off, "'true'" => $offOdd] as $label => $srv) {
 }
 assert_equal($hostBefore, count($hostRequests()), 'gate off: the host is never called');
 assert_equal([], $audit($stateOn), 'gate off: no audit row');
+
+// ---- "Unknown tool" is decided before argument validation ------------------------------------
+
+echo "Unknown tool precedes argument validation\n";
+$unknownCases = [
+    ['read token, invalid send args', $on, $readToken, 'send_message', '{"target":"cc-a","message":""}'],
+    ['read token, invalid answer args', $on, $readToken, 'answer_prompt', '{"target":"cc-a","option":1}'],
+    ['gate off, write token, invalid send args', $off, $writeToken, 'send_message', '{"target":"cc-a","message":""}'],
+    ['gate off, write token, invalid answer args', $off, $writeToken, 'answer_prompt', '{"target":"has space"}'],
+    ['write token, gate on, kill', $on, $writeToken, 'kill', '{"session":"cc-a"}'],
+    ['write token, gate on, send_message with a trailing space', $on, $writeToken, 'send_message ', '{"target":"cc-a","message":"hi"}'],
+    ['write token, gate on, get_sessions', $on, $writeToken, 'get_sessions', '{}'],
+];
+foreach ($unknownCases as [$label, $srv, $tokenValue, $name, $argsJson]) {
+    $hostAt = count($hostRequests());
+    $auditAt = count($audit($stateOn));
+    $res = $callRaw($srv['base'], $tokenValue, $name, $argsJson);
+    assert_equal(['code' => -32602, 'message' => 'Unknown tool'], $res['body']['error'] ?? null, "{$label}: exactly -32602 Unknown tool");
+    assert_true(count($hostRequests()) === $hostAt && count($audit($stateOn)) === $auditAt, "{$label}: no host call, no audit row");
+}
 
 // ---- deny 6: schema violations ---------------------------------------------------------------
 
@@ -516,6 +539,9 @@ $invalid = [
     ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":""}', 'empty expected_request_id'],
     ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":"' . $t200 . 'a"}', 'expected_request_id of 201 chars'],
     ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":"bad id!"}', 'expected_request_id with bad characters'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":"req-1\n"}', 'expected_request_id with a trailing newline'],
+    ['send_message', '{"target":"cc-a\n","message":"hi"}', 'target with a trailing newline'],
+    ['answer_prompt', '{"target":"cc-a\n","option":1,"expected_label":"Yes"}', 'target with a trailing newline'],
     ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":7}', 'integer expected_request_id'],
     ['answer_prompt', '{"target":"has space","option":1,"expected_label":"Yes"}', 'target with a space'],
     ['answer_prompt', '{"target":"' . $t200 . 'a","option":1,"expected_label":"Yes"}', 'target of 201 chars'],
@@ -665,11 +691,12 @@ $res = $call($on['base'], $writeToken, 'send_message', ['target' => 'long-refusa
 $rows = $audit($stateOn);
 $row = end($rows) ?: [];
 assert_equal('refused', $row['outcome'] ?? null, 'a long refusal is audited as refused');
-assert_true(is_string($row['detail'] ?? null) && mb_strlen($row['detail']) <= 200 && str_starts_with('L' . str_repeat('x', 499), $row['detail']) && $row['detail'] !== '', 'audit detail is the host message cut to at most 200 chars');
+assert_equal(mb_substr('L' . str_repeat('x', 499), 0, 200), $row['detail'] ?? null, 'audit detail is the first 200 characters of the host message');
+assert_equal(200, is_string($row['detail'] ?? null) ? mb_strlen($row['detail']) : null, 'audit detail is exactly 200 characters long');
 
 echo "Malformed host replies are the unavailable envelope\n";
 foreach (['garbled', 'bare-false'] as $target) {
-    $res = $call($on['base'], $writeToken, 'send_message', ['target' => $target, 'message' => 'hi']);
+    $res = $call($on['base'], $writeToken, 'send_message', ['target' => $target, 'message' => $markedMessage]);
     assert_equal(true, $res['body']['result']['isError'] ?? null, "{$target}: isError true");
     assert_equal('Sessioneer host agent is unavailable', $res['body']['result']['content'][0]['text'] ?? null, "{$target}: unavailable text");
     assert_equal(['ok' => false], $res['body']['result']['structuredContent'] ?? null, "{$target}: structuredContent {ok:false}");
@@ -780,7 +807,7 @@ $second = $call($rate['base'], $rw['token'], 'answer_prompt', ['target' => 'cc-r
 assert_equal(true, $first['body']['result']['isError'] ?? null, 'write 1 (a host refusal) went to the host');
 assert_equal(false, $second['body']['result']['isError'] ?? null, 'write 2 succeeds: invalid calls were not counted');
 assert_equal(2, count(array_slice($hostRequests(), $hostAt)), 'the first two writes reach the host');
-$third = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'cc-rate', 'message' => 'three']);
+$third = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'cc-rate', 'message' => $markedMessage]);
 assert_equal(200, $third['status'], 'the rate-limited write is still HTTP 200');
 assert_true(!isset($third['body']['error']), 'the rate-limited write is a tool result, not a JSON-RPC error');
 assert_equal(true, $third['body']['result']['isError'] ?? null, 'the 3rd write in 600 s is isError true');
@@ -791,9 +818,9 @@ $rows = $audit($stateRate);
 $last = end($rows) ?: [];
 assert_equal('send_message', $last['tool'] ?? null, 'the rate_limited row names the tool');
 assert_equal('cc-rate', $last['target'] ?? null, 'the rate_limited row names the target');
-assert_equal(mb_strlen('three'), (int)($last['text_chars'] ?? -1), 'the rate_limited row records text_chars');
+assert_equal(mb_strlen($markedMessage), (int)($last['text_chars'] ?? -1), 'the rate_limited row records text_chars');
 assert_equal($rateText, $last['detail'] ?? null, 'the rate_limited row detail is the rate-limit text');
-$fourth = $call($rate['base'], $rw['token'], 'answer_prompt', ['target' => 'cc-rate', 'option' => 1, 'expected_label' => 'Yes']);
+$fourth = $call($rate['base'], $rw['token'], 'answer_prompt', ['target' => 'cc-rate', 'option' => 1, 'expected_label' => 'Yes', 'text' => $markedMessage]);
 assert_equal(['ok' => false, 'message' => $rateText], $fourth['body']['result']['structuredContent'] ?? null, 'the 4th write is rate-limited too');
 assert_equal(2, count(array_slice($hostRequests(), $hostAt)), 'the 4th write never reaches the host');
 assert_equal(['refused', 'ok', 'rate_limited', 'rate_limited'], array_column($audit($stateRate), 'outcome'), 'audit outcomes: refused (counted anyway), ok, rate_limited, rate_limited');
@@ -814,7 +841,7 @@ $backdate = static function (int $seconds) use ($stateRate): int {
     return $changed > 0 ? (int)$pdo->query('SELECT COUNT(*) FROM write_rate')->fetchColumn() : 0;
 };
 assert_equal(2, $backdate(300), 'precondition: write_rate holds exactly the two counted calls, with a timestamp column');
-$fifth = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'cc-rate', 'message' => 'five']);
+$fifth = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'cc-rate', 'message' => $markedMessage]);
 assert_equal(['ok' => false, 'message' => $rateText], $fifth['body']['result']['structuredContent'] ?? null, 'calls 300 s old still count: the window is 600 s, not shorter');
 $backdate(301);
 $hostAt = count($hostRequests());
@@ -833,7 +860,7 @@ echo "Deny 14: host unavailable\n";
 $down = $startServer('down', static fn (string $base): array => $env($base, $stateDown, ['SESSIONEER_AGENT_SOCKET' => $stateDown . '/absent-agent.sock']));
 $dw = $bootstrap($down['base'], '1');
 assert_true($dw['token'] !== '', 'precondition: a write token on the down server');
-foreach (['send_message' => ['target' => 'cc-a', 'message' => 'hi'], 'answer_prompt' => ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes']] as $name => $args) {
+foreach (['send_message' => ['target' => 'cc-a', 'message' => $markedMessage], 'answer_prompt' => ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes', 'text' => $markedMessage]] as $name => $args) {
     $res = $call($down['base'], $dw['token'], $name, $args);
     assert_equal(true, $res['body']['result']['isError'] ?? null, "{$name}: isError true");
     assert_equal('Sessioneer host agent is unavailable', $res['body']['result']['content'][0]['text'] ?? null, "{$name}: unavailable text");
@@ -843,6 +870,118 @@ foreach (['send_message' => ['target' => 'cc-a', 'message' => 'hi'], 'answer_pro
     assert_equal('unavailable', $row['outcome'] ?? null, "{$name}: audit outcome unavailable");
     assert_equal($name, $row['tool'] ?? null, "{$name}: audit tool");
     assert_equal(null, col($row, 'detail'), "{$name}: audit detail NULL for unavailable");
+}
+
+// ---- write rate limit: default and clamp ----------------------------------------------------
+
+$limitServer = static function (string $label, ?string $limit, array $extra = []) use ($startServer, $env, $root, $bootstrap): array {
+    $stateDir = $root . '/state-' . $label;
+    mkdir($stateDir, 0700, true);
+    $srv = $startServer($label, static function (string $base) use ($env, $stateDir, $limit, $extra): array {
+        $e = $env($base, $stateDir, $extra);
+        unset($e['MCP_WRITE_RATE_LIMIT']);
+        if ($limit !== null) {
+            $e['MCP_WRITE_RATE_LIMIT'] = $limit;
+        }
+
+        return $e;
+    });
+    $boot = $bootstrap($srv['base'], '1');
+
+    return $srv + ['state' => $stateDir, 'token' => $boot['token'], 'client' => $boot['client']];
+};
+$isLimited = static fn (array $res): bool => ($res['body']['result']['structuredContent'] ?? null) === ['ok' => false, 'message' => $rateText];
+
+echo "Write rate limit: default and clamp\n";
+foreach ([['h1-unset', null, 10], ['h1-abc', 'abc', 10], ['h1-zero', '0', 1], ['h1-big', '1000', 100]] as [$label, $limit, $expected]) {
+    $srv = $limitServer($label, $limit);
+    assert_true($srv['token'] !== '', "precondition: {$label}: a write token");
+    $accepted = 0;
+    for ($i = 0; $i < $expected; $i++) {
+        $res = $call($srv['base'], $srv['token'], 'send_message', ['target' => 'cc-h1', 'message' => "n{$i}"]);
+        $accepted += ($res['body']['result']['isError'] ?? null) === false ? 1 : 0;
+    }
+    $desc = $limit === null ? 'unset' : "'{$limit}'";
+    assert_equal($expected, $accepted, "MCP_WRITE_RATE_LIMIT {$desc}: {$expected} writes are accepted");
+    assert_true($isLimited($call($srv['base'], $srv['token'], 'send_message', ['target' => 'cc-h1', 'message' => 'over'])), "MCP_WRITE_RATE_LIMIT {$desc}: write " . ($expected + 1) . ' is rate_limited');
+}
+
+// ---- the write rate limit is global across clients ------------------------------------------
+
+echo "Write rate limit: global across clients\n";
+$g = $limitServer('h2-global', '2');
+$gB = $bootstrap($g['base'], '1');
+assert_true($g['token'] !== '' && $gB['token'] !== '' && $gB['client'] !== $g['client'], 'precondition: two write clients');
+$call($g['base'], $g['token'], 'send_message', ['target' => 'cc-h2', 'message' => 'a1']);
+$call($g['base'], $g['token'], 'send_message', ['target' => 'cc-h2', 'message' => 'a2']);
+$hostAt = count($hostRequests());
+$resB = $call($g['base'], $gB['token'], 'send_message', ['target' => 'cc-h2', 'message' => 'b1']);
+assert_true($isLimited($resB), "client B's first valid write is rate_limited once client A filled the limit");
+assert_equal($hostAt, count($hostRequests()), "client B's write never reaches the host");
+$rows = $audit($g['state']);
+$last = end($rows) ?: [];
+assert_equal(['rate_limited', substr($gB['client'], 0, 8)], [$last['outcome'] ?? null, $last['client'] ?? null], "the rate_limited row carries client B's own prefix");
+assert_equal([substr($g['client'], 0, 8), substr($g['client'], 0, 8)], array_column(array_slice($rows, 0, 2), 'client'), "the two accepted rows carry client A's prefix");
+
+// ---- the write rate limit is atomic across PHP workers --------------------------------------
+
+echo "Write rate limit: atomic across parallel workers\n";
+$par = $limitServer('m1-parallel', '2', ['PHP_CLI_SERVER_WORKERS' => '4']);
+assert_true($par['token'] !== '', 'precondition: a write token on the parallel server');
+$multi = curl_multi_init();
+$handlesM = [];
+for ($i = 0; $i < 6; $i++) {
+    $ch = curl_init($par['base'] . '/mcp');
+    curl_setopt_array($ch, [
+        CURLOPT_POST => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 15,
+        CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $par['token'], 'Content-Type: application/json'],
+        CURLOPT_POSTFIELDS => (string)json_encode(['jsonrpc' => '2.0', 'id' => 900 + $i, 'method' => 'tools/call', 'params' => ['name' => 'send_message', 'arguments' => ['target' => 'cc-m1', 'message' => "p{$i}"]]]),
+    ]);
+    curl_multi_add_handle($multi, $ch);
+    $handlesM[] = $ch;
+}
+do {
+    $status = curl_multi_exec($multi, $running);
+    if ($running) {
+        curl_multi_select($multi, 0.5);
+    }
+} while ($running && $status === CURLM_OK);
+$parResults = [];
+foreach ($handlesM as $ch) {
+    $parResults[] = [(int)curl_getinfo($ch, CURLINFO_HTTP_CODE), json_decode((string)curl_multi_getcontent($ch), true)];
+    curl_multi_remove_handle($multi, $ch);
+}
+curl_multi_close($multi);
+assert_equal(array_fill(0, 6, 200), array_column($parResults, 0), 'all six parallel writes answer 200');
+assert_equal(2, count(array_filter($hostRequests(), static fn (array $r): bool => ($r['args']['target'] ?? null) === 'cc-m1')), 'exactly two parallel writes reach the host');
+$outcomes = array_count_values(array_column($audit($par['state']), 'outcome'));
+ksort($outcomes);
+assert_equal(['ok' => 2, 'rate_limited' => 4], $outcomes, 'audit: two ok, four rate_limited');
+$rateRows = null;
+if (file_exists($par['state'] . '/mcp.sqlite')) {
+    $pdo = new PDO('sqlite:' . $par['state'] . '/mcp.sqlite');
+    if ((int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'write_rate'")->fetchColumn() === 1) {
+        $rateRows = (int)$pdo->query('SELECT COUNT(*) FROM write_rate')->fetchColumn();
+    }
+    $pdo = null;
+}
+assert_equal(2, $rateRows, 'write_rate holds exactly two counted calls');
+
+// ---- no marker or secret anywhere the app writes --------------------------------------------
+
+echo "Markers and secrets never reach any log or database\n";
+$everything = '';
+foreach ($handles as $handle) {
+    $everything .= (string)@file_get_contents($handle['log']);
+}
+foreach (glob($root . '/state-*/mcp.sqlite*') ?: [] as $file) {
+    $everything .= (string)@file_get_contents($file);
+}
+assert_true($everything !== '', 'precondition: there are logs and databases to scan');
+foreach (['run marker' => $runMarker, 'run secret' => $runSecret, 'redaction marker' => $marker, 'redaction secret' => $secret] as $label => $needle) {
+    assert_true(!str_contains($everything, $needle), "the {$label} appears in no server log, mcp.sqlite or WAL file (on, off, rate, down and limit servers)");
 }
 
 test_exit();

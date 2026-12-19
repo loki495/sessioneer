@@ -161,7 +161,10 @@ try {
 }
 assert_true($thrown === null, 'outside debug mode a thrown exception does not escape' . ($thrown !== null ? ' - got ' . $thrown::class : ''));
 assert_equal(['ok' => false, 'message' => 'The write failed on the host'], $failed, 'it becomes the handled host failure reply');
-assert_true(trim((string)@file_get_contents($errorLog)) !== '', 'and is error_logged');
+$loggedError = (string)@file_get_contents($errorLog);
+assert_true(trim($loggedError) !== '', 'and is error_logged');
+assert_contains('PDOException', $loggedError, 'the log names the exception class');
+assert_true(!str_contains($loggedError, $blocker) && !str_contains($loggedError, 'SQLSTATE'), 'the log carries no exception message text (no path, no SQLSTATE)');
 putenv('SESSIONEER_DEBUG=1');
 $thrownDebug = null;
 try {
@@ -365,6 +368,9 @@ $t = token();
 $reply = mcp_write('send_message', ['target' => $idle, 'message' => "{$t} key {$secret}"]);
 assert_equal(true, $reply['ok'] ?? null, 'a secret-bearing message is delivered');
 assert_true(!str_contains((string)json_encode($reply), $secret), 'redaction: the reply carries no secret');
+[$reply, $sends] = observe(static fn (): array => mcp_write('send_message', ['target' => $idle . "\n", 'message' => 'newline target']));
+assert_equal(false, $reply['ok'] ?? null, 'a target with a trailing newline does not resolve to the session');
+assert_equal([], $sends, 'and nothing is sent');
 stop($idle);
 
 // ---- answer_prompt --------------------------------------------------------------------------
@@ -392,6 +398,7 @@ assert_equal(false, $reply['ok'] ?? null, 'deny 7: an unknown session is refused
 assert_contains('No tracked session found', (string)($reply['message'] ?? ''), 'with the unknown-session message');
 $reply = mcp_write('answer_prompt', ['target' => $blocked, 'option' => 1, 'expected_label' => 'Delete everything', 'from' => $blocked]);
 assert_true(!str_contains((string)($reply['message'] ?? ''), 'outside any session'), 'a from key in args is never passed on as the caller');
+assert_contains("not 'Delete everything'", (string)($reply['message'] ?? ''), 'the from key is dropped and the call reaches the normal label check');
 assert_true(status_is($blocked, 'blocked'), 'none of the refusals answered the prompt');
 $proxyAfterRefusals = array_slice(@file($proxyLog, FILE_IGNORE_NEW_LINES) ?: [], $proxyLinesBefore);
 assert_equal([], array_values(array_filter($proxyAfterRefusals, static fn (string $line): bool => in_array(json_decode($line, true)['method'] ?? '', ['sessioneer/answerPrompt', 'sessioneer/sendInput', 'sessioneer/interrupt'], true))), 'no refused answer sent anything to the manager for the blocked session');
@@ -406,6 +413,24 @@ $again = mcp_write('answer_prompt', ['target' => $blocked, 'option' => 1, 'expec
 assert_equal(false, $again['ok'] ?? null, 'deny 10: a session with no waiting prompt is refused');
 assert_contains('has no prompt waiting', (string)($again['message'] ?? ''), 'with the no-prompt message');
 stop($blocked);
+
+echo "answer_prompt: an option with free text\n";
+$withText = receiver('PERMISSION');
+$shownText = dispatch_action(['action' => 'launch_show', 'target' => $withText]);
+$labelNo = (string)($shownText['prompt_options'][2]['label'] ?? '');
+ready($labelNo !== '', 'the blocked prompt shows option 3');
+$proxyAt = count(@file($proxyLog, FILE_IGNORE_NEW_LINES) ?: []);
+$reply = mcp_write('answer_prompt', ['target' => $withText, 'option' => 3, 'expected_label' => 'Delete everything', 'text' => 'not that file']);
+assert_equal(false, $reply['ok'] ?? null, 'option + wrong expected_label + text is refused');
+$writes = array_filter(array_slice(@file($proxyLog, FILE_IGNORE_NEW_LINES) ?: [], $proxyAt), static fn (string $line): bool => in_array(json_decode($line, true)['method'] ?? '', ['sessioneer/answerPrompt', 'sessioneer/sendInput', 'sessioneer/interrupt'], true));
+assert_equal([], array_values($writes), 'and nothing reaches the manager');
+assert_true(status_is($withText, 'blocked'), 'the prompt is still pending');
+$reply = mcp_write('answer_prompt', ['target' => $withText, 'option' => 3, 'expected_label' => $labelNo, 'text' => 'not that file']);
+assert_equal(true, $reply['ok'] ?? null, 'option + correct expected_label + text is answered' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal('Answered', $reply['message'] ?? null, 'message Answered');
+assert_true((bool)wait_until(static fn (): bool => has_result($m, 'tool Write answered: deny')), 'the session receives that option with its text (deny with feedback)');
+wait_until(static fn (): bool => status_is($withText, 'idle'));
+stop($withText);
 
 echo "answer_prompt: a question prompt\n";
 $question = receiver('QUESTION');
@@ -467,6 +492,40 @@ foreach ([
 }
 $forged = array_values(array_filter(send_inputs(), static fn (array $p): bool => str_contains((string)($p['content'] ?? ''), 'forged')));
 assert_equal([], $forged, 'deny 13: no forged message carrying the MCP stamp was ever sent');
+
+echo "Deny 13: external_sender with a tracked from\n";
+$tracked = receiver('idle');
+$t = token();
+[$reply, $sends] = observe(static fn (): array => over_socket(['action' => 'launch_send', 'from' => $tracked, 'target' => $target, 'message' => "{$t} tracked", 'external_sender' => 'MCP connector abcd1234']));
+$ownStamp = "[sessioneer peer: {$tracked} · {$workdir} · main]";
+if (($reply['ok'] ?? false) === true) {
+    assert_true($sends !== [] && str_starts_with((string)($sends[0]['content'] ?? ''), $ownStamp), "a delivered send carries the tracked sender's own stamp");
+}
+assert_equal([], array_values(array_filter($sends, static fn (array $p): bool => str_contains((string)($p['content'] ?? ''), 'MCP connector'))), 'a tracked from plus external_sender never produces the MCP connector stamp');
+assert_equal([], array_values(array_filter(user_lines($m, $t), static fn (array $l): bool => str_contains((string)json_encode($l), 'MCP connector'))), 'and no such line reaches the session');
+stop($tracked);
 stop($target);
+
+// ---- send_message to a tmux receiver --------------------------------------------------------
+
+echo "send_message to a tmux Claude receiver\n";
+$tmuxBefore = array_column(\HostAgent\Services\TmuxService::list_tracked_tmux_sessions(), 'name');
+$pane = dispatch_action(['action' => 'create', 'agent' => 'claude', 'runtime' => 'tmux', 'workdir' => $workdir]);
+$paneName = (string)(array_values(array_diff(array_column(\HostAgent\Services\TmuxService::list_tracked_tmux_sessions(), 'name'), $tmuxBefore))[0] ?? '');
+if ($paneName !== '') {
+    $madeSessions[] = $paneName;
+}
+ready(str_starts_with($paneName, 'cc-'), 'a tmux receiver exists - got ' . json_encode($pane));
+$screen = static function () use ($paneName): string {
+    $lines = [];
+    exec('tmux -S ' . escapeshellarg((string)getenv('TMUX_SOCKET')) . ' capture-pane -p -J -t ' . escapeshellarg($paneName), $lines);
+
+    return implode("\n", $lines);
+};
+$t = token();
+[$reply, $sends] = observe(static fn (): array => mcp_write('send_message', ['target' => $paneName, 'message' => "{$t} to the pane"]));
+assert_equal(true, $reply['ok'] ?? null, 'a tmux receiver is reached' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_true((bool)wait_until(static fn (): bool => str_contains($screen(), stamp('abcd1234') . " {$t} to the pane")), 'the pane receives the MCP stamp and the message');
+assert_equal([], $sends, 'without asking the headless manager');
 
 test_exit();
