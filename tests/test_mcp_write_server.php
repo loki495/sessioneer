@@ -1,0 +1,848 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * MCP write tools, web half, over real HTTP: php -S with public/index.php as the router (as in
+ * test_mcp_http.php) and a stub host agent (tests/fixtures/mcp_write_host_stub.php behind
+ * tests/lib/socket_harness.php) that logs every request it receives and answers by target. Covers
+ * discovery and the consent checkbox per gate, the granted scope, tools/list and tools/call per
+ * token and gate, every schema violation and boundary of send_message and answer_prompt, the order
+ * of checks (unknown tool, arguments, write rate limit, host call), the result envelope, the
+ * write_audit rows (columns, outcomes, 90-day pruning, no message text, audit failure not blocking
+ * the result), the write rate limit, the host-unavailable case, and that no secret or message text
+ * reaches mcp.sqlite or the server log. Every php -S, the stub harness and the temp dir are
+ * removed on shutdown; nothing reaches a real session, tmux or model.
+ */
+
+require __DIR__ . '/../vendor/autoload.php';
+require __DIR__ . '/lib/assert.php';
+require __DIR__ . '/lib/http.php';
+require __DIR__ . '/lib/free_port.php';
+
+function b64url(string $bytes): string
+{
+    return rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
+}
+
+function redirect_query(array $r): array
+{
+    parse_str(parse_url($r['headers']['location'] ?? '', PHP_URL_QUERY) ?? '', $out);
+
+    return $out;
+}
+
+/** Same value with every object's keys sorted, so === compares shapes without depending on key order. */
+function canonical(mixed $value): mixed
+{
+    if (!is_array($value)) {
+        return $value;
+    }
+    $value = array_map('canonical', $value);
+    if (!array_is_list($value)) {
+        ksort($value);
+    }
+
+    return $value;
+}
+
+/** A row column's value, or '(no such column)' when the key is absent, so NULL and missing differ. */
+function col(array $row, string $key): mixed
+{
+    return array_key_exists($key, $row) ? $row[$key] : '(no such column)';
+}
+
+// ---- fixtures -------------------------------------------------------------------------------
+
+$passphrase = 'the-correct-passphrase';
+$passHash = password_hash($passphrase, PASSWORD_BCRYPT, ['cost' => 4]);
+$redirectUri = 'https://client.example/callback';
+
+$root = sys_get_temp_dir() . '/sessioneer-test-mcp-write-http-' . getmypid();
+if (!str_starts_with($root, sys_get_temp_dir() . '/')) {
+    fwrite(STDERR, "REFUSING TO RUN: the test root is not under the temp dir.\n");
+    exit(1);
+}
+$stateOn = $root . '/state-on';
+$stateRate = $root . '/state-rate';
+$stateDown = $root . '/state-down';
+foreach ([$stateOn, $stateRate, $stateDown] as $dir) {
+    mkdir($dir, 0700, true);
+}
+
+$hostSock = $root . '/host.sock';
+$hostLog = $root . '/host-requests.log';
+touch($hostLog);
+
+/** @var list<array{proc: resource, log: string}> $handles */
+$handles = [];
+register_shutdown_function(static function () use (&$handles, $root): void {
+    foreach ($handles as $handle) {
+        if (is_resource($handle['proc'])) {
+            proc_terminate($handle['proc'], SIGKILL);
+            proc_close($handle['proc']);
+        }
+    }
+    exec('rm -rf ' . escapeshellarg($root));
+});
+
+$harness = proc_open(
+    [PHP_BINARY, __DIR__ . '/lib/socket_harness.php', $hostSock, PHP_BINARY, __DIR__ . '/fixtures/mcp_write_host_stub.php', $hostLog],
+    [0 => ['pipe', 'r'], 1 => ['file', $root . '/harness.log', 'a'], 2 => ['file', $root . '/harness.log', 'a']],
+    $harnessPipes,
+);
+if (!is_resource($harness)) {
+    fwrite(STDERR, "cannot start the stub host harness\n");
+    exit(1);
+}
+$handles[] = ['proc' => $harness, 'log' => $root . '/harness.log'];
+$deadline = microtime(true) + 5.0;
+while (!file_exists($hostSock)) {
+    if (microtime(true) > $deadline) {
+        fwrite(STDERR, "the stub host socket never appeared\n");
+        exit(1);
+    }
+    usleep(30000);
+}
+
+$env = static function (string $base, string $stateDir, array $extra = []) use ($passHash, $redirectUri, $hostSock): array {
+    return array_merge([
+        'MCP_ENABLED' => '1',
+        'MCP_WRITE_ENABLED' => '1',
+        'MCP_PUBLIC_BASE_URL' => $base,
+        'MCP_AUTHORIZE_PASSPHRASE_HASH' => $passHash,
+        'MCP_ALLOWED_REDIRECT_URIS' => $redirectUri,
+        'MCP_STATE_DIR' => $stateDir,
+        'MCP_ACCESS_TOKEN_TTL' => '3600',
+        'MCP_REFRESH_TOKEN_TTL' => '7200',
+        'MCP_RATE_LIMIT' => '600',
+        'MCP_WRITE_RATE_LIMIT' => '100',
+        'SESSIONEER_ALLOWED_HOSTS' => '',
+        'SESSIONEER_BIND_ADDR' => '',
+        'SESSIONEER_DEBUG' => '',
+        'SESSIONEER_AGENT_SOCKET' => $hostSock,
+    ], $extra);
+};
+
+$startServer = static function (string $label, callable $envBuilder) use (&$handles, $root): array {
+    $port = test_free_port();
+    $base = 'http://127.0.0.1:' . $port;
+    $log = $root . '/' . $label . '.log';
+    $proc = proc_open(
+        [PHP_BINARY, '-S', '127.0.0.1:' . $port, '-t', dirname(__DIR__) . '/public', dirname(__DIR__) . '/public/index.php'],
+        [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']],
+        $pipes,
+        null,
+        $envBuilder($base),
+    );
+    if (!is_resource($proc)) {
+        fwrite(STDERR, "failed to start php -S for {$label}\n");
+        exit(1);
+    }
+    fclose($pipes[0]);
+    $handles[] = ['proc' => $proc, 'log' => $log];
+    $deadline = microtime(true) + 5.0;
+    while (true) {
+        $socket = @fsockopen('127.0.0.1', $port, $errno, $error, 0.1);
+        if ($socket !== false) {
+            fclose($socket);
+            break;
+        }
+        if (microtime(true) > $deadline) {
+            fwrite(STDERR, "php -S for {$label} never became ready\n");
+            exit(1);
+        }
+        usleep(30000);
+    }
+
+    return ['base' => $base, 'log' => $log];
+};
+
+/** @return list<array<string, mixed>> every request the stub host received, in order */
+$hostRequests = static function () use ($hostLog): array {
+    $out = [];
+    foreach (@file($hostLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $line) {
+        $decoded = json_decode($line, true);
+        $out[] = is_array($decoded) ? $decoded : ['_raw' => $line];
+    }
+
+    return $out;
+};
+
+/** @return list<array<string, mixed>> write_audit rows in insert order; [] when the table does not exist yet */
+$audit = static function (string $stateDir): array {
+    $path = $stateDir . '/mcp.sqlite';
+    if (!file_exists($path)) {
+        return [];
+    }
+    $pdo = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo->exec('PRAGMA busy_timeout=2000');
+    $exists = $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'write_audit'")->fetchColumn();
+    if ((int)$exists === 0) {
+        return [];
+    }
+
+    return $pdo->query('SELECT * FROM write_audit ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+};
+
+$verifier = 'verifier-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
+
+/**
+ * One full registration + consent + token exchange. $grantWrite null omits the field.
+ *
+ * @param array<string, string> $extraQuery
+ * @return array{token: string, refresh: string, client: string, form: array, submit: array, tok: array, tokBody: array}
+ */
+$bootstrap = static function (string $base, ?string $grantWrite, array $extraQuery = []) use ($redirectUri, $passphrase, $verifier): array {
+    $empty = ['token' => '', 'refresh' => '', 'client' => '', 'form' => [], 'submit' => [], 'tok' => [], 'tokBody' => []];
+    $reg = curl_request('POST', $base . '/oauth/register', ['-H', 'Content-Type: application/json', '--data-binary', (string)json_encode(['redirect_uris' => [$redirectUri], 'client_name' => 'Writer'])]);
+    $clientId = json_decode($reg['body'], true)['client_id'] ?? null;
+    if (!is_string($clientId)) {
+        return $empty;
+    }
+    $q = http_build_query([
+        'client_id' => $clientId,
+        'redirect_uri' => $redirectUri,
+        'response_type' => 'code',
+        'code_challenge_method' => 'S256',
+        'code_challenge' => b64url(hash('sha256', $verifier, true)),
+        'state' => 'st1',
+    ] + $extraQuery);
+    $form = curl_request('GET', $base . '/oauth/authorize?' . $q);
+    preg_match('/name="request_id"[^>]*value="([^"]+)"/', $form['body'], $m);
+    if (!isset($m[1])) {
+        preg_match('/value="([^"]+)"[^>]*name="request_id"/', $form['body'], $m);
+    }
+    $post = ['--data-urlencode', 'request_id=' . ($m[1] ?? ''), '--data-urlencode', 'passphrase=' . $passphrase, '--data-urlencode', 'decision=approve'];
+    if ($grantWrite !== null) {
+        $post[] = '--data-urlencode';
+        $post[] = 'grant_write=' . $grantWrite;
+    }
+    $submit = curl_request('POST', $base . '/oauth/authorize', $post);
+    $tok = curl_request('POST', $base . '/oauth/token', [
+        '--data-urlencode', 'grant_type=authorization_code',
+        '--data-urlencode', 'code=' . (redirect_query($submit)['code'] ?? ''),
+        '--data-urlencode', 'redirect_uri=' . $redirectUri,
+        '--data-urlencode', 'client_id=' . $clientId,
+        '--data-urlencode', 'code_verifier=' . $verifier,
+    ]);
+    $tokBody = json_decode($tok['body'], true);
+    $tokBody = is_array($tokBody) ? $tokBody : [];
+
+    return [
+        'token' => is_string($tokBody['access_token'] ?? null) ? $tokBody['access_token'] : '',
+        'refresh' => is_string($tokBody['refresh_token'] ?? null) ? $tokBody['refresh_token'] : '',
+        'client' => $clientId,
+        'form' => $form,
+        'submit' => $submit,
+        'tok' => $tok,
+        'tokBody' => $tokBody,
+    ];
+};
+
+/** @return array{status: int, body: array<string, mixed>, raw: string} */
+$post = static function (string $base, string $token, string $body): array {
+    $r = curl_request('POST', $base . '/mcp', ['-H', 'Authorization: Bearer ' . $token, '-H', 'Content-Type: application/json', '--data-binary', $body]);
+    $decoded = json_decode($r['body'], true);
+
+    return ['status' => $r['status'], 'body' => is_array($decoded) ? $decoded : [], 'raw' => $r['body']];
+};
+
+$rpcId = 0;
+/** tools/call with the arguments given as a raw JSON fragment. */
+$callRaw = static function (string $base, string $token, string $name, ?string $argsJson) use ($post, &$rpcId): array {
+    $rpcId++;
+    $params = '"name":' . json_encode($name) . ($argsJson === null ? '' : ',"arguments":' . $argsJson);
+
+    return $post($base, $token, '{"jsonrpc":"2.0","id":' . $rpcId . ',"method":"tools/call","params":{' . $params . '}}');
+};
+/** @param array<string, mixed> $args */
+$call = static function (string $base, string $token, string $name, array $args) use ($callRaw): array {
+    return $callRaw($base, $token, $name, (string)json_encode($args === [] ? new stdClass() : $args, JSON_UNESCAPED_UNICODE));
+};
+$method = static function (string $base, string $token, string $m, string $paramsJson = '{}') use ($post, &$rpcId): array {
+    $rpcId++;
+
+    return $post($base, $token, '{"jsonrpc":"2.0","id":' . $rpcId . ',"method":' . json_encode($m) . ',"params":' . $paramsJson . '}');
+};
+$toolNames = static fn (array $r): array => array_column($r['body']['result']['tools'] ?? [], 'name');
+
+$readTools = ['list_sessions', 'get_session', 'digest', 'quota_resets'];
+$rateText = 'Write rate limit reached; try again later';
+$instructions = 'Use the sessioneer tools to read tracked agent sessions; when allowed, send them messages and answer their prompts.';
+$checkboxLabel = 'Also allow this client to send messages to your sessions and answer their prompts. Answering can approve a permission prompt, which lets that session run the command it asked for.';
+
+// ---- servers --------------------------------------------------------------------------------
+
+$on = $startServer('on', static fn (string $base): array => $env($base, $stateOn));
+$off = $startServer('off', static fn (string $base): array => $env($base, $stateOn, ['MCP_WRITE_ENABLED' => '0']));
+$offOdd = $startServer('off-odd', static fn (string $base): array => $env($base, $stateOn, ['MCP_WRITE_ENABLED' => 'true']));
+
+// ---- discovery ------------------------------------------------------------------------------
+
+echo "Discovery\n";
+foreach (['/.well-known/oauth-protected-resource', '/.well-known/oauth-authorization-server'] as $path) {
+    $body = json_decode(curl_request('GET', $on['base'] . $path)['body'], true);
+    assert_equal(['sessions:read', 'sessions:write'], is_array($body) ? ($body['scopes_supported'] ?? null) : null, "gate on: {$path} lists read and write");
+    $body = json_decode(curl_request('GET', $off['base'] . $path)['body'], true);
+    assert_equal(['sessions:read'], is_array($body) ? ($body['scopes_supported'] ?? null) : null, "deny 2: gate off: {$path} lists only read");
+    $body = json_decode(curl_request('GET', $offOdd['base'] . $path)['body'], true);
+    assert_equal(['sessions:read'], is_array($body) ? ($body['scopes_supported'] ?? null) : null, "gate 'true': {$path} lists only read");
+}
+
+// ---- consent page and granted scope ---------------------------------------------------------
+
+echo "Consent page\n";
+$w = $bootstrap($on['base'], '1', ['scope' => 'sessions:read sessions:write bogus']);
+$writeToken = $w['token'];
+$writeClient8 = substr($w['client'], 0, 8);
+$formOn = (string)($w['form']['body'] ?? '');
+assert_equal(200, $w['form']['status'] ?? null, 'gate on: the consent page renders with a scope query parameter carrying an unknown value');
+$inputOk = preg_match('/<input\b[^>]*\bname=["\']grant_write["\'][^>]*>/i', $formOn, $input) === 1;
+assert_true($inputOk, 'gate on: the consent page has a grant_write input');
+$tag = $input[0] ?? '';
+assert_true(preg_match('/\btype=["\']checkbox["\']/i', $tag) === 1, 'the grant_write input is a checkbox');
+assert_true(preg_match('/\bvalue=["\']1["\']/', $tag) === 1, 'the grant_write checkbox posts value 1');
+assert_true($inputOk && preg_match('/\bchecked\b/i', $tag) === 0, 'the grant_write checkbox is unchecked by default');
+assert_contains($checkboxLabel, (string)preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($formOn), ENT_QUOTES | ENT_HTML5)), 'the checkbox carries the exact label');
+assert_equal(1, preg_match_all('/<input\b[^>]*\btype=["\']checkbox["\']/i', $formOn), 'exactly one checkbox on the consent page');
+
+assert_equal(200, $w['tok']['status'] ?? null, 'gate on + grant_write=1: token exchange 200');
+assert_equal('sessions:read sessions:write', $w['tokBody']['scope'] ?? null, 'gate on + grant_write=1: token scope is read then write');
+assert_true($writeToken !== '', 'precondition: a write token was issued');
+
+$r = $bootstrap($on['base'], null);
+$readToken = $r['token'];
+$readClient = $r['client'];
+assert_equal('sessions:read', $r['tokBody']['scope'] ?? null, 'deny 3: gate on, checkbox unchecked (field absent): scope sessions:read');
+$r0 = $bootstrap($on['base'], '0');
+assert_equal('sessions:read', $r0['tokBody']['scope'] ?? null, 'gate on, grant_write=0: scope sessions:read');
+
+$o = $bootstrap($off['base'], '1');
+$formOff = (string)($o['form']['body'] ?? '');
+assert_equal(200, $o['form']['status'] ?? null, 'gate off: the consent page renders');
+assert_true(!str_contains($formOff, 'grant_write'), 'deny 2: gate off: the consent page has no grant_write field');
+assert_true(!str_contains((string)preg_replace('/\s+/', ' ', strip_tags($formOff)), 'Also allow this client'), 'deny 2: gate off: the consent page has no write label');
+assert_equal(0, preg_match_all('/<input\b[^>]*\btype=["\']checkbox["\']/i', $formOff), 'gate off: no checkbox at all');
+assert_equal('sessions:read', $o['tokBody']['scope'] ?? null, 'deny 2: gate off, approving with grant_write=1 grants only sessions:read');
+
+$oo = $bootstrap($offOdd['base'], '1');
+assert_true(!str_contains((string)($oo['form']['body'] ?? ''), 'grant_write'), "gate 'true': no checkbox");
+assert_equal('sessions:read', $oo['tokBody']['scope'] ?? null, "gate 'true': grant_write=1 grants only sessions:read");
+
+echo "Refresh over HTTP\n";
+$rf = curl_request('POST', $on['base'] . '/oauth/token', ['--data-urlencode', 'grant_type=refresh_token', '--data-urlencode', 'refresh_token=' . $r0['refresh'], '--data-urlencode', 'client_id=' . $r0['client'], '--data-urlencode', 'scope=sessions:read sessions:write']);
+assert_equal('sessions:read', json_decode($rf['body'], true)['scope'] ?? null, 'deny 4: refreshing a read token (asking for write) stays sessions:read');
+$refreshedReadToken = (string)(json_decode($rf['body'], true)['access_token'] ?? '');
+assert_equal($readTools, $toolNames($method($on['base'], $refreshedReadToken, 'tools/list')), 'deny 4: the refreshed read token still lists no write tools');
+
+// ---- initialize -----------------------------------------------------------------------------
+
+echo "Initialize\n";
+assert_equal($instructions, $method($on['base'], $writeToken, 'initialize', '{"protocolVersion":"2025-06-18"}')['body']['result']['instructions'] ?? null, 'gate on, write token: instructions');
+assert_equal($instructions, $method($on['base'], $readToken, 'initialize', '{"protocolVersion":"2025-06-18"}')['body']['result']['instructions'] ?? null, 'gate on, read token: instructions');
+$instructionsToday = 'Use the sessioneer tools to read tracked agent sessions.';
+foreach (['off' => $off, "'true'" => $offOdd] as $label => $srv) {
+    foreach (['write' => $writeToken, 'read' => $readToken] as $kind => $tokenValue) {
+        assert_equal($instructionsToday, $method($srv['base'], $tokenValue, 'initialize', '{"protocolVersion":"2025-06-18"}')['body']['result']['instructions'] ?? null, "gate {$label}, {$kind} token: instructions are exactly today's");
+    }
+}
+
+// ---- tools/list -----------------------------------------------------------------------------
+
+echo "tools/list\n";
+$listRead = $method($on['base'], $readToken, 'tools/list');
+assert_equal($readTools, $toolNames($listRead), 'deny 1: read token, gate on: only the four read tools');
+$listWrite = $method($on['base'], $writeToken, 'tools/list');
+$writeNames = $toolNames($listWrite);
+assert_equal($readTools, array_slice($writeNames, 0, 4), 'success 3: write token, gate on: the four read tools come first');
+$extra = array_slice($writeNames, 4);
+sort($extra);
+assert_equal(['answer_prompt', 'send_message'], $extra, 'success 3: write token, gate on: plus send_message and answer_prompt, nothing else');
+assert_equal(
+    canonical(array_slice($listRead['body']['result']['tools'] ?? [], 0, 4)),
+    canonical(array_slice($listWrite['body']['result']['tools'] ?? [], 0, 4)),
+    'the read tool definitions are identical for both tokens'
+);
+
+$defs = [];
+foreach ($listWrite['body']['result']['tools'] ?? [] as $d) {
+    $defs[$d['name'] ?? ''] = $d;
+}
+$annotations = ['readOnlyHint' => false, 'destructiveHint' => true, 'idempotentHint' => false, 'openWorldHint' => false];
+$descriptions = [
+    'send_message' => ['Send message', 'Send a message to a tracked session. It arrives as a peer message from the MCP connector, never as the user\'s own input, so the session will not treat it as approval.'],
+    'answer_prompt' => ['Answer prompt', 'Answer a session\'s blocked prompt (a permission request or a question). Read the prompt with get_session first; give the option number with its exact label, or the answers to a multi-question prompt.'],
+];
+foreach ($descriptions as $name => [$title, $description]) {
+    $d = $defs[$name] ?? [];
+    assert_equal($title, $d['title'] ?? null, "{$name} title");
+    assert_equal($description, $d['description'] ?? null, "{$name} description");
+    assert_equal(canonical($annotations), canonical($d['annotations'] ?? null), "{$name} destructive annotations");
+    assert_equal('object', $d['inputSchema']['type'] ?? null, "{$name} schema type object");
+    assert_equal(false, $d['inputSchema']['additionalProperties'] ?? null, "{$name} schema additionalProperties false");
+}
+$sm = $defs['send_message']['inputSchema'] ?? [];
+$smProps = array_keys($sm['properties'] ?? []);
+sort($smProps);
+assert_equal(['message', 'target'], $smProps, 'send_message properties are target and message');
+$smReq = $sm['required'] ?? [];
+sort($smReq);
+assert_equal(['message', 'target'], $smReq, 'send_message requires target and message');
+assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 200, 'pattern' => '^[A-Za-z0-9._:-]+$']), canonical(array_intersect_key($sm['properties']['target'] ?? [], array_flip(['type', 'minLength', 'maxLength', 'pattern']))), 'send_message target: string 1-200 with the session pattern');
+assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 4000]), canonical(array_intersect_key($sm['properties']['message'] ?? [], array_flip(['type', 'minLength', 'maxLength']))), 'send_message message: string 1-4000');
+
+$ap = $defs['answer_prompt']['inputSchema'] ?? [];
+$apProps = array_keys($ap['properties'] ?? []);
+sort($apProps);
+assert_equal(['answers', 'expected_label', 'expected_request_id', 'option', 'target', 'text'], $apProps, 'answer_prompt properties');
+assert_true(in_array('target', $ap['required'] ?? [], true), 'answer_prompt requires target');
+assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 200, 'pattern' => '^[A-Za-z0-9._:-]+$']), canonical(array_intersect_key($ap['properties']['target'] ?? [], array_flip(['type', 'minLength', 'maxLength', 'pattern']))), 'answer_prompt target: string 1-200 with the session pattern');
+assert_equal(canonical(['type' => 'integer', 'minimum' => 1, 'maximum' => 20]), canonical(array_intersect_key($ap['properties']['option'] ?? [], array_flip(['type', 'minimum', 'maximum']))), 'answer_prompt option: integer 1-20');
+assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 200]), canonical(array_intersect_key($ap['properties']['expected_label'] ?? [], array_flip(['type', 'minLength', 'maxLength']))), 'answer_prompt expected_label: string 1-200');
+assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 2000]), canonical(array_intersect_key($ap['properties']['text'] ?? [], array_flip(['type', 'minLength', 'maxLength']))), 'answer_prompt text: string 1-2000');
+assert_equal(canonical(['type' => 'array', 'minItems' => 1, 'maxItems' => 10]), canonical(array_intersect_key($ap['properties']['answers'] ?? [], array_flip(['type', 'minItems', 'maxItems']))), 'answer_prompt answers: array of 1-10');
+assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 200, 'pattern' => '^[A-Za-z0-9._:-]+$']), canonical(array_intersect_key($ap['properties']['expected_request_id'] ?? [], array_flip(['type', 'minLength', 'maxLength', 'pattern']))), 'answer_prompt expected_request_id: string 1-200 with the id pattern');
+
+// ---- deny 1: read-only token, gate on --------------------------------------------------------
+
+echo "Deny 1: read-only token\n";
+$hostBefore = count($hostRequests());
+foreach (['send_message' => ['target' => 'cc-a', 'message' => 'hi'], 'answer_prompt' => ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes']] as $name => $args) {
+    $res = $call($on['base'], $readToken, $name, $args);
+    assert_equal(-32602, $res['body']['error']['code'] ?? null, "read token: {$name} is -32602");
+    assert_equal('Unknown tool', $res['body']['error']['message'] ?? null, "read token: {$name} says Unknown tool");
+}
+assert_equal($hostBefore, count($hostRequests()), 'read token: the host is never called');
+assert_equal([], $audit($stateOn), 'read token: no audit row');
+
+// ---- deny 2: gate off, write token -----------------------------------------------------------
+
+echo "Deny 2: gate off with a write token\n";
+foreach (['off' => $off, "'true'" => $offOdd] as $label => $srv) {
+    $listOffW = $method($srv['base'], $writeToken, 'tools/list');
+    $listOffR = $method($srv['base'], $readToken, 'tools/list');
+    assert_equal($readTools, $toolNames($listOffW), "gate {$label}: a write token lists only the four read tools");
+    $sameId = static fn (string $raw): string => (string)preg_replace('/"id":\d+/', '"id":0', $raw);
+    assert_equal($sameId($listOffR['raw']), $sameId($listOffW['raw']), "gate {$label}: tools/list is byte-for-byte the read token's (ids aside)");
+    foreach (['send_message' => ['target' => 'cc-a', 'message' => 'hi'], 'answer_prompt' => ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes']] as $name => $args) {
+        $res = $call($srv['base'], $writeToken, $name, $args);
+        assert_equal(-32602, $res['body']['error']['code'] ?? null, "gate {$label}: {$name} with a write token is -32602");
+        assert_equal('Unknown tool', $res['body']['error']['message'] ?? null, "gate {$label}: {$name} says Unknown tool");
+    }
+}
+assert_equal($hostBefore, count($hostRequests()), 'gate off: the host is never called');
+assert_equal([], $audit($stateOn), 'gate off: no audit row');
+
+// ---- deny 6: schema violations ---------------------------------------------------------------
+
+echo "Deny 6: schema violations\n";
+$t200 = str_repeat('a', 200);
+$invalid = [
+    // send_message
+    ['send_message', null, 'arguments missing'],
+    ['send_message', '{}', 'empty arguments'],
+    ['send_message', '[]', 'arguments as a list'],
+    ['send_message', '"cc-a"', 'arguments as a string'],
+    ['send_message', '{"message":"hi"}', 'missing target'],
+    ['send_message', '{"target":"cc-a"}', 'missing message'],
+    ['send_message', '{"target":"","message":"hi"}', 'empty target'],
+    ['send_message', '{"target":"' . $t200 . 'a","message":"hi"}', 'target of 201 chars'],
+    ['send_message', '{"target":"has space","message":"hi"}', 'target with a space'],
+    ['send_message', '{"target":"a/b","message":"hi"}', 'target with a slash'],
+    ['send_message', '{"target":"a\nb","message":"hi"}', 'target with a newline'],
+    ['send_message', '{"target":"cc-é","message":"hi"}', 'target with a non-ASCII letter'],
+    ['send_message', '{"target":5,"message":"hi"}', 'integer target'],
+    ['send_message', '{"target":["cc-a"],"message":"hi"}', 'list target'],
+    ['send_message', '{"target":"cc-a","message":""}', 'empty message'],
+    ['send_message', '{"target":"cc-a","message":"   "}', 'message of spaces'],
+    ['send_message', '{"target":"cc-a","message":" \n\t \r\n"}', 'message of mixed whitespace'],
+    ['send_message', '{"target":"cc-a","message":"' . str_repeat('x', 4001) . '"}', 'message of 4001 chars'],
+    ['send_message', '{"target":"cc-a","message":"' . str_repeat('é', 4001) . '"}', 'message of 4001 multibyte chars'],
+    ['send_message', '{"target":"cc-a","message":42}', 'integer message'],
+    ['send_message', '{"target":"cc-a","message":null}', 'null message'],
+    ['send_message', '{"target":"cc-a","message":["hi"]}', 'list message'],
+    ['send_message', '{"target":"cc-a","message":"hi","as_user":true}', 'unknown property as_user'],
+    ['send_message', '{"target":"cc-a","message":"hi","from":"cc-b"}', 'unknown property from'],
+    // answer_prompt
+    ['answer_prompt', null, 'arguments missing'],
+    ['answer_prompt', '{"option":1,"expected_label":"Yes"}', 'missing target'],
+    ['answer_prompt', '{"target":"cc-a"}', 'neither option nor answers'],
+    ['answer_prompt', '{"target":"cc-a","expected_label":"Yes"}', 'label without option'],
+    ['answer_prompt', '{"target":"cc-a","option":1}', 'option without expected_label'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","answers":[1]}', 'option and answers together'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"answers":[1]}', 'option and answers, no label'],
+    ['answer_prompt', '{"target":"cc-a","answers":[1],"expected_label":"Yes"}', 'expected_label with answers'],
+    ['answer_prompt', '{"target":"cc-a","answers":[1],"text":"why"}', 'text with answers'],
+    ['answer_prompt', '{"target":"cc-a","text":"why"}', 'text alone'],
+    ['answer_prompt', '{"target":"cc-a","option":0,"expected_label":"Yes"}', 'option 0'],
+    ['answer_prompt', '{"target":"cc-a","option":21,"expected_label":"Yes"}', 'option 21'],
+    ['answer_prompt', '{"target":"cc-a","option":-1,"expected_label":"Yes"}', 'negative option'],
+    ['answer_prompt', '{"target":"cc-a","option":"1","expected_label":"Yes"}', 'numeric-string option'],
+    ['answer_prompt', '{"target":"cc-a","option":1.5,"expected_label":"Yes"}', 'fractional option'],
+    ['answer_prompt', '{"target":"cc-a","option":true,"expected_label":"Yes"}', 'boolean option'],
+    ['answer_prompt', '{"target":"cc-a","option":null,"expected_label":"Yes"}', 'null option'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":""}', 'empty expected_label'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"' . $t200 . 'a"}', 'expected_label of 201 chars'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":1}', 'integer expected_label'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","text":""}', 'empty text'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","text":"' . str_repeat('t', 2001) . '"}', 'text of 2001 chars'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","text":5}', 'integer text'],
+    ['answer_prompt', '{"target":"cc-a","answers":[]}', 'empty answers'],
+    ['answer_prompt', '{"target":"cc-a","answers":[1,2,3,4,5,6,7,8,9,10,11]}', 'eleven answers'],
+    ['answer_prompt', '{"target":"cc-a","answers":{"a":1}}', 'answers as an object'],
+    ['answer_prompt', '{"target":"cc-a","answers":"1"}', 'answers as a string'],
+    ['answer_prompt', '{"target":"cc-a","answers":[0]}', 'answer integer 0'],
+    ['answer_prompt', '{"target":"cc-a","answers":[-2]}', 'negative answer integer'],
+    ['answer_prompt', '{"target":"cc-a","answers":[1.5]}', 'fractional answer'],
+    ['answer_prompt', '{"target":"cc-a","answers":[true]}', 'boolean answer'],
+    ['answer_prompt', '{"target":"cc-a","answers":[null]}', 'null answer'],
+    ['answer_prompt', '{"target":"cc-a","answers":[""]}', 'empty label answer'],
+    ['answer_prompt', '{"target":"cc-a","answers":["' . $t200 . 'a"]}', 'label answer of 201 chars'],
+    ['answer_prompt', '{"target":"cc-a","answers":[{}]}', 'answer object without text'],
+    ['answer_prompt', '{"target":"cc-a","answers":[{"text":""}]}', 'answer object with empty text'],
+    ['answer_prompt', '{"target":"cc-a","answers":[{"text":"' . str_repeat('t', 2001) . '"}]}', 'answer object text of 2001 chars'],
+    ['answer_prompt', '{"target":"cc-a","answers":[{"text":5}]}', 'answer object with integer text'],
+    ['answer_prompt', '{"target":"cc-a","answers":[{"text":"x","other":1}]}', 'answer object with another key'],
+    ['answer_prompt', '{"target":"cc-a","answers":[{"label":"x"}]}', 'answer object with only another key'],
+    ['answer_prompt', '{"target":"cc-a","answers":[[]]}', 'empty multi-select'],
+    ['answer_prompt', '{"target":"cc-a","answers":[[0]]}', 'multi-select with 0'],
+    ['answer_prompt', '{"target":"cc-a","answers":[[""]]}', 'multi-select with an empty label'],
+    ['answer_prompt', '{"target":"cc-a","answers":[["' . $t200 . 'a"]]}', 'multi-select label of 201 chars'],
+    ['answer_prompt', '{"target":"cc-a","answers":[[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]]}', 'multi-select of 21 items'],
+    ['answer_prompt', '{"target":"cc-a","answers":[[[1]]]}', 'nested multi-select'],
+    ['answer_prompt', '{"target":"cc-a","answers":[[{"text":"x"}]]}', 'multi-select holding a text object'],
+    ['answer_prompt', '{"target":"cc-a","answers":[[null]]}', 'multi-select with null'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":""}', 'empty expected_request_id'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":"' . $t200 . 'a"}', 'expected_request_id of 201 chars'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":"bad id!"}', 'expected_request_id with bad characters'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_request_id":7}', 'integer expected_request_id'],
+    ['answer_prompt', '{"target":"has space","option":1,"expected_label":"Yes"}', 'target with a space'],
+    ['answer_prompt', '{"target":"' . $t200 . 'a","option":1,"expected_label":"Yes"}', 'target of 201 chars'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","from":"cc-b"}', 'unknown property from'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","session":"cc-b"}', 'unknown property session'],
+];
+$hostBefore = count($hostRequests());
+$auditBefore = count($audit($stateOn));
+foreach ($invalid as [$name, $argsJson, $label]) {
+    $hostAt = count($hostRequests());
+    $auditAt = count($audit($stateOn));
+    $res = $callRaw($on['base'], $writeToken, $name, $argsJson);
+    $err = $res['body']['error'] ?? [];
+    assert_equal(-32602, $err['code'] ?? null, "{$name}, {$label}: -32602");
+    assert_true(
+        is_string($err['message'] ?? null) && $err['message'] !== '' && strlen($err['message']) <= 300 && ($err['message'] ?? '') !== 'Unknown tool'
+            && count($hostRequests()) === $hostAt && count($audit($stateOn)) === $auditAt,
+        "{$name}, {$label}: a short validation message, no host call, no audit row"
+    );
+}
+
+// ---- schema boundaries that are valid --------------------------------------------------------
+
+echo "Valid boundaries reach the host verbatim\n";
+$valid = [
+    ['send_message', ['target' => 'a', 'message' => 'x'], 'one-char target and message'],
+    ['send_message', ['target' => $t200, 'message' => 'hello'], 'target of 200 chars'],
+    ['send_message', ['target' => 'cc-A.b_c:9-z', 'message' => 'hello'], 'target using every allowed punctuation'],
+    ['send_message', ['target' => 'cc-a', 'message' => str_repeat('x', 4000)], 'message of 4000 chars'],
+    ['send_message', ['target' => 'cc-a', 'message' => str_repeat('é', 4000)], 'message of 4000 multibyte chars (8000 bytes)'],
+    ['send_message', ['target' => 'cc-a', 'message' => "  padded\n"], 'message with surrounding whitespace'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes'], 'option 1 with a label'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 20, 'expected_label' => $t200], 'option 20 with a 200-char label'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 3, 'expected_label' => 'No', 'text' => str_repeat('t', 2000)], 'option with 2000-char text'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes', 'expected_request_id' => 'req_01.ab:cd-9'], 'option with an expected_request_id'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [1]], 'one integer answer'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => ['Yes']], 'one label answer'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [['text' => str_repeat('t', 2000)]]], 'one free-text answer of 2000 chars'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [[1, 2]]], 'one multi-select of integers'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [['A', 'B']]], 'one multi-select of labels'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [range(1, 20)]], 'a multi-select of 20 items'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [1, 'B', ['text' => 'c'], [1, 2], ['x'], 2, 3, 4, 5, $t200]], 'ten mixed answers'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [2], 'expected_request_id' => 'req-1'], 'answers with an expected_request_id'],
+];
+foreach ($valid as [$name, $args, $label]) {
+    $hostAt = count($hostRequests());
+    $res = $call($on['base'], $writeToken, $name, $args);
+    $sent = array_slice($hostRequests(), $hostAt);
+    assert_true(!isset($res['body']['error']), "{$name}, {$label}: accepted (no JSON-RPC error)" . (isset($res['body']['error']) ? ' - got ' . json_encode($res['body']['error']) : ''));
+    assert_equal(
+        [canonical(['action' => 'mcp_write', 'tool' => $name, 'args' => $args, 'client' => $writeClient8])],
+        canonical($sent),
+        "{$name}, {$label}: the host receives exactly one mcp_write with the args and the 8-char client"
+    );
+    assert_equal(false, $res['body']['result']['isError'] ?? null, "{$name}, {$label}: isError false");
+}
+
+// ---- success cases and the result envelope --------------------------------------------------
+
+echo "Success: send_message\n";
+$before = time();
+$msg = 'Héllo from the phone ✓';
+$res = $call($on['base'], $writeToken, 'send_message', ['target' => 'claude-headless-20260101-1200', 'message' => $msg]);
+$after = time();
+$stub = ['ok' => true, 'name' => 'claude-headless-20260101-1200', 'action' => 'sent', 'message' => 'Sent'];
+assert_equal(200, $res['status'], 'tools/call 200');
+assert_equal(false, $res['body']['result']['isError'] ?? null, 'success 1: isError false');
+assert_equal($stub, $res['body']['result']['structuredContent'] ?? null, 'success 1: structuredContent is the host reply');
+assert_equal('text', $res['body']['result']['content'][0]['type'] ?? null, 'success 1: one text block');
+assert_equal($stub, json_decode((string)($res['body']['result']['content'][0]['text'] ?? ''), true), 'success 1: the text block is the JSON of the host reply');
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+$cols = array_keys($row);
+sort($cols);
+$expectedCols = ['answers', 'at', 'client', 'detail', 'id', 'label', 'option', 'outcome', 'target', 'text_chars', 'tool'];
+assert_equal($expectedCols, $cols, 'write_audit has exactly the contract columns');
+assert_true((int)($row['at'] ?? 0) >= $before && (int)($row['at'] ?? 0) <= $after, 'audit at is the unix time of the call');
+assert_equal($writeClient8, $row['client'] ?? null, 'audit client is the first 8 chars of the client id');
+assert_equal('send_message', $row['tool'] ?? null, 'audit tool');
+assert_equal('claude-headless-20260101-1200', $row['target'] ?? null, 'audit target');
+assert_equal(mb_strlen($msg), (int)($row['text_chars'] ?? -1), 'audit text_chars is the message character count, not bytes');
+assert_true(($row['text_chars'] ?? null) !== null && (int)$row['text_chars'] !== strlen($msg), 'text_chars counts characters (the message has multibyte ones)');
+assert_equal(null, col($row, 'option'), 'audit option null for a send');
+assert_equal(null, col($row, 'label'), 'audit label null for a send');
+assert_equal(null, col($row, 'answers'), 'audit answers null for a send');
+assert_equal('ok', $row['outcome'] ?? null, 'success 1: audit outcome ok');
+assert_equal('Sent', $row['detail'] ?? null, 'success 1: audit detail is the host message');
+assert_true(!in_array($msg, array_map('strval', $row), true), 'the message text is not stored');
+
+echo "Success: answer_prompt\n";
+$res = $call($on['base'], $writeToken, 'answer_prompt', ['target' => 'claude-headless-20260101-1300', 'option' => 2, 'expected_label' => 'Yes, and allow edits']);
+assert_equal(false, $res['body']['result']['isError'] ?? null, 'success 2: isError false');
+assert_equal('Answered', $res['body']['result']['structuredContent']['message'] ?? null, 'success 2: message Answered');
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal('answer_prompt', $row['tool'] ?? null, 'audit tool answer_prompt');
+assert_equal(2, (int)($row['option'] ?? 0), 'success 2: audit option');
+assert_equal('Yes, and allow edits', $row['label'] ?? null, 'success 2: audit label is expected_label');
+assert_equal('ok', $row['outcome'] ?? null, 'success 2: audit outcome ok');
+assert_equal('Answered', $row['detail'] ?? null, 'success 2: audit detail is the host message');
+assert_equal(null, col($row, 'text_chars'), 'audit text_chars NULL when no text is sent');
+assert_equal(null, col($row, 'answers'), 'audit answers NULL for an option call');
+
+$res = $call($on['base'], $writeToken, 'answer_prompt', ['target' => 'cc-q', 'option' => 3, 'expected_label' => 'No', 'text' => 'not that file ✗']);
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal(mb_strlen('not that file ✗'), (int)($row['text_chars'] ?? -1), 'audit text_chars counts the free text sent with an option');
+
+$res = $call($on['base'], $writeToken, 'answer_prompt', ['target' => 'cc-q', 'answers' => [1, 'B', ['text' => 'own words']]]);
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal(3, (int)($row['answers'] ?? 0), 'audit answers is the count of answers entries');
+assert_equal(null, col($row, 'option'), 'audit option null for an answers call');
+assert_equal(null, col($row, 'label'), 'audit label null for an answers call');
+assert_equal(null, col($row, 'text_chars'), 'audit text_chars NULL for an answers call (no message or text field)');
+
+$res = $call($on['base'], $writeToken, 'send_message', ['target' => 'quiet-session', 'message' => 'hi']);
+assert_equal(false, $res['body']['result']['isError'] ?? null, 'an ok host reply without a message is a success');
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal('ok', $row['outcome'] ?? null, 'audit outcome ok without a host message');
+assert_equal(null, col($row, 'detail'), 'audit detail NULL when the host reply has no message');
+
+// ---- deny 7-10: host refusals ----------------------------------------------------------------
+
+echo "Deny 7-10: host refusals\n";
+foreach ([
+    ['send_message', ['target' => 'unknown-session', 'message' => 'hi'], "No tracked session found for 'unknown-session'", 'deny 7: unknown session (send)'],
+    ['answer_prompt', ['target' => 'unknown-session', 'option' => 1, 'expected_label' => 'Yes'], "No tracked session found for 'unknown-session'", 'deny 7: unknown session (answer)'],
+    ['answer_prompt', ['target' => 'stale-session', 'option' => 1, 'expected_label' => 'Yes', 'expected_request_id' => 'req-old'], 'The prompt is not the one you read; read it again with get_session.', 'deny 8: stale expected_request_id'],
+    ['answer_prompt', ['target' => 'label-session', 'option' => 1, 'expected_label' => 'No'], "Option 1 is 'Yes', not 'No'; read the prompt again.", 'deny 9: label mismatch'],
+    ['answer_prompt', ['target' => 'offmenu-session', 'option' => 9, 'expected_label' => 'Yes'], 'Option 9 is not offered; read the prompt again.', 'deny 9: option not offered'],
+    ['answer_prompt', ['target' => 'idle-session', 'option' => 1, 'expected_label' => 'Yes'], 'Session idle-session has no prompt waiting', 'deny 10: no waiting prompt'],
+] as [$name, $args, $message, $label]) {
+    $res = $call($on['base'], $writeToken, $name, $args);
+    $reply = ['ok' => false, 'message' => $message];
+    assert_equal(true, $res['body']['result']['isError'] ?? null, "{$label}: isError true");
+    assert_equal($reply, $res['body']['result']['structuredContent'] ?? null, "{$label}: structuredContent is the host reply");
+    assert_equal($reply, json_decode((string)($res['body']['result']['content'][0]['text'] ?? ''), true), "{$label}: the text block is the host reply");
+    $rows = $audit($stateOn);
+    $row = end($rows) ?: [];
+    assert_equal('refused', $row['outcome'] ?? null, "{$label}: audit outcome refused");
+    assert_equal($message, $row['detail'] ?? null, "{$label}: audit detail is the host message");
+    assert_equal($args['target'], $row['target'] ?? null, "{$label}: audit target");
+}
+$res = $call($on['base'], $writeToken, 'send_message', ['target' => 'long-refusal', 'message' => 'hi']);
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal('refused', $row['outcome'] ?? null, 'a long refusal is audited as refused');
+assert_true(is_string($row['detail'] ?? null) && mb_strlen($row['detail']) <= 200 && str_starts_with('L' . str_repeat('x', 499), $row['detail']) && $row['detail'] !== '', 'audit detail is the host message cut to at most 200 chars');
+
+echo "Malformed host replies are the unavailable envelope\n";
+foreach (['garbled', 'bare-false'] as $target) {
+    $res = $call($on['base'], $writeToken, 'send_message', ['target' => $target, 'message' => 'hi']);
+    assert_equal(true, $res['body']['result']['isError'] ?? null, "{$target}: isError true");
+    assert_equal('Sessioneer host agent is unavailable', $res['body']['result']['content'][0]['text'] ?? null, "{$target}: unavailable text");
+    assert_equal(['ok' => false], $res['body']['result']['structuredContent'] ?? null, "{$target}: structuredContent {ok:false}");
+    $rows = $audit($stateOn);
+    $row = end($rows) ?: [];
+    assert_equal([$target, 'unavailable'], [$row['target'] ?? null, $row['outcome'] ?? null], "{$target}: audit outcome unavailable");
+    assert_equal(null, col($row, 'detail'), "{$target}: audit detail NULL");
+}
+
+// ---- redaction case -------------------------------------------------------------------------
+
+echo "Redaction: no message text, secret or free text in storage or logs\n";
+$marker = 'MARKER' . bin2hex(random_bytes(8));
+$secret = 'sk-ant-api03-' . bin2hex(random_bytes(20));
+$secretMsg = "Deploy with {$secret} and note {$marker} ünïcode";
+$res = $call($on['base'], $writeToken, 'send_message', ['target' => 'cc-redact', 'message' => $secretMsg]);
+assert_equal(false, $res['body']['result']['isError'] ?? null, 'the secret-bearing send is delivered');
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal(mb_strlen($secretMsg), (int)($row['text_chars'] ?? -1), 'audit text_chars equals the message character count');
+$textMarker = 'TEXTMARK' . bin2hex(random_bytes(6));
+$answerMarker = 'ANSMARK' . bin2hex(random_bytes(6));
+$call($on['base'], $writeToken, 'answer_prompt', ['target' => 'cc-redact', 'option' => 3, 'expected_label' => 'No', 'text' => "because {$textMarker}"]);
+$call($on['base'], $writeToken, 'answer_prompt', ['target' => 'cc-redact', 'answers' => [['text' => "own {$answerMarker}"]]]);
+
+// ---- 90-day pruning -------------------------------------------------------------------------
+
+echo "Audit rows older than 90 days are pruned on insert\n";
+$auditTable = static function (string $stateDir): bool {
+    if (!file_exists($stateDir . '/mcp.sqlite')) {
+        return false;
+    }
+    $pdo = new PDO('sqlite:' . $stateDir . '/mcp.sqlite');
+
+    return (int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'write_audit'")->fetchColumn() === 1;
+};
+assert_true($auditTable($stateOn), 'precondition: the write_audit table exists in mcp.sqlite');
+if ($auditTable($stateOn)) {
+    $pdo = new PDO('sqlite:' . $stateOn . '/mcp.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo->exec('PRAGMA busy_timeout=2000');
+    $ins = $pdo->prepare('INSERT INTO write_audit (at, client, tool, target, outcome) VALUES (?, ?, ?, ?, ?)');
+    $ins->execute([time() - 91 * 86400, 'oldclien', 'send_message', 'prune-old-target', 'ok']);
+    $ins->execute([time() - 89 * 86400, 'oldclien', 'send_message', 'prune-keep-target', 'ok']);
+    $pdo = null;
+    $call($on['base'], $writeToken, 'send_message', ['target' => 'cc-prune', 'message' => 'tick']);
+    $targets = array_column($audit($stateOn), 'target');
+    assert_true(!in_array('prune-old-target', $targets, true), 'a row 91 days old is deleted by the next insert');
+    assert_true(in_array('prune-keep-target', $targets, true), 'a row 89 days old is kept');
+    assert_true(in_array('cc-prune', $targets, true), 'the new row is written');
+}
+
+// ---- audit failure does not block the result ------------------------------------------------
+
+echo "An audit write failure does not block the tool result\n";
+if ($auditTable($stateOn)) {
+    $pdo = new PDO('sqlite:' . $stateOn . '/mcp.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo->exec('PRAGMA busy_timeout=2000');
+    $pdo->exec("CREATE TRIGGER test_audit_fail BEFORE INSERT ON write_audit BEGIN SELECT RAISE(ABORT, 'audit-trigger-detail-xyz'); END");
+    $logBefore = strlen((string)file_get_contents($on['log']));
+    $hostAt = count($hostRequests());
+    $res = $call($on['base'], $writeToken, 'send_message', ['target' => 'cc-auditfail', 'message' => 'still delivered']);
+    assert_equal(200, $res['status'], 'the request still answers 200 (not debug mode)');
+    assert_equal(false, $res['body']['result']['isError'] ?? null, 'the tool result is still returned');
+    assert_equal(1, count(array_slice($hostRequests(), $hostAt)), 'the host was called once');
+    $logAfter = substr((string)file_get_contents($on['log']), $logBefore);
+    assert_true(preg_match('/Exception/', $logAfter) === 1, 'the failure is error_logged');
+    assert_true(!str_contains($logAfter, 'audit-trigger-detail-xyz'), 'the log carries the class name only, not the exception message');
+    $pdo->exec('DROP TRIGGER test_audit_fail');
+    $pdo = null;
+}
+
+// ---- storage and log never hold the secret or any free text ---------------------------------
+
+$raw = '';
+foreach (['', '-wal', '-shm'] as $suffix) {
+    $raw .= (string)@file_get_contents($stateOn . '/mcp.sqlite' . $suffix);
+}
+$dump = json_encode($audit($stateOn));
+$logs = (string)file_get_contents($on['log']) . (string)file_get_contents($off['log']) . (string)file_get_contents($offOdd['log']);
+foreach (['marker' => $marker, 'secret' => $secret, 'option text' => $textMarker, 'answers free text' => $answerMarker, 'long message' => str_repeat('x', 4000), 'message' => 'still delivered'] as $label => $needle) {
+    assert_true(!str_contains($raw, $needle), "redaction: the {$label} never appears in mcp.sqlite (or its WAL)");
+    assert_true(!str_contains((string)$dump, $needle), "redaction: the {$label} never appears in write_audit");
+    assert_true(!str_contains($logs, $needle), "redaction: the {$label} never appears in the server log");
+}
+foreach (['write access token' => $writeToken, 'read access token' => $readToken, 'refresh token' => $w['refresh'], 'passphrase' => $passphrase] as $label => $needle) {
+    assert_true($needle !== '' && !str_contains($dump, $needle) && !str_contains($logs, $needle), "the {$label} never appears in write_audit or the server log");
+}
+assert_equal(0600, fileperms($stateOn . '/mcp.sqlite') & 0777, 'mcp.sqlite is still 0600');
+assert_equal(0700, fileperms($stateOn) & 0777, 'the state dir is still 0700');
+
+// ---- deny 11: the write rate limit ----------------------------------------------------------
+
+echo "Deny 11: write rate limit\n";
+$rate = $startServer('rate', static fn (string $base): array => $env($base, $stateRate, ['MCP_WRITE_RATE_LIMIT' => '2']));
+$rw = $bootstrap($rate['base'], '1');
+$rr = $bootstrap($rate['base'], null);
+assert_true($rw['token'] !== '' && $rr['token'] !== '', 'precondition: tokens on the rate server');
+// None of these pass steps 1-2, so none may be counted.
+foreach (range(1, 4) as $i) {
+    $callRaw($rate['base'], $rw['token'], 'send_message', '{"target":"cc-a","message":""}');
+    $callRaw($rate['base'], $rw['token'], 'answer_prompt', '{"target":"cc-a","option":1}');
+    $call($rate['base'], $rr['token'], 'send_message', ['target' => 'cc-a', 'message' => 'hi']);
+}
+assert_equal([], $audit($stateRate), 'invalid and read-token write calls leave no audit row');
+$hostAt = count($hostRequests());
+$first = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'unknown-session', 'message' => 'one']);
+$second = $call($rate['base'], $rw['token'], 'answer_prompt', ['target' => 'cc-rate', 'option' => 1, 'expected_label' => 'Yes']);
+assert_equal(true, $first['body']['result']['isError'] ?? null, 'write 1 (a host refusal) went to the host');
+assert_equal(false, $second['body']['result']['isError'] ?? null, 'write 2 succeeds: invalid calls were not counted');
+assert_equal(2, count(array_slice($hostRequests(), $hostAt)), 'the first two writes reach the host');
+$third = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'cc-rate', 'message' => 'three']);
+assert_equal(200, $third['status'], 'the rate-limited write is still HTTP 200');
+assert_true(!isset($third['body']['error']), 'the rate-limited write is a tool result, not a JSON-RPC error');
+assert_equal(true, $third['body']['result']['isError'] ?? null, 'the 3rd write in 600 s is isError true');
+assert_equal($rateText, $third['body']['result']['content'][0]['text'] ?? null, 'the 3rd write carries the rate-limit text');
+assert_equal(['ok' => false, 'message' => $rateText], $third['body']['result']['structuredContent'] ?? null, 'the 3rd write structuredContent');
+assert_equal(2, count(array_slice($hostRequests(), $hostAt)), 'the rate-limited write never reaches the host');
+$rows = $audit($stateRate);
+$last = end($rows) ?: [];
+assert_equal('send_message', $last['tool'] ?? null, 'the rate_limited row names the tool');
+assert_equal('cc-rate', $last['target'] ?? null, 'the rate_limited row names the target');
+assert_equal(mb_strlen('three'), (int)($last['text_chars'] ?? -1), 'the rate_limited row records text_chars');
+assert_equal($rateText, $last['detail'] ?? null, 'the rate_limited row detail is the rate-limit text');
+$fourth = $call($rate['base'], $rw['token'], 'answer_prompt', ['target' => 'cc-rate', 'option' => 1, 'expected_label' => 'Yes']);
+assert_equal(['ok' => false, 'message' => $rateText], $fourth['body']['result']['structuredContent'] ?? null, 'the 4th write is rate-limited too');
+assert_equal(2, count(array_slice($hostRequests(), $hostAt)), 'the 4th write never reaches the host');
+assert_equal(['refused', 'ok', 'rate_limited', 'rate_limited'], array_column($audit($stateRate), 'outcome'), 'audit outcomes: refused (counted anyway), ok, rate_limited, rate_limited');
+
+// Move the two counted calls back in time; a rate-limited call is not counted, so only they matter.
+$backdate = static function (int $seconds) use ($stateRate): int {
+    $pdo = new PDO('sqlite:' . $stateRate . '/mcp.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo->exec('PRAGMA busy_timeout=2000');
+    if ((int)$pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'write_rate'")->fetchColumn() === 0) {
+        return 0;
+    }
+    $changed = 0;
+    foreach ($pdo->query('PRAGMA table_info(write_rate)')->fetchAll(PDO::FETCH_ASSOC) as $col) {
+        $c = '"' . str_replace('"', '""', (string)$col['name']) . '"';
+        $changed += (int)$pdo->exec("UPDATE write_rate SET {$c} = {$c} - {$seconds} WHERE typeof({$c}) IN ('integer', 'real') AND {$c} > 1000000000");
+    }
+
+    return $changed > 0 ? (int)$pdo->query('SELECT COUNT(*) FROM write_rate')->fetchColumn() : 0;
+};
+assert_equal(2, $backdate(300), 'precondition: write_rate holds exactly the two counted calls, with a timestamp column');
+$fifth = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'cc-rate', 'message' => 'five']);
+assert_equal(['ok' => false, 'message' => $rateText], $fifth['body']['result']['structuredContent'] ?? null, 'calls 300 s old still count: the window is 600 s, not shorter');
+$backdate(301);
+$hostAt = count($hostRequests());
+$sixth = $call($rate['base'], $rw['token'], 'send_message', ['target' => 'cc-rate', 'message' => 'six']);
+assert_equal(false, $sixth['body']['result']['isError'] ?? null, 'once the counted calls are over 600 s old, a write is accepted again');
+assert_equal(1, count(array_slice($hostRequests(), $hostAt)), 'and reaches the host');
+$read = $call($rate['base'], $rw['token'], 'list_sessions', []);
+assert_equal(false, $read['body']['result']['isError'] ?? null, 'read tools are not affected by the write rate limit');
+$invalidAfter = $callRaw($rate['base'], $rw['token'], 'send_message', '{"target":"cc-a"}');
+assert_equal(-32602, $invalidAfter['body']['error']['code'] ?? null, 'invalid arguments are still -32602 and not audited');
+assert_equal(6, count($audit($stateRate)), 'and are still not audited');
+
+// ---- deny 14: host unavailable --------------------------------------------------------------
+
+echo "Deny 14: host unavailable\n";
+$down = $startServer('down', static fn (string $base): array => $env($base, $stateDown, ['SESSIONEER_AGENT_SOCKET' => $stateDown . '/absent-agent.sock']));
+$dw = $bootstrap($down['base'], '1');
+assert_true($dw['token'] !== '', 'precondition: a write token on the down server');
+foreach (['send_message' => ['target' => 'cc-a', 'message' => 'hi'], 'answer_prompt' => ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes']] as $name => $args) {
+    $res = $call($down['base'], $dw['token'], $name, $args);
+    assert_equal(true, $res['body']['result']['isError'] ?? null, "{$name}: isError true");
+    assert_equal('Sessioneer host agent is unavailable', $res['body']['result']['content'][0]['text'] ?? null, "{$name}: unavailable text");
+    assert_equal(['ok' => false], $res['body']['result']['structuredContent'] ?? null, "{$name}: structuredContent {ok:false}");
+    $rows = $audit($stateDown);
+    $row = end($rows) ?: [];
+    assert_equal('unavailable', $row['outcome'] ?? null, "{$name}: audit outcome unavailable");
+    assert_equal($name, $row['tool'] ?? null, "{$name}: audit tool");
+    assert_equal(null, col($row, 'detail'), "{$name}: audit detail NULL for unavailable");
+}
+
+test_exit();
