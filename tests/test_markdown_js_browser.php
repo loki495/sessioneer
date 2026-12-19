@@ -106,6 +106,34 @@ try {
                 assert_equal($expected, cdp_evaluate($page, 'renderMarkdown(' . json_encode($input) . ');'), "renderMarkdown: case #{$i} (" . substr(json_encode($input), 0, 40) . ')');
             }
 
+            $render = fn (string $md): string => (string)cdp_evaluate($page, 'renderMarkdown(' . json_encode($md) . ');');
+
+            // Indented fences (typical inside a list item) render as the same code block
+            // as the unindented fence with the de-indented content.
+            $indentedCases = [
+                'indented fence, 3 spaces, bash' => ["   ```bash\n   cd /tmp && ls\n   ```", "```bash\ncd /tmp && ls\n```"],
+                'indented fence, 2 spaces, no language' => ["  ```\n  foo `bar`\n  ```", "```\nfoo `bar`\n```"],
+                'indented fence, nested code indentation kept' => ["   ```php\n   if (1) {\n       echo 'x';\n   }\n   ```", "```php\nif (1) {\n    echo 'x';\n}\n```"],
+                'indented fence, code line indented less than fence' => ["    ```\n    deep\n  shallow\n    ```", "```\ndeep\nshallow\n```"],
+                'indented fence between paragraphs' => ["before\n\n   ```json\n   {\"a\":1}\n   ```\n\nafter", "before\n\n```json\n{\"a\":1}\n```\n\nafter"],
+            ];
+
+            foreach ($indentedCases as $name => [$indented, $plain]) {
+                $got = $render($indented);
+                assert_equal($render($plain), $got, "renderMarkdown indented fence: {$name} matches the unindented fence");
+                assert_true(preg_match('/CB\d/', $got) === 0, "renderMarkdown indented fence: {$name} has no CB<digit> text");
+            }
+
+            $listOut = $render("1. First\n2. Run this:\n\n   ```bash\n   cd /tmp && ls\n   ```\n\n3. Third");
+            $bashBlock = $render("```bash\ncd /tmp && ls\n```");
+            assert_true(str_contains($bashBlock, '<pre ') && str_contains($bashBlock, 'cd /tmp &amp;&amp; ls'), 'harness: unindented bash fence renders a code block');
+            assert_true(str_contains($listOut, $bashBlock), 'renderMarkdown fenced block in a numbered list: the bash code block HTML is present');
+            assert_true(preg_match('/CB\d/', $listOut) === 0, 'renderMarkdown fenced block in a numbered list: no CB<digit> text');
+
+            foreach (['First', 'Run this:', 'Third'] as $item) {
+                assert_true(preg_match('/<li[^>]*>[^<]*' . preg_quote($item, '/') . '/', $listOut) === 1, "renderMarkdown fenced block in a numbered list: '{$item}' is inside an <li>");
+            }
+
             foreach ($relativeCases as $i => [$input, $base, $expected]) {
                 assert_equal($expected, cdp_evaluate($page, 'renderMarkdown(' . json_encode($input) . ', null, ' . json_encode($base) . ');'), "renderMarkdown from a file folder: case #{$i} (" . substr(json_encode($input), 0, 40) . ')');
             }

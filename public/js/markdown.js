@@ -9,9 +9,22 @@ var MD_NUL = String.fromCharCode(0);
 // stays escaped plain text instead.
 var MD_HIGHLIGHT_LIMIT = 20000;
 
+// A fence indented under a list item would leave its placeholder indented too, and the
+// segment splitter only recognises a placeholder that fills the whole line.
+function mdDedentIndentedFences(text) {
+  return text.replace(/^([ \t]+)(```[^\n`]*\n[\s\S]*?\n)[ \t]*```/gm, function (match, indent, body) {
+    var strip = new RegExp('^[ \\t]{0,' + indent.length + '}');
+    var lines = (indent + body).split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      lines[i] = lines[i].replace(strip, '');
+    }
+    return lines.join('\n') + '```';
+  });
+}
+
 function mdExtractFencedCodeBlocks(text) {
   var codeBlocks = [];
-  var replaced = text.replace(/```([^\n`]*)\n([\s\S]*?)\n?```/g, function (match, info, code) {
+  var replaced = mdDedentIndentedFences(text).replace(/```([^\n`]*)\n([\s\S]*?)\n?```/g, function (match, info, code) {
     codeBlocks.push({ code: code, lang: String(info || '').replace(/^\s+|\s+$/g, '') });
     return MD_NUL + 'CB' + (codeBlocks.length - 1) + MD_NUL;
   });

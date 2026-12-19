@@ -511,7 +511,8 @@ View section has **Wrap long lines in code blocks** (off by default, kept in `lo
 `v2s-wrapcode`) to wrap them instead.
 
 **Code blocks.** Every fenced block in message text gets Copy and Full screen, however short.
-Inline code and quotes are not fenced and get no buttons. A fence's info string (` ```json `), or the
+A fence indented under a list item is a code block too, with the fence's indent removed from
+each line. Inline code and quotes are not fenced and get no buttons. A fence's info string (` ```json `), or the
 content itself when it has none, picks a highlighter: JSON, JavaScript/TypeScript, PHP, Python, shell,
 YAML, CSS, HTML/XML, SQL, INI/TOML and diff. Highlighting is a small tokenizer in `markdown.js` (no
 build step, no dependency) and stops at 20,000 characters, above which the block stays plain text.
