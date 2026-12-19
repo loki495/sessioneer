@@ -9,9 +9,11 @@ declare(strict_types=1);
  * discovery and the consent checkbox per gate, the granted scope, tools/list and tools/call per
  * token and gate, every schema violation and boundary of send_message and answer_prompt, the order
  * of checks (unknown tool, arguments, write rate limit, host call), the result envelope, the
- * write_audit rows (columns, outcomes, 90-day pruning, no message text, audit failure not blocking
- * the result), the write rate limit, the host-unavailable case, and that no secret or message text
- * reaches mcp.sqlite or the server log. Every php -S, the stub harness and the temp dir are
+ * write_audit rows (columns, outcomes, 90-day pruning, no message text, the pending row written
+ * before the host call, an insert failure refusing the write, an update failure not blocking the
+ * result), the write rate limit, the host-unavailable and unconfirmed-write cases, the 30 s write
+ * bound, control characters and blank values, expected_fingerprint, and that no secret or message
+ * text reaches mcp.sqlite or the server log. Every php -S, the stub harness and the temp dir are
  * removed on shutdown; nothing reaches a real session, tmux or model.
  */
 
@@ -398,7 +400,7 @@ assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 400
 $ap = $defs['answer_prompt']['inputSchema'] ?? [];
 $apProps = array_keys($ap['properties'] ?? []);
 sort($apProps);
-assert_equal(['answers', 'expected_label', 'expected_request_id', 'option', 'target', 'text'], $apProps, 'answer_prompt properties');
+assert_equal(['answers', 'expected_fingerprint', 'expected_label', 'expected_request_id', 'option', 'target', 'text'], $apProps, 'answer_prompt properties');
 assert_true(in_array('target', $ap['required'] ?? [], true), 'answer_prompt requires target');
 assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 200, 'pattern' => '^[A-Za-z0-9._:-]+$']), canonical(array_intersect_key($ap['properties']['target'] ?? [], array_flip(['type', 'minLength', 'maxLength', 'pattern']))), 'answer_prompt target: string 1-200 with the session pattern');
 assert_equal(canonical(['type' => 'integer', 'minimum' => 1, 'maximum' => 20]), canonical(array_intersect_key($ap['properties']['option'] ?? [], array_flip(['type', 'minimum', 'maximum']))), 'answer_prompt option: integer 1-20');
@@ -406,6 +408,8 @@ assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 200
 assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 2000]), canonical(array_intersect_key($ap['properties']['text'] ?? [], array_flip(['type', 'minLength', 'maxLength']))), 'answer_prompt text: string 1-2000');
 assert_equal(canonical(['type' => 'array', 'minItems' => 1, 'maxItems' => 10]), canonical(array_intersect_key($ap['properties']['answers'] ?? [], array_flip(['type', 'minItems', 'maxItems']))), 'answer_prompt answers: array of 1-10');
 assert_equal(canonical(['type' => 'string', 'minLength' => 1, 'maxLength' => 200, 'pattern' => '^[A-Za-z0-9._:-]+$']), canonical(array_intersect_key($ap['properties']['expected_request_id'] ?? [], array_flip(['type', 'minLength', 'maxLength', 'pattern']))), 'answer_prompt expected_request_id: string 1-200 with the id pattern');
+assert_equal(canonical(['type' => 'string', 'pattern' => '^[0-9a-f]{64}$']), canonical(array_intersect_key($ap['properties']['expected_fingerprint'] ?? [], array_flip(['type', 'pattern']))), 'answer_prompt expected_fingerprint: string matching 64 lowercase hex');
+assert_true(!in_array('expected_fingerprint', $ap['required'] ?? [], true), 'answer_prompt expected_fingerprint is optional in the schema');
 
 // ---- deny 1: read-only token, gate on --------------------------------------------------------
 
@@ -547,6 +551,43 @@ $invalid = [
     ['answer_prompt', '{"target":"' . $t200 . 'a","option":1,"expected_label":"Yes"}', 'target of 201 chars'],
     ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","from":"cc-b"}', 'unknown property from'],
     ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","session":"cc-b"}', 'unknown property session'],
+    // amendment 3, R1: C0 controls other than \n and \t, DEL and C1 controls
+    ['send_message', '{"target":"cc-a","message":"hi\u0000there"}', 'R1: message with NUL'],
+    ['send_message', '{"target":"cc-a","message":"hi\u0001"}', 'R1: message with SOH (0x01)'],
+    ['send_message', '{"target":"cc-a","message":"hi\u001b[31mred"}', 'R1: message with ESC'],
+    ['send_message', '{"target":"cc-a","message":"hi\rthere"}', 'R1: message with CR'],
+    ['send_message', '{"target":"cc-a","message":"hi\u000bthere"}', 'R1: message with VT (0x0B)'],
+    ['send_message', '{"target":"cc-a","message":"hi\u001f"}', 'R1: message with US (0x1F)'],
+    ['send_message', '{"target":"cc-a","message":"hi\u007f"}', 'R1: message with DEL'],
+    ['send_message', '{"target":"cc-a","message":"hi\u0080"}', 'R1: message with U+0080'],
+    ['send_message', '{"target":"cc-a","message":"hi\u009b2J"}', 'R1: message with CSI (U+009B)'],
+    ['send_message', '{"target":"cc-a","message":"hi\u009f"}', 'R1: message with U+009F'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes\u001b"}', 'R1: expected_label with ESC'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes\u0085"}', 'R1: expected_label with NEL (U+0085)'],
+    ['answer_prompt', '{"target":"cc-a","option":3,"expected_label":"No","text":"why\u0007"}', 'R1: text with BEL'],
+    ['answer_prompt', '{"target":"cc-a","option":3,"expected_label":"No","text":"why\u007f"}', 'R1: text with DEL'],
+    ['answer_prompt', '{"target":"cc-a","answers":["B\u0000"]}', 'R1: answers label with NUL'],
+    ['answer_prompt', '{"target":"cc-a","answers":[1,"B\u0090"]}', 'R1: answers label with a C1 control'],
+    ['answer_prompt', '{"target":"cc-a","answers":[{"text":"own\u001b[2J"}]}', 'R1: answers free text with ESC'],
+    ['answer_prompt', '{"target":"cc-a","answers":[["A","B\u0090"]]}', 'R1: multi-select label with a C1 control'],
+    ['answer_prompt', '{"target":"cc-a","answers":[1,["A","x\ry"]]}', 'R1: multi-select label with CR'],
+    // amendment 3, R3: blank values
+    ['send_message', '{"target":"cc-a","message":"\t\n"}', 'R3: message of tab and newline'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"   "}', 'R3: expected_label of spaces'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":" \n\t "}', 'R3: expected_label of mixed whitespace'],
+    ['answer_prompt', '{"target":"cc-a","option":3,"expected_label":"No","text":"   "}', 'R3: text of spaces'],
+    ['answer_prompt', '{"target":"cc-a","option":3,"expected_label":"No","text":"\n\t"}', 'R3: text of newline and tab'],
+    // amendment 3, R2: expected_fingerprint
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":"' . str_repeat('A', 64) . '"}', 'R2: uppercase hex expected_fingerprint'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":"' . str_repeat('aB', 32) . '"}', 'R2: mixed-case hex expected_fingerprint'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":"' . str_repeat('a', 63) . '"}', 'R2: expected_fingerprint of 63 chars'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":"' . str_repeat('a', 65) . '"}', 'R2: expected_fingerprint of 65 chars'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":"' . str_repeat('g', 64) . '"}', 'R2: non-hex expected_fingerprint'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":"' . str_repeat('a', 64) . '\n"}', 'R2: expected_fingerprint with a trailing newline'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":""}', 'R2: empty expected_fingerprint'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":12345}', 'R2: integer expected_fingerprint'],
+    ['answer_prompt', '{"target":"cc-a","option":1,"expected_label":"Yes","expected_fingerprint":null}', 'R2: null expected_fingerprint'],
+    ['answer_prompt', '{"target":"cc-a","answers":[1],"expected_fingerprint":["' . str_repeat('a', 64) . '"]}', 'R2: list expected_fingerprint with answers'],
 ];
 $hostBefore = count($hostRequests());
 $auditBefore = count($audit($stateOn));
@@ -585,6 +626,15 @@ $valid = [
     ['answer_prompt', ['target' => 'cc-a', 'answers' => [range(1, 20)]], 'a multi-select of 20 items'],
     ['answer_prompt', ['target' => 'cc-a', 'answers' => [1, 'B', ['text' => 'c'], [1, 2], ['x'], 2, 3, 4, 5, $t200]], 'ten mixed answers'],
     ['answer_prompt', ['target' => 'cc-a', 'answers' => [2], 'expected_request_id' => 'req-1'], 'answers with an expected_request_id'],
+    // amendment 3: \n and \t stay allowed, U+00A0 is past the C1 range
+    ['send_message', ['target' => 'cc-a', 'message' => "line one\nline two\tindented"], 'R1: message with newline and tab'],
+    ['send_message', ['target' => 'cc-a', 'message' => "nbsp\u{00A0}here"], 'R1: message with U+00A0 (just past the C1 range)'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 3, 'expected_label' => 'No', 'text' => "first\n\tsecond"], 'R1: text with newline and tab'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 1, 'expected_label' => "Yes\tplease"], 'R1: expected_label with a tab'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [['text' => "a\nb"], ["x\ty"]]], 'R1: answers strings with newline and tab'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes', 'expected_fingerprint' => str_repeat('0123456789abcdef', 4)], 'R2: option with an expected_fingerprint'],
+    ['answer_prompt', ['target' => 'cc-a', 'answers' => [2], 'expected_fingerprint' => str_repeat('f', 64)], 'R2: answers with an expected_fingerprint'],
+    ['answer_prompt', ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes', 'expected_request_id' => 'req-1', 'expected_fingerprint' => str_repeat('a', 64)], 'R2: both expected ids'],
 ];
 foreach ($valid as [$name, $args, $label]) {
     $hostAt = count($hostRequests());
@@ -694,12 +744,14 @@ assert_equal('refused', $row['outcome'] ?? null, 'a long refusal is audited as r
 assert_equal(mb_substr('L' . str_repeat('x', 499), 0, 200), $row['detail'] ?? null, 'audit detail is the first 200 characters of the host message');
 assert_equal(200, is_string($row['detail'] ?? null) ? mb_strlen($row['detail']) : null, 'audit detail is exactly 200 characters long');
 
-echo "Malformed host replies are the unavailable envelope\n";
+echo "Malformed host replies are the unconfirmed-write envelope\n";
+$unconfirmed = 'The host did not confirm the write; it may have happened. Check get_session before retrying.';
+$unavailable = 'Sessioneer host agent is unavailable';
 foreach (['garbled', 'bare-false'] as $target) {
     $res = $call($on['base'], $writeToken, 'send_message', ['target' => $target, 'message' => $markedMessage]);
     assert_equal(true, $res['body']['result']['isError'] ?? null, "{$target}: isError true");
-    assert_equal('Sessioneer host agent is unavailable', $res['body']['result']['content'][0]['text'] ?? null, "{$target}: unavailable text");
-    assert_equal(['ok' => false], $res['body']['result']['structuredContent'] ?? null, "{$target}: structuredContent {ok:false}");
+    assert_equal($unconfirmed, $res['body']['result']['content'][0]['text'] ?? null, "R5: {$target}: the unconfirmed-write text");
+    assert_equal(['ok' => false, 'message' => $unconfirmed], $res['body']['result']['structuredContent'] ?? null, "R5: {$target}: structuredContent {ok:false, message}");
     $rows = $audit($stateOn);
     $row = end($rows) ?: [];
     assert_equal([$target, 'unavailable'], [$row['target'] ?? null, $row['outcome'] ?? null], "{$target}: audit outcome unavailable");
@@ -750,21 +802,54 @@ if ($auditTable($stateOn)) {
 
 // ---- audit failure does not block the result ------------------------------------------------
 
-echo "An audit write failure does not block the tool result\n";
+echo "R8: the pending audit row is written before the host call\n";
+// The stub answers 'audit-peek' with the outcome of the newest write_audit row it can see in state-on.
+$res = $call($on['base'], $writeToken, 'send_message', ['target' => 'audit-peek', 'message' => 'peek']);
+assert_equal(false, $res['body']['result']['isError'] ?? null, 'the audit-peek write succeeds');
+assert_equal('seen:pending', $res['body']['result']['structuredContent']['message'] ?? null, 'R8: while the host runs, the newest audit row is committed with outcome pending');
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal(['audit-peek', 'ok', 'seen:pending'], [$row['target'] ?? null, $row['outcome'] ?? null, $row['detail'] ?? null], 'R8: afterwards that row holds the final outcome and detail');
+assert_equal(1, count(array_filter($rows, static fn (array $r): bool => ($r['target'] ?? null) === 'audit-peek')), 'R8: the pending row is updated in place, not duplicated');
+assert_equal([], array_values(array_filter($rows, static fn (array $r): bool => ($r['outcome'] ?? null) === 'pending')), 'R8: after normal calls no audit row is left pending');
+
+echo "R8: an audit insert failure refuses the write\n";
 if ($auditTable($stateOn)) {
     $pdo = new PDO('sqlite:' . $stateOn . '/mcp.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdo->exec('PRAGMA busy_timeout=2000');
     $pdo->exec("CREATE TRIGGER test_audit_fail BEFORE INSERT ON write_audit BEGIN SELECT RAISE(ABORT, 'audit-trigger-detail-xyz'); END");
+    $hostAt = count($hostRequests());
+    foreach (['send_message' => ['target' => 'cc-auditfail', 'message' => 'never delivered'], 'answer_prompt' => ['target' => 'cc-auditfail', 'option' => 1, 'expected_label' => 'Yes']] as $name => $args) {
+        $res = $call($on['base'], $writeToken, $name, $args);
+        assert_equal(200, $res['status'], "R8: {$name}: the request still answers 200 (not debug mode)");
+        assert_true(!isset($res['body']['error']), "R8: {$name}: a tool result, not a JSON-RPC error");
+        assert_equal(true, $res['body']['result']['isError'] ?? null, "R8: {$name}: isError true when the audit row cannot be written");
+        assert_equal('Write audit unavailable; nothing was sent', $res['body']['result']['content'][0]['text'] ?? null, "R8: {$name}: the audit-unavailable text");
+    }
+    assert_equal($hostAt, count($hostRequests()), 'R8: the host is never called when the audit insert fails');
+    $pdo->exec('DROP TRIGGER test_audit_fail');
+    $pdo = null;
+}
+
+echo "R8: an audit update failure does not block the tool result\n";
+if ($auditTable($stateOn)) {
+    $pdo = new PDO('sqlite:' . $stateOn . '/mcp.sqlite', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo->exec('PRAGMA busy_timeout=2000');
+    $pdo->exec("CREATE TRIGGER test_audit_update_fail BEFORE UPDATE ON write_audit BEGIN SELECT RAISE(ABORT, 'audit-trigger-detail-xyz'); END");
     $logBefore = strlen((string)file_get_contents($on['log']));
     $hostAt = count($hostRequests());
     $res = $call($on['base'], $writeToken, 'send_message', ['target' => 'cc-auditfail', 'message' => 'still delivered']);
     assert_equal(200, $res['status'], 'the request still answers 200 (not debug mode)');
-    assert_equal(false, $res['body']['result']['isError'] ?? null, 'the tool result is still returned');
+    assert_equal(false, $res['body']['result']['isError'] ?? null, 'R8: the tool result is still returned when the final update fails');
+    assert_equal(['ok' => true, 'name' => 'cc-auditfail', 'action' => 'sent', 'message' => 'Sent'], $res['body']['result']['structuredContent'] ?? null, 'R8: and it is the host reply, unchanged');
     assert_equal(1, count(array_slice($hostRequests(), $hostAt)), 'the host was called once');
     $logAfter = substr((string)file_get_contents($on['log']), $logBefore);
-    assert_true(preg_match('/Exception/', $logAfter) === 1, 'the failure is error_logged');
-    assert_true(!str_contains($logAfter, 'audit-trigger-detail-xyz'), 'the log carries the class name only, not the exception message');
-    $pdo->exec('DROP TRIGGER test_audit_fail');
+    assert_true(preg_match('/Exception/', $logAfter) === 1, 'R8: the update failure is error_logged');
+    assert_true(!str_contains($logAfter, 'audit-trigger-detail-xyz'), 'R8: the log carries the class name only, not the exception message');
+    $rows = $audit($stateOn);
+    $row = end($rows) ?: [];
+    assert_equal(['cc-auditfail', 'pending'], [$row['target'] ?? null, $row['outcome'] ?? null], 'R8: the row whose update failed stays pending');
+    $pdo->exec('DROP TRIGGER test_audit_update_fail');
     $pdo = null;
 }
 
@@ -863,14 +948,41 @@ assert_true($dw['token'] !== '', 'precondition: a write token on the down server
 foreach (['send_message' => ['target' => 'cc-a', 'message' => $markedMessage], 'answer_prompt' => ['target' => 'cc-a', 'option' => 1, 'expected_label' => 'Yes', 'text' => $markedMessage]] as $name => $args) {
     $res = $call($down['base'], $dw['token'], $name, $args);
     assert_equal(true, $res['body']['result']['isError'] ?? null, "{$name}: isError true");
-    assert_equal('Sessioneer host agent is unavailable', $res['body']['result']['content'][0]['text'] ?? null, "{$name}: unavailable text");
-    assert_equal(['ok' => false], $res['body']['result']['structuredContent'] ?? null, "{$name}: structuredContent {ok:false}");
+    assert_equal($unconfirmed, $res['body']['result']['content'][0]['text'] ?? null, "R5: {$name}: the unconfirmed-write text");
+    assert_equal(['ok' => false, 'message' => $unconfirmed], $res['body']['result']['structuredContent'] ?? null, "R5: {$name}: structuredContent {ok:false, message}");
     $rows = $audit($stateDown);
     $row = end($rows) ?: [];
     assert_equal('unavailable', $row['outcome'] ?? null, "{$name}: audit outcome unavailable");
     assert_equal($name, $row['tool'] ?? null, "{$name}: audit tool");
     assert_equal(null, col($row, 'detail'), "{$name}: audit detail NULL for unavailable");
 }
+foreach (['list_sessions' => [], 'get_session' => ['target' => 'cc-a']] as $name => $args) {
+    $res = $call($down['base'], $dw['token'], $name, $args);
+    assert_equal(true, $res['body']['result']['isError'] ?? null, "R5: read {$name} on the down host: isError true");
+    assert_equal($unavailable, $res['body']['result']['content'][0]['text'] ?? null, "R5: read {$name} keeps the old unavailable text");
+}
+
+echo "R5: a write gets a 30 s bound, a read keeps the old one\n";
+// The stub sleeps 12 s before answering 'slow-write' and 'slow-read': past the 10 s read bound, inside the 30 s write bound.
+// curl_request's own 5 s limit is lifted for these two calls (a later --max-time wins).
+$callSlow = static function (string $base, string $token, string $name, array $args) use (&$rpcId): array {
+    $rpcId++;
+    $r = curl_request('POST', $base . '/mcp', ['--max-time', '45', '-H', 'Authorization: Bearer ' . $token, '-H', 'Content-Type: application/json', '--data-binary', (string)json_encode(['jsonrpc' => '2.0', 'id' => $rpcId, 'method' => 'tools/call', 'params' => ['name' => $name, 'arguments' => $args]])]);
+    $decoded = json_decode($r['body'], true);
+
+    return ['status' => $r['status'], 'body' => is_array($decoded) ? $decoded : [], 'raw' => $r['body']];
+};
+$res = $callSlow($on['base'], $writeToken, 'send_message', ['target' => 'slow-write', 'message' => 'slow']);
+assert_equal(false, $res['body']['result']['isError'] ?? null, 'R5: a write whose host takes 12 s is still confirmed');
+assert_equal('Sent', $res['body']['result']['structuredContent']['message'] ?? null, 'R5: with the host reply');
+$rows = $audit($stateOn);
+$row = end($rows) ?: [];
+assert_equal(['slow-write', 'ok'], [$row['target'] ?? null, $row['outcome'] ?? null], 'R5: and audited ok');
+$res = $callSlow($on['base'], $writeToken, 'get_session', ['target' => 'slow-read']);
+assert_equal(true, $res['body']['result']['isError'] ?? null, 'R5: a read whose host takes 12 s times out');
+assert_equal($unavailable, $res['body']['result']['content'][0]['text'] ?? null, 'R5: with the old unavailable text');
+// The stub serves one connection at a time; let the abandoned slow one finish before the next host call.
+sleep(4);
 
 // ---- write rate limit: default and clamp ----------------------------------------------------
 
