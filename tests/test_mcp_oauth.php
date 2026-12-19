@@ -379,10 +379,13 @@ assert_equal(['_http' => 400, 'error' => 'invalid_request'], $oauth->authorize_s
 
 echo "Lockout\n";
 $now += 901; // clear the single earlier wrong-passphrase failure
-$form = $oauth->authorize_form($query);
-$rid = $form['_view']['request_id'];
+$rid = $oauth->authorize_form($query)['_view']['request_id'];
 $allWrong = true;
 for ($i = 0; $i < 5; $i++) {
+    if ($i === 3) {
+        // one request allows 3 failed attempts, so the last two failures come from a fresh request
+        $rid = $oauth->authorize_form($query)['_view']['request_id'];
+    }
     $r = $oauth->authorize_submit(['request_id' => $rid, 'passphrase' => 'wrong-' . $i, 'decision' => 'approve'], []);
     $allWrong = $allWrong && $r['_http'] === 200 && ($r['_view']['error'] ?? null) === 'Wrong passphrase';
 }

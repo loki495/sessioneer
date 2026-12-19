@@ -12,6 +12,8 @@ final class OAuthStore
     private ?PDO $pdo = null;
 
     private const FAILURE_WINDOW = 900;
+    public const MAX_LOCKOUT_FAILURES = 5;
+    public const MAX_ATTEMPTS_PER_REQUEST = 3;
     private const REGISTRATION_WINDOW = 3600;
     private const MAX_REGISTRATIONS_PER_HOUR = 20;
     private const MAX_CLIENTS = 100;
@@ -48,8 +50,16 @@ final class OAuthStore
             'CREATE TABLE IF NOT EXISTS clients (client_id TEXT PRIMARY KEY, client_name TEXT, redirect_uris TEXT NOT NULL, issued_at INTEGER NOT NULL)'
         );
         $pdo->exec(
-            'CREATE TABLE IF NOT EXISTS auth_requests (request_id_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, code_challenge TEXT NOT NULL, state TEXT, resource TEXT, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)'
+            'CREATE TABLE IF NOT EXISTS auth_requests (request_id_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, code_challenge TEXT NOT NULL, state TEXT, resource TEXT, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0)'
         );
+        if (!self::has_attempts_column($pdo)) {
+            try {
+                $pdo->exec('ALTER TABLE auth_requests ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0');
+            } catch (\PDOException $e) {
+                // Another process opening the same old database can add the column between the check and the ALTER.
+                if (!self::has_attempts_column($pdo)) throw $e;
+            }
+        }
         $pdo->exec(
             'CREATE TABLE IF NOT EXISTS codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code_hash TEXT NOT NULL UNIQUE, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, code_challenge TEXT NOT NULL, expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0)'
         );
@@ -59,6 +69,13 @@ final class OAuthStore
         $pdo->exec('CREATE TABLE IF NOT EXISTS failures (at INTEGER NOT NULL)');
         $pdo->exec('CREATE TABLE IF NOT EXISTS registrations (at INTEGER NOT NULL)');
         $pdo->exec('CREATE TABLE IF NOT EXISTS rate (at REAL NOT NULL)');
+    }
+
+    /** @phpstan-impure */
+    private static function has_attempts_column(PDO $pdo): bool
+    {
+        $columns = array_column($pdo->query('PRAGMA table_info(auth_requests)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+        return in_array('attempts', $columns, true);
     }
 
     private static function secret(int $bytes): string
@@ -185,18 +202,43 @@ final class OAuthStore
         }
     }
 
-    public function record_failure(int $now): void
+    /**
+     * Reserves one passphrase attempt before it is checked, so concurrent submissions cannot exceed the caps.
+     * The reservation is a failure row until release_attempt() removes it after a correct approval.
+     *
+     * @return array{status: 'ok'|'locked'|'invalid', failure_id?: int, attempts?: int}
+     */
+    public function reserve_attempt(string $requestHash, int $now): array
     {
         $pdo = $this->db();
         $pdo->exec('BEGIN IMMEDIATE');
         try {
             $pdo->prepare('DELETE FROM failures WHERE at < ?')->execute([$now - self::FAILURE_WINDOW]);
+            if ((int)$pdo->query('SELECT COUNT(*) FROM failures')->fetchColumn() >= self::MAX_LOCKOUT_FAILURES) {
+                $pdo->exec('COMMIT');
+                return ['status' => 'locked'];
+            }
+            $stmt = $pdo->prepare('SELECT attempts FROM auth_requests WHERE request_id_hash = ? AND used = 0 AND expires_at > ?');
+            $stmt->execute([$requestHash, $now]);
+            $attempts = $stmt->fetchColumn();
+            if ($attempts === false || (int)$attempts >= self::MAX_ATTEMPTS_PER_REQUEST) {
+                $pdo->exec('COMMIT');
+                return ['status' => 'invalid'];
+            }
+            $pdo->prepare('UPDATE auth_requests SET attempts = attempts + 1 WHERE request_id_hash = ?')->execute([$requestHash]);
             $pdo->prepare('INSERT INTO failures (at) VALUES (?)')->execute([$now]);
+            $failureId = (int)$pdo->lastInsertId();
             $pdo->exec('COMMIT');
+            return ['status' => 'ok', 'failure_id' => $failureId, 'attempts' => (int)$attempts + 1];
         } catch (\Throwable $e) {
             $pdo->exec('ROLLBACK');
             throw $e;
         }
+    }
+
+    public function release_attempt(int $failureId): void
+    {
+        $this->db()->prepare('DELETE FROM failures WHERE rowid = ?')->execute([$failureId]);
     }
 
     // -- code exchange / refresh rotation --------------------------------------------------
