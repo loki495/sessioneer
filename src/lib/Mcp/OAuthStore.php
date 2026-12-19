@@ -19,6 +19,8 @@ final class OAuthStore
     private const MAX_CLIENTS = 100;
     private const MAX_PENDING_AUTH_REQUESTS = 200;
     private const STALE_CLIENT_SECONDS = 86400;
+    public const WRITE_RATE_WINDOW = 600;
+    private const AUDIT_RETENTION = 90 * 86400;
 
     private function db(): PDO
     {
@@ -69,6 +71,28 @@ final class OAuthStore
         $pdo->exec('CREATE TABLE IF NOT EXISTS failures (at INTEGER NOT NULL)');
         $pdo->exec('CREATE TABLE IF NOT EXISTS registrations (at INTEGER NOT NULL)');
         $pdo->exec('CREATE TABLE IF NOT EXISTS rate (at REAL NOT NULL)');
+        // Rows written before write support have no scope and read as sessions:read.
+        foreach (['codes', 'tokens'] as $table) {
+            if (!self::has_scope_column($pdo, $table)) {
+                try {
+                    $pdo->exec("ALTER TABLE {$table} ADD COLUMN scope TEXT NOT NULL DEFAULT 'sessions:read'");
+                } catch (\PDOException $e) {
+                    if (!self::has_scope_column($pdo, $table)) throw $e;
+                }
+            }
+        }
+        $pdo->exec('CREATE TABLE IF NOT EXISTS write_rate (at INTEGER NOT NULL)');
+        $pdo->exec(
+            'CREATE TABLE IF NOT EXISTS write_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL, target TEXT NOT NULL,'
+            . ' option INTEGER NULL, label TEXT NULL, answers INTEGER NULL, text_chars INTEGER NULL, outcome TEXT NOT NULL, detail TEXT NULL)'
+        );
+    }
+
+    /** @phpstan-impure */
+    private static function has_scope_column(PDO $pdo, string $table): bool
+    {
+        $columns = array_column($pdo->query("PRAGMA table_info({$table})")->fetchAll(PDO::FETCH_ASSOC), 'name');
+        return in_array('scope', $columns, true);
     }
 
     /** @phpstan-impure */
@@ -179,10 +203,10 @@ final class OAuthStore
 
     // -- codes ------------------------------------------------------------------------------
 
-    public function issue_code(string $codeHash, string $clientId, string $redirectUri, string $codeChallenge, int $expiresAt): void
+    public function issue_code(string $codeHash, string $clientId, string $redirectUri, string $codeChallenge, int $expiresAt, string $scope): void
     {
-        $stmt = $this->db()->prepare('INSERT INTO codes (code_hash, client_id, redirect_uri, code_challenge, expires_at) VALUES (?, ?, ?, ?, ?)');
-        $stmt->execute([$codeHash, $clientId, $redirectUri, $codeChallenge, $expiresAt]);
+        $stmt = $this->db()->prepare('INSERT INTO codes (code_hash, client_id, redirect_uri, code_challenge, expires_at, scope) VALUES (?, ?, ?, ?, ?, ?)');
+        $stmt->execute([$codeHash, $clientId, $redirectUri, $codeChallenge, $expiresAt, $scope]);
     }
 
     // -- failures (global passphrase lockout) ----------------------------------------------
@@ -243,13 +267,13 @@ final class OAuthStore
 
     // -- code exchange / refresh rotation --------------------------------------------------
 
-    /** @return array{ok: bool, access_token?: string, refresh_token?: string, error?: string} */
+    /** @return array{ok: bool, access_token?: string, refresh_token?: string, scope?: string, error?: string} */
     public function exchange_code(string $codeHash, string $clientId, string $redirectUri, string $verifierChallenge, int $now): array
     {
         $pdo = $this->db();
         $pdo->exec('BEGIN IMMEDIATE');
         try {
-            $stmt = $pdo->prepare('SELECT id, client_id, redirect_uri, code_challenge, expires_at, used FROM codes WHERE code_hash = ?');
+            $stmt = $pdo->prepare('SELECT id, client_id, redirect_uri, code_challenge, expires_at, used, scope FROM codes WHERE code_hash = ?');
             $stmt->execute([$codeHash]);
             $code = $stmt->fetch(PDO::FETCH_ASSOC);
             if ($code === false) {
@@ -272,22 +296,23 @@ final class OAuthStore
                 return ['ok' => false, 'error' => 'invalid_grant'];
             }
             $pdo->prepare('UPDATE codes SET used = 1 WHERE id = ?')->execute([$codeId]);
-            [$access, $refresh] = $this->insert_tokens($pdo, $clientId, $codeId, $now);
+            $scope = (string)$code['scope'];
+            [$access, $refresh] = $this->insert_tokens($pdo, $clientId, $codeId, $now, $scope);
             $pdo->exec('COMMIT');
-            return ['ok' => true, 'access_token' => $access, 'refresh_token' => $refresh];
+            return ['ok' => true, 'access_token' => $access, 'refresh_token' => $refresh, 'scope' => $scope];
         } catch (\Throwable $e) {
             $pdo->exec('ROLLBACK');
             throw $e;
         }
     }
 
-    /** @return array{ok: bool, access_token?: string, refresh_token?: string, error?: string} */
+    /** @return array{ok: bool, access_token?: string, refresh_token?: string, scope?: string, error?: string} */
     public function rotate_refresh(string $refreshHash, string $clientId, int $now): array
     {
         $pdo = $this->db();
         $pdo->exec('BEGIN IMMEDIATE');
         try {
-            $stmt = $pdo->prepare('SELECT kind, client_id, family_id, expires_at, revoked, used FROM tokens WHERE token_hash = ?');
+            $stmt = $pdo->prepare('SELECT kind, client_id, family_id, expires_at, revoked, used, scope FROM tokens WHERE token_hash = ?');
             $stmt->execute([$refreshHash]);
             $row = $stmt->fetch(PDO::FETCH_ASSOC);
             if ($row === false || (string)$row['kind'] !== 'refresh' || (int)$row['revoked'] !== 0 || (string)$row['client_id'] !== $clientId) {
@@ -306,34 +331,36 @@ final class OAuthStore
                 return ['ok' => false, 'error' => 'invalid_grant'];
             }
             $pdo->prepare('UPDATE tokens SET used = 1 WHERE token_hash = ?')->execute([$refreshHash]);
-            [$access, $refresh] = $this->insert_tokens($pdo, $clientId, $familyId, $now);
+            $scope = (string)$row['scope'];
+            [$access, $refresh] = $this->insert_tokens($pdo, $clientId, $familyId, $now, $scope);
             $pdo->exec('COMMIT');
-            return ['ok' => true, 'access_token' => $access, 'refresh_token' => $refresh];
+            return ['ok' => true, 'access_token' => $access, 'refresh_token' => $refresh, 'scope' => $scope];
         } catch (\Throwable $e) {
             $pdo->exec('ROLLBACK');
             throw $e;
         }
     }
 
-    public function authenticate_token(string $hash, int $now): ?string
+    /** @return array{client_id: string, scope: string}|null */
+    public function authenticate_token(string $hash, int $now): ?array
     {
-        $stmt = $this->db()->prepare('SELECT client_id, kind, revoked, expires_at FROM tokens WHERE token_hash = ?');
+        $stmt = $this->db()->prepare('SELECT client_id, kind, revoked, expires_at, scope FROM tokens WHERE token_hash = ?');
         $stmt->execute([$hash]);
         $row = $stmt->fetch(PDO::FETCH_ASSOC);
         if ($row === false || (string)$row['kind'] !== 'access' || (int)$row['revoked'] !== 0 || (int)$row['expires_at'] <= $now) {
             return null;
         }
-        return (string)$row['client_id'];
+        return ['client_id' => (string)$row['client_id'], 'scope' => (string)$row['scope']];
     }
 
     /** @return array{string, string} the plaintext access and refresh tokens */
-    private function insert_tokens(PDO $pdo, string $clientId, int $familyId, int $now): array
+    private function insert_tokens(PDO $pdo, string $clientId, int $familyId, int $now, string $scope): array
     {
         $access = self::secret(32);
         $refresh = self::secret(32);
-        $stmt = $pdo->prepare('INSERT INTO tokens (token_hash, kind, client_id, family_id, expires_at, revoked, used) VALUES (?, ?, ?, ?, ?, 0, 0)');
-        $stmt->execute([hash('sha256', $access), 'access', $clientId, $familyId, $now + McpConfig::access_ttl()]);
-        $stmt->execute([hash('sha256', $refresh), 'refresh', $clientId, $familyId, $now + McpConfig::refresh_ttl()]);
+        $stmt = $pdo->prepare('INSERT INTO tokens (token_hash, kind, client_id, family_id, expires_at, revoked, used, scope) VALUES (?, ?, ?, ?, ?, 0, 0, ?)');
+        $stmt->execute([hash('sha256', $access), 'access', $clientId, $familyId, $now + McpConfig::access_ttl(), $scope]);
+        $stmt->execute([hash('sha256', $refresh), 'refresh', $clientId, $familyId, $now + McpConfig::refresh_ttl(), $scope]);
         return [$access, $refresh];
     }
 
@@ -359,5 +386,37 @@ final class OAuthStore
             $pdo->exec('ROLLBACK');
             throw $e;
         }
+    }
+
+    // -- write tools: rate limit and audit -------------------------------------------------
+
+    /** Counts one write unless MCP_WRITE_RATE_LIMIT calls already ran in the window; true when counted. */
+    public static function reserve_write(int $now): bool
+    {
+        $pdo = (new self())->db();
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $pdo->prepare('DELETE FROM write_rate WHERE at <= ?')->execute([$now - self::WRITE_RATE_WINDOW]);
+            if ((int)$pdo->query('SELECT COUNT(*) FROM write_rate')->fetchColumn() >= McpConfig::write_rate_limit()) {
+                $pdo->exec('COMMIT');
+                return false;
+            }
+            $pdo->prepare('INSERT INTO write_rate (at) VALUES (?)')->execute([$now]);
+            $pdo->exec('COMMIT');
+            return true;
+        } catch (\Throwable $e) {
+            $pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    /** @param array{at: int, client: string, tool: string, target: string, option: ?int, label: ?string, answers: ?int, text_chars: ?int, outcome: string, detail: ?string} $row */
+    public static function audit_write(array $row): void
+    {
+        $pdo = (new self())->db();
+        $pdo->prepare('DELETE FROM write_audit WHERE at < ?')->execute([$row['at'] - self::AUDIT_RETENTION]);
+        $pdo->prepare(
+            'INSERT INTO write_audit (at, client, tool, target, option, label, answers, text_chars, outcome, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([$row['at'], $row['client'], $row['tool'], $row['target'], $row['option'], $row['label'], $row['answers'], $row['text_chars'], $row['outcome'], $row['detail']]);
     }
 }

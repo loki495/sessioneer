@@ -15,9 +15,17 @@ final class McpServer
 
     private \Closure $hostCall;
 
-    /** @param callable(array<string, mixed>):array<string, mixed>|null $hostCall */
-    public function __construct(?callable $hostCall = null)
+    private const RATE_LIMITED = 'Write rate limit reached; try again later';
+
+    private bool $writeEffective;
+
+    /** @param callable(array<string, mixed>):array<string, mixed>|null $hostCall
+     * @param string $scope the scope stored on the caller's token; $client the first 8 characters of its OAuth client id
+     */
+    public function __construct(?callable $hostCall = null, string $scope = 'sessions:read', private readonly string $client = '')
     {
+        // The gate is applied on every request, so closing it takes write away from tokens already granted it.
+        $this->writeEffective = McpConfig::write_enabled() && in_array('sessions:write', explode(' ', $scope), true);
         $this->hostCall = \Closure::fromCallable($hostCall ?? static fn(array $request): array => AgentClient::agent_call_bounded($request, 10.0));
     }
 
@@ -64,7 +72,7 @@ final class McpServer
         return match ($method) {
             'initialize' => self::result($id, $this->initialize($message)),
             'ping' => self::result($id, []),
-            'tools/list' => self::result($id, ['tools' => McpTools::definitions()]),
+            'tools/list' => self::result($id, ['tools' => McpTools::definitions($this->writeEffective)]),
             'tools/call' => $this->tools_call($id, $message),
             default => self::error($id, -32601, 'Method not found'),
         };
@@ -82,7 +90,9 @@ final class McpServer
             'protocolVersion' => $protocolVersion,
             'capabilities' => ['tools' => ['listChanged' => false]],
             'serverInfo' => ['name' => 'sessioneer', 'version' => self::VERSION],
-            'instructions' => 'Use the sessioneer tools to read tracked agent sessions.',
+            'instructions' => McpConfig::write_enabled()
+                ? 'Use the sessioneer tools to read tracked agent sessions; when allowed, send them messages and answer their prompts.'
+                : 'Use the sessioneer tools to read tracked agent sessions.',
         ];
     }
 
@@ -99,7 +109,8 @@ final class McpServer
         if (!is_string($name)) {
             return self::error($id, -32602, 'Invalid params: a tool name is required');
         }
-        if (!in_array($name, McpTools::NAMES, true)) {
+        $write = in_array($name, McpTools::WRITE_NAMES, true);
+        if (!in_array($name, McpTools::NAMES, true) && !($write && $this->writeEffective)) {
             return self::error($id, -32602, 'Unknown tool');
         }
         $arguments = $params['arguments'] ?? [];
@@ -108,25 +119,92 @@ final class McpServer
             return self::error($id, -32602, $invalid);
         }
         $args = is_array($arguments) ? $arguments : [];
-        try {
-            $reply = ($this->hostCall)(['action' => 'mcp_read', 'tool' => $name, 'args' => $args]);
-        } catch (\Throwable) {
-            $reply = null;
+        if ($write) {
+            return $this->write_call($id, $name, $args);
         }
-        // A bare {ok: false} is AgentClient's transport failure; a host refusal carries a message.
-        $hostRefusal = is_array($reply) && ($reply['ok'] ?? null) === false && is_string($reply['message'] ?? null);
-        if (!$hostRefusal && (!is_array($reply) || ($reply['ok'] ?? null) !== true)) {
+        return self::result($id, self::envelope($this->host(['action' => 'mcp_read', 'tool' => $name, 'args' => $args])));
+    }
+
+    /** @param array<string, mixed> $request
+     * @return array<string, mixed>|null
+     */
+    private function host(array $request): ?array
+    {
+        try {
+            return ($this->hostCall)($request);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    private function write_call(mixed $id, string $name, array $args): array
+    {
+        $now = time();
+        $audit = [
+            'at' => $now,
+            'client' => $this->client,
+            'tool' => $name,
+            'target' => (string)$args['target'],
+            'option' => is_int($args['option'] ?? null) ? $args['option'] : null,
+            'label' => is_string($args['expected_label'] ?? null) ? mb_substr($args['expected_label'], 0, 200) : null,
+            'answers' => is_array($args['answers'] ?? null) ? count($args['answers']) : null,
+            'text_chars' => is_string($args['message'] ?? $args['text'] ?? null) ? mb_strlen($args['message'] ?? $args['text']) : null,
+            'outcome' => 'rate_limited',
+            'detail' => self::RATE_LIMITED,
+        ];
+        if (!OAuthStore::reserve_write($now)) {
+            self::audit($audit);
             return self::result($id, [
-                'content' => [['type' => 'text', 'text' => 'Sessioneer host agent is unavailable']],
-                'structuredContent' => ['ok' => false],
+                'content' => [['type' => 'text', 'text' => self::RATE_LIMITED]],
+                'structuredContent' => ['ok' => false, 'message' => self::RATE_LIMITED],
                 'isError' => true,
             ]);
         }
-        return self::result($id, [
+        $reply = $this->host(['action' => 'mcp_write', 'tool' => $name, 'args' => $args, 'client' => $this->client]);
+        $hasMessage = is_array($reply) && is_string($reply['message'] ?? null);
+        $audit['outcome'] = match (true) {
+            is_array($reply) && ($reply['ok'] ?? null) === true => 'ok',
+            is_array($reply) && ($reply['ok'] ?? null) === false && $hasMessage => 'refused',
+            default => 'unavailable',
+        };
+        $audit['detail'] = $audit['outcome'] !== 'unavailable' && $hasMessage ? mb_substr((string)$reply['message'], 0, 200) : null;
+        self::audit($audit);
+        return self::result($id, self::envelope($reply));
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function audit(array $row): void
+    {
+        try {
+            OAuthStore::audit_write($row);
+        } catch (\Throwable $e) {
+            error_log('MCP write audit failed: ' . $e::class);
+            if (McpConfig::debug()) throw $e;
+        }
+    }
+
+    /** @param array<string, mixed>|null $reply
+     * @return array<string, mixed>
+     */
+    private static function envelope(?array $reply): array
+    {
+        // A bare {ok: false} is AgentClient's transport failure; a host refusal carries a message.
+        $hostRefusal = is_array($reply) && ($reply['ok'] ?? null) === false && is_string($reply['message'] ?? null);
+        if (!$hostRefusal && (!is_array($reply) || ($reply['ok'] ?? null) !== true)) {
+            return [
+                'content' => [['type' => 'text', 'text' => 'Sessioneer host agent is unavailable']],
+                'structuredContent' => ['ok' => false],
+                'isError' => true,
+            ];
+        }
+        return [
             'content' => [['type' => 'text', 'text' => json_encode($reply, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]],
             'structuredContent' => $reply,
             'isError' => $hostRefusal,
-        ]);
+        ];
     }
 
     /** @param array<string, mixed> $message */

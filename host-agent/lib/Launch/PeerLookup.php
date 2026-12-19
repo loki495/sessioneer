@@ -50,6 +50,18 @@ trait PeerLookup
         return "[sessioneer peer: {$from} · {$workdir} · " . ($this->branch_of($workdir) ?? '-') . ']';
     }
 
+    /** The label of a sender that is no tracked session (the MCP connector); only the host's own code sets it, never the socket. */
+    /** @param array<string, mixed> $request */
+    private function external_label(array $request): string
+    {
+        return is_string($request['external_sender'] ?? null) ? trim($request['external_sender']) : '';
+    }
+
+    private function external_peer_stamp(string $label): string
+    {
+        return "[sessioneer peer: {$label} · remote · -]";
+    }
+
     private function repo_of(string $dir): ?string
     {
         $r = is_dir($dir) ? ProcessRunner::run_process(['git', '-C', $dir, 'rev-parse', '--path-format=absolute', '--git-common-dir']) : null;

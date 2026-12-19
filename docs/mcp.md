@@ -1,15 +1,20 @@
-# Remote MCP server (read-only)
+# Remote MCP server
 
-Sessioneer can expose a small, read-only [Model Context Protocol](https://modelcontextprotocol.io)
-server at `POST /mcp`, so a remote client such as a claude.ai custom connector can see what your
-sessions are doing: which ones finished, are working, wait on a permission or question, hit a quota
-or errored. It is off by default.
+Sessioneer can expose a small [Model Context Protocol](https://modelcontextprotocol.io) server at
+`POST /mcp`, so a remote client such as a claude.ai custom connector can see what your sessions are
+doing: which ones finished, are working, wait on a permission or question, hit a quota or errored.
+It is off by default.
 
-It has no write path. The web container sends the host agent exactly one action, `mcp_read`, and the
-host side (`HostAgent\Mcp\McpReadService`) refuses every tool that is not on its own allowlist, so a
-kill, send or answer cannot be reached through this door. No model is called, and every reply passes
-through `TranscriptRedactor` before it leaves the host. A value the redactor cannot process (a regex
-error on a very large string) is replaced whole by `[redacted]`.
+Reading is the default. Two write tools, `send_message` and `answer_prompt`, exist only when you turn
+on `MCP_WRITE_ENABLED` and also tick the write checkbox when you approve the client, so a token from
+an ordinary approval can only read.
+
+The web container sends the host agent exactly two actions. `mcp_read` reaches
+`HostAgent\Mcp\McpReadService`, which refuses every tool not on its read allowlist. `mcp_write`
+reaches `HostAgent\Mcp\McpWriteService`, which refuses every tool except `send_message` and
+`answer_prompt`. A kill, resume or wake cannot be reached through either door. No model is called,
+and every reply passes through `TranscriptRedactor` before it leaves the host. A value the redactor
+cannot process (a regex error on a very large string) is replaced whole by `[redacted]`.
 
 ## Tools
 
@@ -19,12 +24,48 @@ error on a very large string) is replaced whole by `[redacted]`.
 | `get_session` | `target` (session name or conversation id, required), `history` (0 to 50 messages) | One session with its recent transcript |
 | `digest` | `since` (unix time) | Recent activity across sessions |
 | `quota_resets` | none | When each account quota next resets |
+| `send_message` (write) | `target` (required), `message` (1 to 4000 characters, required) | The delivery result |
+| `answer_prompt` (write) | `target` (required), and either `option` (1 to 20) with `expected_label`, optionally `text`, or `answers` (1 to 10 entries); optionally `expected_request_id` | `Answered`, or why not |
 
 Arguments are validated against each tool's JSON Schema in the web container before anything reaches
 the host; an unknown property, a wrong type or an out-of-range value is a JSON-RPC `-32602` error.
 A host refusal (for example an unknown session) comes back as a tool result with `isError: true` and
 the host's message; an unreachable host agent comes back as `isError: true` with the text
 "Sessioneer host agent is unavailable".
+
+### Write tools
+
+The write tools are listed and callable only when `MCP_WRITE_ENABLED=1` and the caller's token holds
+the `sessions:write` scope. Otherwise `tools/list` omits them and calling one is `-32602 Unknown
+tool`, exactly as before they existed. Both carry `destructiveHint: true`, so claude.ai asks you to
+confirm each call unless you turn that off.
+
+- `send_message` delivers the text as a peer message, stamped
+  `[sessioneer peer: MCP connector <client> · remote · -]`, where `<client>` is the first 8
+  characters of the OAuth client id. It goes through the same peer path as `sessioneer --send`, so
+  a session reads it as information from another agent, never as your own input or approval. A
+  `launch_send` arriving over the host socket cannot use this stamp.
+- `answer_prompt` runs the same code as `sessioneer --answer`, against a fresh read of the session:
+  it refuses an unknown session, a session with no prompt waiting, an option whose label is not
+  `expected_label`, and an `expected_request_id` that is not the prompt waiting now. `answers`
+  takes the same entries as `--answers` (an option number, a label, `{"text": "..."}`, or a list
+  of those for a multi-select question). Read the prompt with `get_session` first: its
+  `prompt_options` and `prompt_request_id` are what these checks compare against.
+
+`answer_prompt` answers every prompt kind, including permission requests. Approving a permission
+prompt lets that session run the command it asked for. Text that reaches the claude.ai chat (a web
+page, a file, a session's own output) can try to steer the model into such an approval, so keep the
+per-call confirmation on unless you accept that risk.
+
+At most `MCP_WRITE_RATE_LIMIT` write calls (default 10) are accepted in any rolling 10 minutes,
+across all clients; past that a write returns `isError: true` with "Write rate limit reached; try
+again later" and nothing reaches the host.
+
+Every write call that passes validation is recorded in the `write_audit` table of `mcp.sqlite`:
+time, the first 8 characters of the client id, tool, target, option number and expected label, the
+number of answers, the character count of the message or text, the outcome (`ok`, `refused`,
+`rate_limited` or `unavailable`) and the host's message (at most 200 characters). The message text
+itself is never stored. Rows older than 90 days are deleted.
 
 ## Transport
 
@@ -57,7 +98,11 @@ flow expects:
 - After 5 wrong passphrases in 15 minutes every approval is refused for the rest of that window. Each attempt is reserved atomically before the passphrase is checked, so concurrent attempts cannot exceed the count, and a correct one gives its reservation back. One authorize request allows 3 wrong passphrases before the client has to start over. The counter is global because behind a proxy the client IP cannot be trusted, so anyone who can reach `/oauth/authorize` can also keep you locked out; rate-limit that path at the proxy if this matters.
 - The client name on the approval page is whatever the client registered, so it proves nothing; what protects you is that codes only ever go to the allowlisted redirect URIs.
 - `POST /oauth/token` exchanges the single-use code (valid 60 s) for an opaque access token and a refresh token. Refresh tokens rotate on every use. Replaying a used code or an already rotated refresh token revokes every token descended from that code.
-- The only scope is `sessions:read`.
+- Scopes: every token holds `sessions:read`. With `MCP_WRITE_ENABLED=1` the approval page shows an
+  unchecked box, "Also allow this client to send messages to your sessions and answer their
+  prompts"; only a token approved with it ticked also holds `sessions:write`. The client's own
+  `scope` request does not decide this. A refreshed token keeps exactly the scope it had, so a
+  read-only connector has to reconnect (remove and add it again) to get write.
 
 `mcp.sqlite` stores only sha256 hashes of request ids, codes and tokens, never the plaintext. The
 file is `0600` in a `0700` directory. Expired requests and tokens are pruned when a new authorize
@@ -77,6 +122,8 @@ the first three are all valid; otherwise every MCP and OAuth path is a 404 and n
 | `MCP_ACCESS_TOKEN_TTL` | `3600` | Seconds, 60 to 86400. |
 | `MCP_REFRESH_TOKEN_TTL` | `2592000` | Seconds, 3600 to 7776000. |
 | `MCP_RATE_LIMIT` | `60` | `/mcp` requests per rolling minute, 1 to 600. |
+| `MCP_WRITE_ENABLED` | (off) | Must be exactly `1` to offer the write tools and the `sessions:write` scope. |
+| `MCP_WRITE_RATE_LIMIT` | `10` | Write calls per rolling 10 minutes, 1 to 100. |
 | `MCP_STATE_DIR` | `QUICK_PROMPT_STATE_DIR`, else the system temp dir | Where `mcp.sqlite` lives. The container uses the quick prompt state volume. |
 
 Generate the passphrase hash:
@@ -108,4 +155,6 @@ arguments, tokens, codes, passphrase or results.
 In claude.ai, add a custom connector with the URL `<MCP_PUBLIC_BASE_URL>/mcp`. It registers itself,
 opens the authorize page, and you approve it with the passphrase. To test from a shell, run the MCP
 Inspector (`npx @modelcontextprotocol/inspector`), choose Streamable HTTP and the same URL, and
-complete the same OAuth flow.
+complete the same OAuth flow. To use the write tools, set `MCP_WRITE_ENABLED=1`, run
+`docker compose up -d`, then remove and re-add the connector and tick the write box on the approval
+page.

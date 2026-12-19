@@ -248,14 +248,15 @@ class ClaudeSessionLauncher implements SessionLauncher
         $target = is_string($request['target'] ?? null) ? trim($request['target']) : '';
         $message = is_string($request['message'] ?? null) ? trim($request['message']) : '';
         $from = is_string($request['from'] ?? null) ? trim($request['from']) : '';
+        $external = $this->external_label($request);
 
         if ($target === '' || $message === '') {
             return ['ok' => false, 'message' => 'Send needs a target session and a message'];
         }
 
-        $sender = $from !== '' ? SidecarStore::read_sidecar($from) : null;
+        $sender = $external === '' && $from !== '' ? SidecarStore::read_sidecar($from) : null;
 
-        if ($sender === null) {
+        if ($external === '' && $sender === null) {
             return ['ok' => false, 'message' => 'Send must run inside a Sessioneer session (SESSIONEER_SELF names none that is tracked); use --resume to message a session as yourself'];
         }
 
@@ -266,7 +267,7 @@ class ClaudeSessionLauncher implements SessionLauncher
             return ['ok' => false, 'message' => "No tracked Claude session found for '{$target}'"];
         }
 
-        if ($name === $from) {
+        if ($external === '' && $name === $from) {
             return ['ok' => false, 'message' => 'A session cannot send a message to itself'];
         }
 
@@ -276,7 +277,7 @@ class ClaudeSessionLauncher implements SessionLauncher
             return ['ok' => false, 'message' => 'Headless runtime unavailable for claude'];
         }
 
-        $stamp = $this->peer_stamp($from, $sender);
+        $stamp = $sender === null ? $this->external_peer_stamp($external) : $this->peer_stamp($from, $sender);
 
         return $this->deliver($name, 'sent', "{$stamp} {$message}", $runtime, (string)($receiver['runtime'] ?? RuntimeType::TMUX), fromPeer: true);
     }

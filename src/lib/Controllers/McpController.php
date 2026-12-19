@@ -39,7 +39,8 @@ final class McpController extends Controller
                                     $raw = self::read_body(self::MAX_BODY_BYTES + 1);
                                     if (strlen($raw) <= self::MAX_BODY_BYTES) {
                                         [$method, $tool] = self::rpc_intent($raw);
-                                        $result = (new McpServer())->handle($raw, $server);
+                                        $scope = is_string($identity['scope'] ?? null) ? $identity['scope'] : 'sessions:read';
+                                        $result = (new McpServer(null, $scope, $client))->handle($raw, $server);
                                     } else {
                                         $result = ['_http' => 413, 'error' => 'input_too_large'];
                                     }
