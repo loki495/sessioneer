@@ -11,20 +11,28 @@ final class TranscriptRedactor
     public static function redact(string $text): string
     {
         if (preg_match('//u', $text) !== 1) return '[unreadable]';
-        $text = preg_replace('/\x1B(?:\[[0-?]*[ -\/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\\\)|[@-Z\\\\-_])/', '', $text) ?? $text;
-        $text = preg_replace('#-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)#s', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bAuthorization\s*[:=]\s*[^\r\n]+/i', 'Authorization: ' . self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bBearer\s+\S+/i', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\b(token|secret|password|passwd|api[_-]?key|authorization|client[_-]?secret|access[_-]?key)\b(["\']?\s*[=:]\s*)("[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1$2' . self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\b([A-Za-z_][A-Za-z0-9_]*_(?:PASSWORD|SECRET|TOKEN|KEY))=("[^"]*"|\'[^\']*\'|[^\s]+)/i', '$1=' . self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/(--(?:password|passwd|token|secret|api[_-]?key|client[_-]?secret|access[_-]?key))([=\s]+)("[^"]*"|\'[^\']*\'|[^\s]+)/i', '$1$2' . self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bsk-ant-[A-Za-z0-9_-]+/', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bsk-[A-Za-z0-9_-]{20,}/', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bgh[pousr]_[A-Za-z0-9]{8,}\b/', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bgithub_pat_[A-Za-z0-9_]{8,}\b/', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bAKIA[0-9A-Z]{16}\b/', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\bxox[bap]-[A-Za-z0-9-]+/', self::REDACTED, $text) ?? $text;
-        $text = preg_replace('/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/', self::REDACTED, $text) ?? $text;
+        $replacements = [
+            ['/\x1B(?:\[[0-?]*[ -\/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\\\)|[@-Z\\\\-_])/', ''],
+            ['#-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)#s', self::REDACTED],
+            ['/\bAuthorization\s*[:=]\s*[^\r\n]+/i', 'Authorization: ' . self::REDACTED],
+            ['/\bBearer\s+\S+/i', self::REDACTED],
+            ['/\b(token|secret|password|passwd|api[_-]?key|authorization|client[_-]?secret|access[_-]?key)\b(["\']?\s*[=:]\s*)("[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1$2' . self::REDACTED],
+            ['/\b([A-Za-z_][A-Za-z0-9_]*_(?:PASSWORD|SECRET|TOKEN|KEY))=("[^"]*"|\'[^\']*\'|[^\s]+)/i', '$1=' . self::REDACTED],
+            ['/(--(?:password|passwd|token|secret|api[_-]?key|client[_-]?secret|access[_-]?key))([=\s]+)("[^"]*"|\'[^\']*\'|[^\s]+)/i', '$1$2' . self::REDACTED],
+            ['/\bsk-ant-[A-Za-z0-9_-]+/', self::REDACTED],
+            ['/\bsk-[A-Za-z0-9_-]{20,}/', self::REDACTED],
+            ['/\bgh[pousr]_[A-Za-z0-9]{8,}\b/', self::REDACTED],
+            ['/\bgithub_pat_[A-Za-z0-9_]{8,}\b/', self::REDACTED],
+            ['/\bAKIA[0-9A-Z]{16}\b/', self::REDACTED],
+            ['/\bxox[bap]-[A-Za-z0-9-]+/', self::REDACTED],
+            ['/\b[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/', self::REDACTED],
+        ];
+        foreach ($replacements as [$pattern, $replacement]) {
+            $next = preg_replace($pattern, $replacement, $text);
+            // A regex failure (backtrack or JIT limit on a large value) must not let the unredacted text through.
+            if ($next === null) return self::REDACTED;
+            $text = $next;
+        }
         return $text;
     }
 
