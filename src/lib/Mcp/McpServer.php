@@ -15,6 +15,9 @@ final class McpServer
 
     private \Closure $hostCall;
 
+    private const WRITE_TIMEOUT = 30.0;
+    private const UNCONFIRMED = 'The host did not confirm the write; it may have happened. Check get_session before retrying.';
+    private const AUDIT_UNAVAILABLE = 'Write audit unavailable; nothing was sent';
     private const RATE_LIMITED = 'Write rate limit reached; try again later';
 
     private bool $writeEffective;
@@ -26,7 +29,7 @@ final class McpServer
     {
         // The gate is applied on every request, so closing it takes write away from tokens already granted it.
         $this->writeEffective = McpConfig::write_enabled() && in_array('sessions:write', explode(' ', $scope), true);
-        $this->hostCall = \Closure::fromCallable($hostCall ?? static fn(array $request): array => AgentClient::agent_call_bounded($request, 10.0));
+        $this->hostCall = \Closure::fromCallable($hostCall ?? static fn(array $request): array => AgentClient::agent_call_bounded($request, ($request['action'] ?? null) === 'mcp_write' ? self::WRITE_TIMEOUT : 10.0));
     }
 
     /** @param array<string, mixed> $server
@@ -163,16 +166,30 @@ final class McpServer
                 'isError' => true,
             ]);
         }
+        try {
+            $auditId = OAuthStore::audit_write(['outcome' => 'pending', 'detail' => null] + $audit);
+        } catch (\Throwable $e) {
+            error_log('MCP write audit failed: ' . $e::class);
+            return self::result($id, [
+                'content' => [['type' => 'text', 'text' => self::AUDIT_UNAVAILABLE]],
+                'structuredContent' => ['ok' => false, 'message' => self::AUDIT_UNAVAILABLE],
+                'isError' => true,
+            ]);
+        }
         $reply = $this->host(['action' => 'mcp_write', 'tool' => $name, 'args' => $args, 'client' => $this->client]);
         $hasMessage = is_array($reply) && is_string($reply['message'] ?? null);
-        $audit['outcome'] = match (true) {
+        $outcome = match (true) {
             is_array($reply) && ($reply['ok'] ?? null) === true => 'ok',
             is_array($reply) && ($reply['ok'] ?? null) === false && $hasMessage => 'refused',
             default => 'unavailable',
         };
-        $audit['detail'] = $audit['outcome'] !== 'unavailable' && $hasMessage ? mb_substr((string)$reply['message'], 0, 200) : null;
-        self::audit($audit);
-        return self::result($id, self::envelope($reply));
+        try {
+            OAuthStore::audit_finish($auditId, $outcome, $outcome !== 'unavailable' && $hasMessage ? mb_substr((string)$reply['message'], 0, 200) : null);
+        } catch (\Throwable $e) {
+            error_log('MCP write audit failed: ' . $e::class);
+            if (McpConfig::debug()) throw $e;
+        }
+        return self::result($id, self::envelope($reply, self::UNCONFIRMED));
     }
 
     /** @param array<string, mixed> $row */
@@ -187,13 +204,21 @@ final class McpServer
     }
 
     /** @param array<string, mixed>|null $reply
+     * @param string|null $unconfirmed the text for a write the host did not confirm; null for a read
      * @return array<string, mixed>
      */
-    private static function envelope(?array $reply): array
+    private static function envelope(?array $reply, ?string $unconfirmed = null): array
     {
         // A bare {ok: false} is AgentClient's transport failure; a host refusal carries a message.
         $hostRefusal = is_array($reply) && ($reply['ok'] ?? null) === false && is_string($reply['message'] ?? null);
         if (!$hostRefusal && (!is_array($reply) || ($reply['ok'] ?? null) !== true)) {
+            if ($unconfirmed !== null) {
+                return [
+                    'content' => [['type' => 'text', 'text' => $unconfirmed]],
+                    'structuredContent' => ['ok' => false, 'message' => $unconfirmed],
+                    'isError' => true,
+                ];
+            }
             return [
                 'content' => [['type' => 'text', 'text' => 'Sessioneer host agent is unavailable']],
                 'structuredContent' => ['ok' => false],

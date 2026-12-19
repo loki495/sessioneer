@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HostAgent\Launch;
 
+use HostAgent\Mcp\PromptFingerprint;
 use HostAgent\Runtimes\RuntimeType;
 use HostAgent\Services\BareProcessService;
 use HostAgent\Services\ProcessInspector;
@@ -28,6 +29,8 @@ use HostAgent\Stores\SidecarStore;
  *   option            int     answer: the 1-based option number
  *   expected_label    string  answer: refuse unless that option's label is this
  *   expected_request_id string answer: refuse unless the waiting prompt has this request id (headless); defaults to the id read during the call
+ *   expected_fingerprint string answer: refuse unless the waiting prompt hashes to this (PromptFingerprint, as get_session shows it)
+ *   require_binding   bool    answer: refuse unless the prompt's request id (or, with none, its fingerprint) is given; set by the MCP write service
  *   text              string  answer: free text sent with the option
  *   answers           array   answer: one entry per question of a multi-question prompt
  *   agent_session_id  string  take_over: the conversation to resume (confirm step)
@@ -239,6 +242,16 @@ class SessionControl
 
         if ($seen !== '' && $seen !== $pending) {
             return ['ok' => false, 'name' => $name, 'message' => 'The prompt is not the one you read (request ' . $pending . ', not ' . $seen . '); run --show'];
+        }
+
+        if (($request['require_binding'] ?? false) === true) {
+            if ($pending !== null && $seen === '') {
+                return ['ok' => false, 'name' => $name, 'message' => 'This prompt has a request id; pass expected_request_id from get_session'];
+            }
+
+            if ($pending === null && (!is_string($request['expected_fingerprint'] ?? null) || !hash_equals(PromptFingerprint::of($detail), $request['expected_fingerprint']))) {
+                return ['ok' => false, 'name' => $name, 'message' => 'The prompt is not the one you read; call get_session again'];
+            }
         }
 
         $bound = ['session' => $name] + ($seen !== '' || $pending !== null ? ['expected_request_id' => $seen !== '' ? $seen : $pending] : []);

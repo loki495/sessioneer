@@ -53,6 +53,7 @@ final class McpTools
                     'text' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 2000],
                     'answers' => ['type' => 'array', 'minItems' => 1, 'maxItems' => 10, 'items' => $answer],
                     'expected_request_id' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 200, 'pattern' => '^[A-Za-z0-9._:-]+$'],
+                    'expected_fingerprint' => ['type' => 'string', 'pattern' => '^[0-9a-f]{64}$'],
                 ],
                 ['target'],
                 true
@@ -165,20 +166,24 @@ final class McpTools
         return self::unknown_property($args, ['target', 'message'])
             ?? self::check_target($args)
             ?? self::check_string($args, 'message', 4000, true)
-            ?? (trim((string)$args['message']) === '' ? 'message must not be blank' : null);
+            ?? self::check_text($args, 'message');
     }
 
     /** @param array<string, mixed> $args */
     private static function validate_answer_prompt(array $args): ?string
     {
-        $error = self::unknown_property($args, ['target', 'option', 'expected_label', 'text', 'answers', 'expected_request_id'])
+        $error = self::unknown_property($args, ['target', 'option', 'expected_label', 'text', 'answers', 'expected_request_id', 'expected_fingerprint'])
             ?? self::check_target($args)
             ?? self::check_string($args, 'expected_label', 200)
             ?? self::check_string($args, 'text', 2000)
             ?? self::check_string($args, 'expected_request_id', 200)
+            ?? self::check_string($args, 'expected_fingerprint', 64)
+            ?? self::check_text($args, 'expected_label')
+            ?? self::check_text($args, 'text')
             ?? self::check_integer($args, 'option', 1, 20);
         if ($error !== null) return $error;
         if (array_key_exists('expected_request_id', $args) && preg_match('/^[A-Za-z0-9._:-]+$/D', $args['expected_request_id']) !== 1) return 'expected_request_id is invalid';
+        if (array_key_exists('expected_fingerprint', $args) && preg_match('/^[0-9a-f]{64}$/D', $args['expected_fingerprint']) !== 1) return 'expected_fingerprint is invalid';
         if (array_key_exists('option', $args) === array_key_exists('answers', $args)) return 'give exactly one of option or answers';
         if (array_key_exists('answers', $args)) {
             if (array_key_exists('expected_label', $args) || array_key_exists('text', $args)) return 'expected_label and text go with option, not answers';
@@ -193,13 +198,17 @@ final class McpTools
         foreach ($answers as $answer) {
             if (is_array($answer) && $answer !== [] && !array_is_list($answer)) {
                 if (array_keys($answer) !== ['text'] || !is_string($answer['text']) || mb_strlen($answer['text']) < 1 || mb_strlen($answer['text']) > 2000) return 'an answer object must be {"text": 1 to 2000 characters}';
+                if (self::has_control($answer['text'])) return 'an answer holds a control character';
             } elseif (is_array($answer)) {
                 if ($answer === [] || count($answer) > 20 || !array_is_list($answer)) return 'a multi-select answer must be a list of 1 to 20 items';
                 foreach ($answer as $choice) {
                     if (!self::is_choice($choice)) return 'a multi-select answer holds option numbers or labels only';
+                    if (is_string($choice) && self::has_control($choice)) return 'an answer holds a control character';
                 }
             } elseif (!self::is_choice($answer)) {
                 return 'an answer must be an option number, a label, {"text": ...} or a list of choices';
+            } elseif (is_string($answer) && self::has_control($answer)) {
+                return 'an answer holds a control character';
             }
         }
         return null;
@@ -208,6 +217,21 @@ final class McpTools
     private static function is_choice(mixed $value): bool
     {
         return (is_int($value) && $value >= 1) || (is_string($value) && mb_strlen($value) >= 1 && mb_strlen($value) <= 200);
+    }
+
+    /** A C0 control other than newline and tab, DEL or a C1 control would act as terminal input in a tmux pane; invalid UTF-8 counts too. */
+    private static function has_control(string $value): bool
+    {
+        return preg_match('/[\x00-\x08\x0B-\x1F\x7F\x{80}-\x{9F}]/u', $value) !== 0;
+    }
+
+    /** @param array<string, mixed> $args */
+    private static function check_text(array $args, string $key): ?string
+    {
+        if (!array_key_exists($key, $args)) return null;
+        $value = (string)$args[$key];
+        if (trim($value) === '') return $key . ' must not be blank';
+        return self::has_control($value) ? $key . ' holds a control character' : null;
     }
 
     /** @param array<string, mixed> $args */

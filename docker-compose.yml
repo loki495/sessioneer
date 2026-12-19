@@ -59,6 +59,8 @@ services:
       MCP_RATE_LIMIT: ${MCP_RATE_LIMIT:-60}
       MCP_WRITE_ENABLED: ${MCP_WRITE_ENABLED:-}
       MCP_WRITE_RATE_LIMIT: ${MCP_WRITE_RATE_LIMIT:-10}
+      # Rethrows (after logging) the exceptions the MCP write audit would otherwise swallow.
+      SESSIONEER_DEBUG: ${SESSIONEER_DEBUG:-0}
     volumes:
       # Code is mounted, not copied into the image, so edits show up on the
       # next request with no rebuild/restart needed. public/ (the docroot -
