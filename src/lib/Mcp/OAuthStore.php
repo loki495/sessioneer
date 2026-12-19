@@ -410,13 +410,22 @@ final class OAuthStore
         }
     }
 
-    /** @param array{at: int, client: string, tool: string, target: string, option: ?int, label: ?string, answers: ?int, text_chars: ?int, outcome: string, detail: ?string} $row */
-    public static function audit_write(array $row): void
+    /** @param array{at: int, client: string, tool: string, target: string, option: ?int, label: ?string, answers: ?int, text_chars: ?int, outcome: string, detail: ?string} $row
+     * @return int the new row's id
+     */
+    public static function audit_write(array $row): int
     {
         $pdo = (new self())->db();
         $pdo->prepare('DELETE FROM write_audit WHERE at < ?')->execute([$row['at'] - self::AUDIT_RETENTION]);
         $pdo->prepare(
             'INSERT INTO write_audit (at, client, tool, target, option, label, answers, text_chars, outcome, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )->execute([$row['at'], $row['client'], $row['tool'], $row['target'], $row['option'], $row['label'], $row['answers'], $row['text_chars'], $row['outcome'], $row['detail']]);
+        return (int)$pdo->lastInsertId();
+    }
+
+    /** Records the final outcome of a row written as `pending` before the host call. */
+    public static function audit_finish(int $id, string $outcome, ?string $detail): void
+    {
+        (new self())->db()->prepare('UPDATE write_audit SET outcome = ?, detail = ? WHERE id = ?')->execute([$outcome, $detail, $id]);
     }
 }

@@ -227,3 +227,4 @@ test_mcp_oauth_lockout.php 2
 test_mcp_server.php 2
 test_mcp_routes.php 2
 test_mcp_http.php 3
+test_mcp_write_server.php 33

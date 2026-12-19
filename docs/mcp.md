@@ -24,46 +24,69 @@ cannot process (a regex error on a very large string) is replaced whole by `[red
 | `get_session` | `target` (session name or conversation id, required), `history` (0 to 50 messages) | One session with its recent transcript |
 | `digest` | `since` (unix time) | Recent activity across sessions |
 | `quota_resets` | none | When each account quota next resets |
-| `send_message` (write) | `target` (required), `message` (1 to 4000 characters, required) | The delivery result |
-| `answer_prompt` (write) | `target` (required), and either `option` (1 to 20) with `expected_label`, optionally `text`, or `answers` (1 to 10 entries); optionally `expected_request_id` | `Answered`, or why not |
+| `send_message` (write) | `target` (required), `message` (1 to 4000 characters, not blank, required) | The delivery result |
+| `answer_prompt` (write) | `target` (required), and either `option` (1 to 20) with `expected_label`, optionally `text`, or `answers` (1 to 10 entries); `expected_request_id` or `expected_fingerprint` (64 lowercase hex characters) to bind the answer to the prompt you read | `Answered`, or why not |
 
 Arguments are validated against each tool's JSON Schema in the web container before anything reaches
 the host; an unknown property, a wrong type or an out-of-range value is a JSON-RPC `-32602` error.
 A host refusal (for example an unknown session) comes back as a tool result with `isError: true` and
 the host's message; an unreachable host agent comes back as `isError: true` with the text
-"Sessioneer host agent is unavailable".
+"Sessioneer host agent is unavailable". A write gets a 30 second bound (a read keeps 10). When a
+write has a transport failure, a timeout or a malformed host reply, the result is `isError: true`
+with "The host did not confirm the write; it may have happened. Check get_session before
+retrying.", and the audit outcome is `unavailable`.
 
 ### Write tools
 
 The write tools are listed and callable only when `MCP_WRITE_ENABLED=1` and the caller's token holds
-the `sessions:write` scope. Otherwise `tools/list` omits them and calling one is `-32602 Unknown
+the `sessions:write` scope. The host agent has its own gate: `McpWriteService` refuses every call
+("MCP write tools are disabled on the host") unless `MCP_WRITE_ENABLED=1` is also set in the host
+agent's `host-agent/.env`. Turning a gate back on restores write to every earlier write token; to
+revoke one, remove the connector (its tokens expire) or delete `mcp.sqlite`. Otherwise `tools/list` omits them and calling one is `-32602 Unknown
 tool`, exactly as before they existed. Both carry `destructiveHint: true`, so claude.ai asks you to
 confirm each call unless you turn that off.
 
 - `send_message` delivers the text as a peer message, stamped
   `[sessioneer peer: MCP connector <client> · remote · -]`, where `<client>` is the first 8
   characters of the OAuth client id. It goes through the same peer path as `sessioneer --send`, so
-  a session reads it as information from another agent, never as your own input or approval. A
-  `launch_send` arriving over the host socket cannot use this stamp.
+  a session reads it as information from another agent, never as your own input or approval. The
+  host socket is the trust boundary: any same-user process that can reach it can send `mcp_write`
+  (and get this stamp) while the host gate is on. `launch_send` strips `external_sender`. Any
+  `[sessioneer peer:` inside the message body is rewritten to `[quoted peer:`, so a body cannot
+  forge a stamp. A message is refused when the receiver is a tmux session waiting on a prompt
+  ("answer it with answer_prompt first"); a headless receiver still gets it.
 - `answer_prompt` runs the same code as `sessioneer --answer`, against a fresh read of the session:
   it refuses an unknown session, a session with no prompt waiting, an option whose label is not
-  `expected_label`, and an `expected_request_id` that is not the prompt waiting now. `answers`
+  `expected_label`, and an `expected_request_id` that is not the prompt waiting now. The answer
+  must be bound to the prompt you read: a prompt with a request id (headless sessions) needs
+  `expected_request_id`; a prompt with none (tmux sessions) needs `expected_fingerprint`, the
+  `prompt_fingerprint` that `get_session` shows for a blocked session. Without it, or when the
+  prompt has changed since, the call is refused. `answers`
   takes the same entries as `--answers` (an option number, a label, `{"text": "..."}`, or a list
   of those for a multi-select question). Read the prompt with `get_session` first: its
   `prompt_options` and `prompt_request_id` are what these checks compare against.
 
 `answer_prompt` answers every prompt kind, including permission requests. Approving a permission
-prompt lets that session run the command it asked for. Text that reaches the claude.ai chat (a web
+prompt lets that session run the command it asked for. Choosing a "Yes, and don't ask again" or
+other always option writes a permanent allow rule for that project. Text that reaches the claude.ai chat (a web
 page, a file, a session's own output) can try to steer the model into such an approval, so keep the
 per-call confirmation on unless you accept that risk.
+
+`message`, `text`, `expected_label` and every string inside `answers` are refused (JSON-RPC `-32602`
+on the web side, `ok: false` on the host) when they are blank, or hold a control character: a C0
+control other than newline and tab, DEL or a C1 control (U+0080 to U+009F).
 
 At most `MCP_WRITE_RATE_LIMIT` write calls (default 10) are accepted in any rolling 10 minutes,
 across all clients; past that a write returns `isError: true` with "Write rate limit reached; try
 again later" and nothing reaches the host.
 
-Every write call that passes validation is recorded in the `write_audit` table of `mcp.sqlite`:
+Every write call that passes validation is recorded in the `write_audit` table of `mcp.sqlite`. The
+row is inserted as `pending` before the host call and updated with the final outcome afterwards. If
+the insert fails the write is refused ("Write audit unavailable; nothing was sent") and the host is
+not called; a failed update is logged by exception class and leaves the result unchanged (set
+`SESSIONEER_DEBUG=1` to rethrow). The row holds:
 time, the first 8 characters of the client id, tool, target, option number and expected label, the
-number of answers, the character count of the message or text, the outcome (`ok`, `refused`,
+number of answers, the character count of the message or text, the outcome (`pending`, `ok`, `refused`,
 `rate_limited` or `unavailable`) and the host's message (at most 200 characters). The message text
 itself is never stored. Rows older than 90 days are deleted.
 
@@ -122,7 +145,7 @@ the first three are all valid; otherwise every MCP and OAuth path is a 404 and n
 | `MCP_ACCESS_TOKEN_TTL` | `3600` | Seconds, 60 to 86400. |
 | `MCP_REFRESH_TOKEN_TTL` | `2592000` | Seconds, 3600 to 7776000. |
 | `MCP_RATE_LIMIT` | `60` | `/mcp` requests per rolling minute, 1 to 600. |
-| `MCP_WRITE_ENABLED` | (off) | Must be exactly `1` to offer the write tools and the `sessions:write` scope. |
+| `MCP_WRITE_ENABLED` | (off) | Must be exactly `1` to offer the write tools and the `sessions:write` scope. The host agent reads its own `MCP_WRITE_ENABLED` from `host-agent/.env` and refuses writes unless it is `1` too. |
 | `MCP_WRITE_RATE_LIMIT` | `10` | Write calls per rolling 10 minutes, 1 to 100. |
 | `MCP_STATE_DIR` | `QUICK_PROMPT_STATE_DIR`, else the system temp dir | Where `mcp.sqlite` lives. The container uses the quick prompt state volume. |
 

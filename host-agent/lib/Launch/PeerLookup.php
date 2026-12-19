@@ -50,8 +50,12 @@ trait PeerLookup
         return "[sessioneer peer: {$from} · {$workdir} · " . ($this->branch_of($workdir) ?? '-') . ']';
     }
 
-    /** The label of a sender that is no tracked session (the MCP connector); only the host's own code sets it, never the socket. */
-    /** @param array<string, mixed> $request */
+    /**
+     * The label of a sender that is no tracked session (the MCP connector). `launch_send` strips it from socket
+     * requests; McpWriteService, behind the MCP_WRITE_ENABLED host gate, sets it.
+     *
+     * @param array<string, mixed> $request
+     */
     private function external_label(array $request): string
     {
         return is_string($request['external_sender'] ?? null) ? trim($request['external_sender']) : '';

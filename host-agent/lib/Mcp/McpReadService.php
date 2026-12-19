@@ -123,6 +123,11 @@ final class McpReadService
 
         $shown['end_state'] = self::end_state($shown + ['working' => ($shown['status'] ?? null) === 'working'], self::resets());
         $shown['last_message'] = self::message_text($shown['last_message'] ?? null);
+
+        if (PromptFingerprint::is_blocked($shown)) {
+            $shown['prompt_fingerprint'] = PromptFingerprint::of($shown);
+        }
+
         unset($shown['prompt_tool_input']);
 
         $id = (string)($shown['agent_session_id'] ?? '');
