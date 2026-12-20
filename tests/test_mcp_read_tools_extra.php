@@ -48,6 +48,7 @@ foreach ([
     'SESSIONEER_DEBUG' => '',
     'SESSION_LIST_CACHE_TTL_SECONDS' => '0',
     'GIT_CONFIG_NOSYSTEM' => '1',
+    'GIT_CONFIG_GLOBAL' => '/dev/null',
     'GIT_TERMINAL_PROMPT' => '0',
     'GIT_AUTHOR_NAME' => 'Fixture',
     'GIT_AUTHOR_EMAIL' => 'fixture@example.invalid',
@@ -157,10 +158,10 @@ try {
     file_put_contents($outside . '/secret.md', "outside secret\n");
     symlink($outside . '/secret.md', $docs . '/escape.md');
     git($repo, 'add', '-A');
-    git($repo, 'commit', '-q', '-m', 'fixture');
+    git($repo, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fixture');
     $head = git($repo, 'rev-parse', 'HEAD');
     git($repo, 'update-index', '--add', '--cacheinfo', '160000,' . $head . ',ai/vendored');
-    git($repo, 'commit', '-q', '-m', 'gitlink');
+    git($repo, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'gitlink');
     // After the commit: untracked and ignored files, a deleted tracked file, and a tracked directory
     // replaced by a symlink that leaves the root (the index still lists ai/linked/file.md as 100644).
     file_put_contents($docs . '/untracked.md', "untracked\n");
@@ -365,6 +366,8 @@ try {
     // ---- get_next -----------------------------------------------------------------------------
 
     echo "get_next\n";
+    // The decision reads the work account's quota: 70% against QUOTA_PARK=70 parks.
+    GlobalStateStore::write(Config::quota_live_state_key('work'), ['captured_at' => time(), 'session' => ['pct' => 70, 'resets_at' => time() + 600], 'week_all' => ['pct' => 20, 'resets_at' => time() + 700]]);
     SidecarStore::write_sidecar('flow-mcp', ['workdir' => $root, 'agent' => 'claude', 'profile' => 'work', 'runtime' => 'headless', 'agent_session_id' => '11111111-1111-4111-8111-111111111111', 'spawned_at' => 1]);
     SessionStatusStore::write_status('flow-mcp', ['status' => 'idle', 'context_usage' => ['input_tokens' => 1000]]);
     $direct = FlowService::next(['session' => 'flow-mcp'], FlowService::live());
@@ -411,14 +414,24 @@ try {
     $rig->add(41, $future(1), WakeRig::body(\HostAgent\Services\SessionWakeService::script('claude', 'conv-w1', '/tmp/proj', 'work', $longPrompt)));
     $rig->add(42, $future(2), WakeRig::body(\HostAgent\Services\SessionWakeService::script('claude', 'conv-w1', '/tmp/proj', 'work', "key {$wakeSecret} here")));
     $rig->add(43, $future(3), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', 'oc wake')));
+    // A secret that straddles the 600-character cut at character 590: only its first 10 characters survive the cut.
+    $edgeSecret = 'sk-ant-api03-' . bin2hex(random_bytes(16));
+    $rig->add(44, $future(4), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', str_repeat('E', 590) . $edgeSecret . ' tail')));
     $rig->clear_cache();
     $wakes = read_tool('list_wakes');
     assert_equal(true, $wakes['ok'] ?? null, 'success 8: list_wakes answers ok' . (($wakes['ok'] ?? false) === true ? '' : ' - got ' . json_encode($wakes)));
     $byJob = array_column(is_array($wakes['wakes'] ?? null) ? $wakes['wakes'] : [], null, 'job');
-    assert_equal([41, 42, 43], array_keys($byJob), 'every Sessioneer wake is listed');
+    assert_equal([41, 42, 43, 44], array_keys($byJob), 'every Sessioneer wake is listed');
     assert_equal(str_repeat('L', 600), $byJob[41]['prompt'] ?? null, 'list_wakes includes the prompt, cut to 600 characters');
     assert_true(is_string($byJob[42]['prompt'] ?? null) && str_contains($byJob[42]['prompt'], 'key ') && !str_contains($byJob[42]['prompt'], $wakeSecret), 'a wake prompt is redacted');
     assert_true(!str_contains((string)json_encode($wakes), $wakeSecret), 'no secret anywhere in the reply');
+    $edge = (string)($byJob[44]['prompt'] ?? '');
+    assert_true(str_starts_with($edge, str_repeat('E', 590)), 'the edge wake keeps its text before the secret');
+    assert_true(!str_contains($edge, 'sk-ant-api03-'), 'a secret cut at character 600 leaves no sk-ant-api03- fragment (cut, then redacted)');
+    assert_true(!str_contains($edge, substr($edgeSecret, 13, 6)), 'and none of the key body');
+    $noPrompt = read_tool('list_wakes', ['include_prompt' => false]);
+    $noPromptByJob = array_column(is_array($noPrompt['wakes'] ?? null) ? $noPrompt['wakes'] : [], null, 'job');
+    assert_equal(str_repeat('L', 600), $noPromptByJob[41]['prompt'] ?? null, 'include_prompt false in args is not forwarded: prompts are still returned');
     $direct = SessionControl::wake_list(['include_prompt' => true]);
     assert_equal(array_column($direct['wakes'] ?? [], 'job'), array_column($wakes['wakes'] ?? [], 'job'), 'the same wakes as SessionControl::wake_list');
     $one = read_tool('list_wakes', ['target' => 'claude-headless-w1']);
@@ -456,11 +469,28 @@ try {
     refused(read_tool('list_peers', ['target' => 'a/b']), 'list_peers with a bad target');
     $peers = read_tool('list_peers', ['target' => 'conv-peer1']);
     $direct = TranscriptRedactor::redact_entries(LaunchService::peers(['from' => 'claude-headless-peer1', 'agent' => 'claude']));
+    assert_true(in_array('claude-headless-peer2', array_column(is_array($direct['peers'] ?? null) ? $direct['peers'] : [], 'name'), true), 'precondition: the direct peers call names claude-headless-peer2 - got ' . json_encode($direct));
     assert_equal(true, $peers['ok'] ?? null, 'success 8: list_peers answers ok' . (($peers['ok'] ?? false) === true ? '' : ' - got ' . json_encode($peers)));
     assert_equal('claude-headless-peer1', $peers['self'] ?? null, 'the target is resolved to its session name and used as from');
     assert_equal(canonical($direct['peers'] ?? 'x'), canonical($peers['peers'] ?? null), 'the peers are LaunchService::peers for that session and its agent');
     $fromArgs = read_tool('list_peers', ['target' => 'claude-headless-peer1', 'from' => 'claude-headless-peer2', 'agent' => 'opencode']);
     assert_equal('claude-headless-peer1', $fromArgs['self'] ?? null, 'from and agent in args are never forwarded');
+    assert_equal(canonical($direct['peers'] ?? 'x'), canonical($fromArgs['peers'] ?? null), 'and the peers are still those of the target as a claude session');
+
+    echo "A thrown exception is the handled read failure\n";
+    $blocker = $root . '/not-a-dir';
+    file_put_contents($blocker, 'x');
+    $saved = [];
+    foreach (['SIDECAR_DIR' => '/sidecars', 'SESSIONS_SQLITE_FILE' => '/sessions.sqlite', 'PUSH_SQLITE_FILE' => '/push.sqlite'] as $key => $suffix) {
+        $saved[$key] = (string)getenv($key);
+        putenv("{$key}={$blocker}{$suffix}");
+    }
+    $previousLog = ini_set('error_log', $root . '/php-error.log');
+    assert_equal(['ok' => false, 'message' => 'The read failed on the host'], read_tool('list_peers', ['target' => 'claude-headless-peer1']), 'a section A tool that throws gives exactly the read-failed reply');
+    ini_set('error_log', $previousLog === false ? '' : $previousLog);
+    foreach ($saved as $key => $value) {
+        putenv("{$key}={$value}");
+    }
 } finally {
     $rig->cleanup();
 }

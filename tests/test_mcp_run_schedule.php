@@ -22,6 +22,10 @@ declare(strict_types=1);
  *    approved true and takes no free text.
  * `at` is the stub of tests/lib/wake_fixture.php (no real job is ever queued); quota resets are seeded
  * in an isolated GlobalStateStore as in test_flow_schedule.php. No tmux, no agent, no network.
+ * The single-profile check reads "codex/<profile>" from the refusal; that is ResetSchedule's current
+ * wording ("No quota reset time is stored for <agent>/<profile>"), not contract text.
+ * A thrown exception (stores under a regular file) becomes "The write failed on the host", rethrown in
+ * debug mode.
  */
 
 require_once __DIR__ . '/lib/assert.php';
@@ -145,6 +149,32 @@ try {
     }
     assert_equal([], $rig->calls(), 'deny 2: no gated call reached at');
     assert_true(SidecarStore::read_sidecar('claude-headless-w1') !== null, 'deny 2: the gated kill touched nothing');
+
+    echo "A thrown exception is the handled write failure\n";
+    $blocker = $rootReal . '/not-a-dir';
+    file_put_contents($blocker, 'x');
+    $saved = [];
+    foreach (['SIDECAR_DIR' => '/sidecars', 'SESSIONS_SQLITE_FILE' => '/sessions.sqlite', 'PUSH_SQLITE_FILE' => '/push.sqlite'] as $key => $suffix) {
+        $saved[$key] = (string)getenv($key);
+        putenv("{$key}={$blocker}{$suffix}");
+    }
+    $errorLog = $rootReal . '/php-error.log';
+    $previousLog = ini_set('error_log', $errorLog);
+    assert_equal(['ok' => false, 'message' => 'The write failed on the host'], run_tool('kill_session', ['target' => 'claude-headless-w1']), 'outside debug mode a run tool that throws gives exactly the write-failed reply');
+    putenv('SESSIONEER_DEBUG=1');
+    $thrown = null;
+    try {
+        \HostAgent\Mcp\McpWriteService::handle(['tool' => 'kill_session', 'args' => ['target' => 'claude-headless-w1'], 'client' => CLIENT]);
+    } catch (\Throwable $e) {
+        $thrown = $e;
+    }
+    assert_true($thrown !== null, 'in debug mode the exception is rethrown');
+    putenv('SESSIONEER_DEBUG=');
+    ini_set('error_log', $previousLog === false ? '' : $previousLog);
+    foreach ($saved as $key => $value) {
+        putenv("{$key}={$value}");
+    }
+    assert_true(SidecarStore::read_sidecar('claude-headless-w1') !== null, 'the fixture session is still tracked once the stores are back');
 
     // ---- schedule_wake ------------------------------------------------------------------------
 
