@@ -690,6 +690,11 @@ foreach ($outsideCwds as $label => $dir) {
     assert_equal($before, tracked_names(), "cwd ruling: live tracked session in {$label}: nothing is spawned");
     $reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $outsiderId]);
     assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, "cwd ruling: tracked session in {$label}, no prompt, no workdir: the exact outside reply");
+    $t = token();
+    $reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $outsiderId, 'prompt' => "hi {$t}", 'workdir' => $root . '/work']);
+    assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, "cwd ruling: tracked session in {$label} with a workdir inside the roots: the held session's own cwd is still refused");
+    assert_equal([], user_lines($m, $t), "cwd ruling: tracked session in {$label} with a workdir inside the roots: the prompt is not delivered");
+    assert_equal($before, tracked_names(), "cwd ruling: tracked session in {$label} with a workdir inside the roots: nothing is spawned");
     stop($outsider);
 }
 
