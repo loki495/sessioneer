@@ -17,7 +17,8 @@ final class TranscriptRedactor
             ['/\bAuthorization\s*[:=]\s*[^\r\n]+/i', 'Authorization: ' . self::REDACTED],
             ['/\bBearer\s+\S+/i', self::REDACTED],
             ['/\b(token|secret|password|passwd|api[_-]?key|authorization|client[_-]?secret|access[_-]?key)\b(["\']?\s*[=:]\s*)("[^"]*"|\'[^\']*\'|[^\s,;]+)/i', '$1$2' . self::REDACTED],
-            ['/\b([A-Za-z_][A-Za-z0-9_]*_(?:PASSWORD|SECRET|TOKEN|KEY))=("[^"]*"|\'[^\']*\'|[^\s]+)/i', '$1=' . self::REDACTED],
+            ['#\b([a-z][a-z0-9+.-]*://)[^\s/?\#]+@#i', '$1' . self::REDACTED . '@'],
+            ['/\b([A-Za-z_][A-Za-z0-9_]*(?:PASSWORD|PASSWD|PWD|SECRET|TOKEN|API_?KEY|_KEY))=(\"[^\"]*\"|\'[^\']*\'|[^\s]+)/i', '$1=' . self::REDACTED],
             ['/(--(?:password|passwd|token|secret|api[_-]?key|client[_-]?secret|access[_-]?key))([=\s]+)("[^"]*"|\'[^\']*\'|[^\s]+)/i', '$1$2' . self::REDACTED],
             ['/\bsk-ant-[A-Za-z0-9_-]+/', self::REDACTED],
             ['/\bsk-[A-Za-z0-9_-]{20,}/', self::REDACTED],
@@ -44,7 +45,7 @@ final class TranscriptRedactor
     {
         $result = [];
         foreach ($entries as $key => $value) {
-            if (is_string($key) && is_string($value) && $value !== '' && preg_match('/(password|passwd|secret|token|api[_-]?key|access[_-]?key|authorization|_key$)/i', $key) === 1) {
+            if (is_string($key) && is_string($value) && $value !== '' && preg_match('/(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|authorization|_key$)/i', $key) === 1) {
                 $result[$key] = self::REDACTED;
                 continue;
             }

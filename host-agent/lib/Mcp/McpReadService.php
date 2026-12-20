@@ -134,6 +134,10 @@ final class McpReadService
             return ['ok' => false, 'message' => (string)($shown['message'] ?? 'Session not found')];
         }
 
+        if (McpSessionView::shape($shown) === null) {
+            return ['ok' => false, 'message' => 'Session not found'];
+        }
+
         $shown['end_state'] = self::end_state($shown + ['working' => ($shown['status'] ?? null) === 'working'], self::resets());
         $shown['last_message'] = self::message_text($shown['last_message'] ?? null);
 
@@ -150,7 +154,7 @@ final class McpReadService
             $shown['resume_command'] = 'sessioneer --agent ' . escapeshellarg($shown['agent']) . ' --resume ' . escapeshellarg($id) . ' --workdir ' . escapeshellarg($workdir);
         }
 
-        return $shown;
+        return McpSessionView::shape($shown) ?? ['ok' => false, 'message' => 'Session not found'];
     }
 
     /**
