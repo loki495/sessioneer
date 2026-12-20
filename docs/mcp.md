@@ -109,8 +109,10 @@ are never forwarded (the web schemas reject them). `launch_session`, `resume_ses
 whose realpath is a root or under one; the realpath is what is used. With the roots unset or empty,
 `launch_session`, `resume_session`, `rotate_session` and a fresh-start `schedule_reset` (`handoff_id` or
 `plan_id`) answer "Launching from MCP is not configured on the host (MCP_LAUNCH_ROOTS)"; `schedule_reset`
-with only `wake_target` is not gated. `resume_session` and `rotate_session` without a `workdir` keep the
-existing session's own cwd; a fresh-start `schedule_reset` requires a `workdir` under a root. `launch_session`
+with only `wake_target` is not gated. Every launch, resume and rotate runs only in a directory under a root:
+the given `workdir`, or for a tracked session its own cwd, is checked (a missing or empty one is refused), and an untracked
+conversation needs a `workdir` to resume ("workdir is required to resume an untracked conversation"). Widen
+`MCP_LAUNCH_ROOTS` to reach other directories. A fresh-start `schedule_reset` requires a `workdir` under a root. `launch_session`
 with `mode` `default` sets no starting mode. `rotate_session` with a `prompt` puts the MCP stamp first in the
 whole prompt the receiver gets. `kill_session` is never forced, so a working
 or blocked session is refused. `resume_session` with a prompt is refused for a tmux session waiting on a

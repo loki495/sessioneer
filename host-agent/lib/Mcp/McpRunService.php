@@ -101,6 +101,18 @@ final class McpRunService
 
         $holder = SessionControl::resolve((string)$args['conversation_id']);
 
+        if ($holder === null && $workdir === null) {
+            return self::refuse('workdir is required to resume an untracked conversation');
+        }
+
+        if ($holder !== null) {
+            $workdir = self::session_workdir($args, $holder);
+
+            if (is_array($workdir)) {
+                return $workdir;
+            }
+        }
+
         // A tmux session has no input queue: a prompt typed over its permission prompt would answer or corrupt it.
         if ($holder !== null && isset($args['prompt']) && (SidecarStore::read_sidecar($holder)['runtime'] ?? RuntimeType::TMUX) === RuntimeType::TMUX
             && PromptFingerprint::is_blocked(\sessioneer_dispatch_action(['action' => 'session_detail', 'session' => $holder]))) {
@@ -248,6 +260,12 @@ final class McpRunService
             return $name;
         }
 
+        $workdir = self::session_workdir($args, $name);
+
+        if (is_array($workdir)) {
+            return $workdir;
+        }
+
         // A handoff or plan builds its own template prompt; only the caller's own text is stamped, and the stamp
         // leads the whole built prompt so no unstamped wrapper text precedes it.
         $text = isset($args['prompt']);
@@ -315,6 +333,20 @@ final class McpRunService
         }
 
         $dir = McpLaunchRoots::check((string)$args['workdir']);
+
+        return $dir['ok'] ? $dir['path'] : self::refuse($dir['message']);
+    }
+
+    /**
+     * The checked realpath of the given workdir, else of the tracked session's own; a missing or empty sidecar
+     * workdir fails closed, so a resume or rotate never runs outside the launch roots.
+     *
+     * @param array<string, mixed> $args
+     * @return string|array{ok: false, message: string}
+     */
+    private static function session_workdir(array $args, string $name): string|array
+    {
+        $dir = McpLaunchRoots::check((string)($args['workdir'] ?? SidecarStore::read_sidecar($name)['workdir'] ?? ''));
 
         return $dir['ok'] ? $dir['path'] : self::refuse($dir['message']);
     }
