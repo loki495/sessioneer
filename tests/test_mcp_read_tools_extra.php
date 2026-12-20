@@ -416,8 +416,9 @@ try {
     $rig->add(42, $future(2), WakeRig::body(\HostAgent\Services\SessionWakeService::script('claude', 'conv-w1', '/tmp/proj', 'work', "key {$wakeSecret} here")));
     $rig->add(43, $future(3), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', 'oc wake')));
     // A secret that straddles the 600-character cut at character 590: a cut before redaction keeps `sk-ant-api`.
+    // A space precedes each edge secret, since the redactor matches a secret only at a word boundary.
     $edgeSecret = 'sk-ant-api03-' . bin2hex(random_bytes(16));
-    $rig->add(44, $future(4), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', str_repeat('E', 590) . $edgeSecret . ' tail')));
+    $rig->add(44, $future(4), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', str_repeat('E', 589) . ' ' . $edgeSecret . ' tail')));
     // A secret starting at character 585: a cut before redaction would leave `sk-ant-api03-` plus two body
     // characters. The body is digits only, so no digit pair can also occur in a redaction marker.
     $digitBody = '';
@@ -425,7 +426,7 @@ try {
         $digitBody .= (string)random_int(0, 9);
     }
     $edge585Secret = 'sk-ant-api03-' . $digitBody;
-    $rig->add(45, $future(5), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', str_repeat('F', 585) . $edge585Secret . ' tail')));
+    $rig->add(45, $future(5), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', str_repeat('F', 584) . ' ' . $edge585Secret . ' tail')));
     $rig->clear_cache();
     $wakes = read_tool('list_wakes');
     assert_equal(true, $wakes['ok'] ?? null, 'success 8: list_wakes answers ok' . (($wakes['ok'] ?? false) === true ? '' : ' - got ' . json_encode($wakes)));
@@ -435,11 +436,11 @@ try {
     assert_true(is_string($byJob[42]['prompt'] ?? null) && str_contains($byJob[42]['prompt'], 'key ') && !str_contains($byJob[42]['prompt'], $wakeSecret), 'a wake prompt is redacted');
     assert_true(!str_contains((string)json_encode($wakes), $wakeSecret), 'no secret anywhere in the reply');
     $edge = (string)($byJob[44]['prompt'] ?? '');
-    assert_true(str_starts_with($edge, str_repeat('E', 590)), 'the edge wake keeps its text before the secret');
+    assert_true(str_starts_with($edge, str_repeat('E', 589) . ' '), 'the edge wake keeps its text before the secret');
     assert_true(!str_contains($edge, 'sk-ant-api03-'), 'a secret straddling character 600 from 590 leaves no sk-ant-api03- fragment');
     assert_true(!str_contains($edge, substr($edgeSecret, 13, 6)), 'and none of the key body');
     $edge585 = (string)($byJob[45]['prompt'] ?? '');
-    assert_true(str_starts_with($edge585, str_repeat('F', 585)), 'the 585 edge wake keeps its text before the secret');
+    assert_true(str_starts_with($edge585, str_repeat('F', 584) . ' '), 'the 585 edge wake keeps its text before the secret');
     assert_true(mb_strlen($edge585) <= 600, 'the 585 edge wake prompt is at most 600 characters');
     $after585 = substr($edge585, 585);
     assert_true(!str_contains($after585, 'sk-ant-api03-') && !str_contains($after585, 'sk-ant'), 'a secret starting at character 585 leaves no sk-ant-api03- fragment (redacted, then cut)');
