@@ -63,7 +63,7 @@ trait PeerLookup
 
     private function external_peer_stamp(string $label): string
     {
-        return "[sessioneer peer: {$label} · remote · -]";
+        return \HostAgent\Mcp\McpStamp::prefix($label);
     }
 
     private function repo_of(string $dir): ?string

@@ -5,14 +5,15 @@ Sessioneer can expose a small [Model Context Protocol](https://modelcontextproto
 doing: which ones finished, are working, wait on a permission or question, hit a quota or errored.
 It is off by default.
 
-Reading is the default. Two write tools, `send_message` and `answer_prompt`, exist only when you turn
-on `MCP_WRITE_ENABLED` and also tick the write checkbox when you approve the client, so a token from
-an ordinary approval can only read.
+Reading is the default: twelve read tools. Ten write tools (`send_message`, `answer_prompt`,
+`launch_session`, `resume_session`, `kill_session`, `schedule_wake`, `cancel_wake`, `schedule_reset`,
+`rotate_session`, `offer_rotation`) exist only when you turn on `MCP_WRITE_ENABLED` and also tick the
+write checkbox when you approve the client, so a token from an ordinary approval can only read.
 
 The web container sends the host agent exactly two actions. `mcp_read` reaches
 `HostAgent\Mcp\McpReadService`, which refuses every tool not on its read allowlist. `mcp_write`
-reaches `HostAgent\Mcp\McpWriteService`, which refuses every tool except `send_message` and
-`answer_prompt`. A kill, resume or wake cannot be reached through either door. No model is called,
+reaches `HostAgent\Mcp\McpWriteService`, which refuses every tool not on its ten-tool allowlist and
+hands the eight run tools to `McpRunService`. No model is called,
 and every reply passes through `TranscriptRedactor` before it leaves the host. A value the redactor
 cannot process (a regex error on a very large string) is replaced whole by `[redacted]`.
 
@@ -24,8 +25,25 @@ cannot process (a regex error on a very large string) is replaced whole by `[red
 | `get_session` | `target` (session name or conversation id, required), `history` (0 to 50 messages) | One session with its recent transcript |
 | `digest` | `since` (unix time) | Recent activity across sessions |
 | `quota_resets` | none | When each account quota next resets |
+| `list_ai_docs` | none | The tracked AI workflow docs (`path`, `bytes`) under `MCP_AI_DOCS_ROOT` |
+| `get_ai_doc` | `path` (relative, from `list_ai_docs`, required) | One doc's content |
+| `get_cli_usage` | `section` (a `##` or `###` heading of [cli.md](cli.md), case-insensitive) | The section list, or one section |
+| `get_usage` | none | Usage and quota readings (the `quota` action) |
+| `get_next` | exactly one of `target` or `all: true` | What the session flow advises; nothing is posted |
+| `list_wakes` | `target` | Scheduled wake-ups, each prompt redacted then cut to 600 characters |
+| `list_dropped` | none | Dropped work |
+| `list_peers` | `target` (required) | Sessions in the same git repository |
 | `send_message` (write) | `target` (required), `message` (1 to 4000 characters, not blank, required) | The delivery result |
 | `answer_prompt` (write) | `target` (required), and either `option` (1 to 20) with `expected_label`, optionally `text`, or `answers` (1 to 10 entries); `expected_request_id` or `expected_fingerprint` (64 lowercase hex characters) to bind the answer to the prompt you read | `Answered`, or why not |
+
+| `launch_session` (write) | `agent`, `workdir`, `prompt` (required); `model`, `effort`, `mode` (`default`, `plan`, `acceptEdits`, `auto`, `dontAsk`), `profile`, `title`, `task_id` | The launcher's reply |
+| `resume_session` (write) | `agent`, `conversation_id` (required); `prompt`, `model`, `effort`, `profile`, `workdir` | The launcher's reply |
+| `kill_session` (write) | `target` | Stops an idle session; never forced |
+| `schedule_wake` (write) | `target`, `at` (unix seconds), `message` | The job number |
+| `cancel_wake` (write) | `job` | The cancellation |
+| `schedule_reset` (write) | `agent`, `expected_reset_at` (from `quota_resets`); `profile`; exactly one of `wake_target`, `handoff_id`, `plan_id`; `workdir` with a handoff or plan | The queued job |
+| `rotate_session` (write) | `target`; exactly one of `handoff_id`, `plan_id`, `prompt`; `agent`, `model`, `effort`, `profile`, `workdir`, `title` | The rotation result; the source is archived as the CLI does |
+| `offer_rotation` (write) | `target`; exactly one of `handoff_id`, `plan_id`, `prompt`, `clear: true` | The posted or dismissed offer |
 
 Arguments are validated against each tool's JSON Schema in the web container before anything reaches
 the host; an unknown property, a wrong type or an out-of-range value is a JSON-RPC `-32602` error.
@@ -80,13 +98,28 @@ At most `MCP_WRITE_RATE_LIMIT` write calls (default 10) are accepted in any roll
 across all clients; past that a write returns `isError: true` with "Write rate limit reached; try
 again later" and nothing reaches the host.
 
+Run tools: every free text they deliver to an agent (`prompt`, `message`) is sent as
+`[sessioneer peer: MCP connector <client> · remote · -] <text>`, with any `[sessioneer peer:` inside
+the text rewritten to `[quoted peer:`; a rotation's own handoff or plan template is not stamped. Free
+text (`prompt`, `message`, `title`) must not be blank or hold control characters; ids (`target`,
+`conversation_id`) are 1 to 200 characters of `A-Z a-z 0-9 . _ : -`. The host builds each request
+from whitelisted keys, so `from`, `force`, `as_user`, tool lists, `runtime`, `post`, `dry_run` and the like
+are never forwarded (the web schemas reject them). `launch_session`, `resume_session`,
+`schedule_reset` and `rotate_session` take a `workdir` only inside `MCP_LAUNCH_ROOTS`: an absolute path
+whose realpath is a root or under one; the realpath is what is used. Unset, it answers "Launching
+from MCP is not configured on the host (MCP_LAUNCH_ROOTS)". `kill_session` is never forced, so a working
+or blocked session is refused. `resume_session` with a prompt is refused for a tmux session waiting on a
+prompt. Rotation archives the source session when it is idle and holds no claims.
+
 Every write call that passes validation is recorded in the `write_audit` table of `mcp.sqlite`. The
 row is inserted as `pending` before the host call and updated with the final outcome afterwards. If
 the insert fails the write is refused ("Write audit unavailable; nothing was sent") and the host is
 not called; a failed update is logged by exception class and leaves the result unchanged (set
 `SESSIONEER_DEBUG=1` to rethrow). The row holds:
 time, the first 8 characters of the client id, tool, target, option number and expected label, the
-number of answers, the character count of the message or text, the outcome (`pending`, `ok`, `refused`,
+number of answers, the character count of the message, prompt or text, `params` (run tools only: JSON of the non-free-text args
+`agent`, `model`, `effort`, `mode`, `profile`, `workdir`, `task_id`, `at`, `job`, `handoff_id`, `plan_id`,
+`wake_target`, `conversation_id`, `expected_reset_at`, `clear`), the outcome (`pending`, `ok`, `refused`,
 `rate_limited` or `unavailable`) and the host's message (at most 200 characters). The message text
 itself is never stored. Rows older than 90 days are deleted.
 
@@ -147,6 +180,8 @@ the first three are all valid; otherwise every MCP and OAuth path is a 404 and n
 | `MCP_RATE_LIMIT` | `60` | `/mcp` requests per rolling minute, 1 to 600. |
 | `MCP_WRITE_ENABLED` | (off) | Must be exactly `1` to offer the write tools and the `sessions:write` scope. The host agent reads its own `MCP_WRITE_ENABLED` from `host-agent/.env` and refuses writes unless it is `1` too. |
 | `MCP_WRITE_RATE_LIMIT` | `10` | Write calls per rolling 10 minutes, 1 to 100. |
+| `MCP_LAUNCH_ROOTS` (host agent) | (none) | Colon-separated absolute directories run tools may use as `workdir`. Set in `host-agent/.env`. |
+| `MCP_AI_DOCS_ROOT` (host agent) | (none) | A directory in a git work tree; its tracked regular files (at most 262144 bytes, no symlinks or submodules) are what `list_ai_docs` and `get_ai_doc` serve. Set in `host-agent/.env`. |
 | `MCP_STATE_DIR` | `QUICK_PROMPT_STATE_DIR`, else the system temp dir | Where `mcp.sqlite` lives. The container uses the quick prompt state volume. |
 
 Generate the passphrase hash:
