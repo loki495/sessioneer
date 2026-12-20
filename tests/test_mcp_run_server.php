@@ -442,7 +442,7 @@ $neverForwarded = ['from' => '"cc-b"', 'force' => 'true', 'as_user' => 'true', '
 $invalid = [
     // section A
     ['list_ai_docs', '{"x":1}', 'an unknown property'],
-    ['list_ai_docs', '[]', 'arguments as a list'],
+    ['list_ai_docs', '[1]', 'arguments as a non-empty list'],
     ['get_ai_doc', '{}', 'no path'],
     ['get_ai_doc', '{"path":""}', 'empty path'],
     ['get_ai_doc', '{"path":".."}', '..'],
@@ -490,7 +490,7 @@ $invalid = [
     ['launch_session', '{"agent":5,"workdir":"/srv/work","prompt":"hi"}', 'integer agent'],
     ['launch_session', '{' . $l . ',"prompt":"hi","mode":"bypassPermissions"}', 'unknown mode'],
     ['launch_session', '{' . $l . ',"prompt":"hi","mode":"Plan"}', 'mode in the wrong case'],
-    ['launch_session', '{' . $l . ',"workdir":5,"prompt":"hi"}', 'integer workdir'],
+    ['launch_session', '{"agent":"claude","workdir":5,"prompt":"hi"}', 'integer workdir'],
     ['launch_session', '{' . $l . ',"prompt":""}', 'empty prompt'],
     ['launch_session', '{' . $l . ',"prompt":"   "}', 'prompt of spaces'],
     ['launch_session', '{' . $l . ',"prompt":"\t\n"}', 'prompt of tab and newline'],
