@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HostAgent\Services;
 
+use HostAgent\SessionFlow\AutoWake;
 use HostAgent\Stores\SessionStateStore;
 
 /**
@@ -63,6 +64,7 @@ class SessionStateService
             }
 
             self::record($id, self::turn_end_fields($id, $texts, $final) + self::tool_fields($id, $calls, $payload['cwd'] ?? null));
+            self::release_auto_wake($id, $final);
         });
     }
 
@@ -72,7 +74,18 @@ class SessionStateService
         self::quietly(static function () use ($id, $payload): void {
             $final = is_string($payload['last_assistant_message'] ?? null) ? $payload['last_assistant_message'] : '';
             self::record($id, self::turn_end_fields($id, [$final], $final));
+            self::release_auto_wake($id, $final);
         });
+    }
+
+    /** A turn that ended with a Status other than "Waiting on other work:" no longer needs its reset wake; a cut-off turn has none. */
+    private static function release_auto_wake(string $id, string $final): void
+    {
+        $status = StatusLine::extract($final);
+
+        if ($status !== '' && !str_starts_with($status, StatusLine::WAITING_OTHER)) {
+            AutoWake::cancel($id, 'turn ended');
+        }
     }
 
     /**
