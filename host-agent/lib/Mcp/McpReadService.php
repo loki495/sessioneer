@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace HostAgent\Mcp;
 
+use HostAgent\Launch\DroppedService;
+use HostAgent\Launch\LaunchService;
 use HostAgent\Launch\SessionControl;
 use HostAgent\Services\AwayActionService;
 use HostAgent\Services\EndStateService;
 use HostAgent\Services\TranscriptRedactor;
+use HostAgent\SessionFlow\FlowService;
 use HostAgent\SessionFlow\ResetSchedule;
 use HostAgent\Stores\SessionStateStore;
+use HostAgent\Stores\SidecarStore;
 
 /**
  * The host half of the read-only MCP server: one entry point, a hard allowlist of read tools, and every reply
@@ -20,7 +24,7 @@ use HostAgent\Stores\SessionStateStore;
  */
 final class McpReadService
 {
-    public const TOOLS = ['list_sessions', 'get_session', 'digest', 'quota_resets'];
+    public const TOOLS = ['list_sessions', 'get_session', 'digest', 'quota_resets', 'list_ai_docs', 'get_ai_doc', 'get_cli_usage', 'get_usage', 'get_next', 'list_wakes', 'list_dropped', 'list_peers'];
     public const MAX_HISTORY = 50;
     public const MESSAGE_LIMIT = 600;
 
@@ -43,6 +47,14 @@ final class McpReadService
                 'get_session' => self::get_session($args),
                 'digest' => self::digest($args),
                 'quota_resets' => ResetSchedule::resets(),
+                'list_ai_docs' => self::list_ai_docs(),
+                'get_ai_doc' => self::get_ai_doc($args),
+                'get_cli_usage' => McpCliReference::read(is_string($args['section'] ?? null) ? $args['section'] : null),
+                'get_usage' => self::get_usage(),
+                'get_next' => self::get_next($args),
+                'list_wakes' => self::list_wakes($args),
+                'list_dropped' => DroppedService::list([]),
+                'list_peers' => self::list_peers($args),
             };
         } catch (\Throwable $e) {
             error_log('McpReadService ' . $tool . ': ' . $e::class . ': ' . $e->getMessage());
@@ -147,6 +159,118 @@ final class McpReadService
     private static function digest(array $args): array
     {
         return AwayActionService::digest(is_int($args['since'] ?? null) ? ['since' => $args['since']] : []);
+    }
+
+    /** @return array<string, mixed> */
+    private static function list_ai_docs(): array
+    {
+        $files = McpAiDocs::files();
+
+        return $files === null ? ['ok' => false, 'message' => McpAiDocs::NOT_CONFIGURED] : ['ok' => true, 'files' => $files];
+    }
+
+    /**
+     * @param array<string, mixed> $args path
+     * @return array<string, mixed>
+     */
+    private static function get_ai_doc(array $args): array
+    {
+        return McpAiDocs::read(is_string($args['path'] ?? null) ? $args['path'] : '');
+    }
+
+    /** @return array<string, mixed> */
+    private static function get_usage(): array
+    {
+        $quota = \sessioneer_dispatch_action(['action' => 'quota']);
+
+        return is_array($quota['agents'] ?? null) ? ['ok' => true] + $quota : ['ok' => false, 'message' => 'Usage is unavailable'];
+    }
+
+    /**
+     * Only a session or all reaches the flow service: nothing is posted and no prompt is built.
+     *
+     * @param array<string, mixed> $args target or all
+     * @return array<string, mixed>
+     */
+    private static function get_next(array $args): array
+    {
+        $hasTarget = array_key_exists('target', $args);
+
+        if ($hasTarget === array_key_exists('all', $args) || (!$hasTarget && ($args['all'] ?? null) !== true)) {
+            return ['ok' => false, 'message' => 'give exactly one of target or all (true)'];
+        }
+
+        if (!$hasTarget) {
+            return FlowService::next(['all' => true], FlowService::live());
+        }
+
+        $target = self::valid_target($args);
+
+        if ($target === null) {
+            return ['ok' => false, 'message' => 'target is invalid'];
+        }
+
+        $name = SessionControl::resolve($target);
+
+        return $name === null ? ['ok' => false, 'message' => "No tracked session found for '{$target}'"] : FlowService::next(['session' => $name], FlowService::live());
+    }
+
+    /**
+     * @param array<string, mixed> $args target
+     * @return array<string, mixed>
+     */
+    private static function list_wakes(array $args): array
+    {
+        $target = null;
+
+        if (array_key_exists('target', $args)) {
+            $target = self::valid_target($args);
+
+            if ($target === null) {
+                return ['ok' => false, 'message' => 'target is invalid'];
+            }
+        }
+
+        $reply = SessionControl::wake_list(['include_prompt' => true] + ($target !== null ? ['target' => $target] : []));
+
+        foreach ($reply['wakes'] ?? [] as $i => $wake) {
+            if (is_string($wake['prompt'] ?? null)) {
+                // Redacted before the cut so the cut cannot leave the start of a secret behind.
+                $reply['wakes'][$i]['prompt'] = mb_substr(TranscriptRedactor::redact($wake['prompt']), 0, self::MESSAGE_LIMIT);
+            }
+        }
+
+        return $reply;
+    }
+
+    /**
+     * @param array<string, mixed> $args target
+     * @return array<string, mixed>
+     */
+    private static function list_peers(array $args): array
+    {
+        $target = self::valid_target($args);
+        $name = $target === null ? null : SessionControl::resolve($target);
+
+        if ($target === null) {
+            return ['ok' => false, 'message' => 'target is invalid'];
+        }
+
+        if ($name === null) {
+            return ['ok' => false, 'message' => "No tracked session found for '{$target}'"];
+        }
+
+        $agent = SidecarStore::read_sidecar($name)['agent'] ?? null;
+
+        return LaunchService::peers(['from' => $name, 'agent' => is_string($agent) && $agent !== '' ? $agent : 'claude']);
+    }
+
+    /** @param array<string, mixed> $args */
+    private static function valid_target(array $args): ?string
+    {
+        $target = $args['target'] ?? null;
+
+        return is_string($target) && preg_match('/^[A-Za-z0-9._:-]{1,200}$/D', $target) === 1 ? $target : null;
     }
 
     /**

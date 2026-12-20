@@ -84,8 +84,23 @@ final class OAuthStore
         $pdo->exec('CREATE TABLE IF NOT EXISTS write_rate (at INTEGER NOT NULL)');
         $pdo->exec(
             'CREATE TABLE IF NOT EXISTS write_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, client TEXT NOT NULL, tool TEXT NOT NULL, target TEXT NOT NULL,'
-            . ' option INTEGER NULL, label TEXT NULL, answers INTEGER NULL, text_chars INTEGER NULL, outcome TEXT NOT NULL, detail TEXT NULL)'
+            . ' option INTEGER NULL, label TEXT NULL, answers INTEGER NULL, text_chars INTEGER NULL, outcome TEXT NOT NULL, detail TEXT NULL, params TEXT NULL)'
         );
+        // Rows written before the run tools have no params.
+        if (!self::has_params_column($pdo)) {
+            try {
+                $pdo->exec('ALTER TABLE write_audit ADD COLUMN params TEXT NULL');
+            } catch (\PDOException $e) {
+                if (!self::has_params_column($pdo)) throw $e;
+            }
+        }
+    }
+
+    /** @phpstan-impure */
+    private static function has_params_column(PDO $pdo): bool
+    {
+        $columns = array_column($pdo->query('PRAGMA table_info(write_audit)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+        return in_array('params', $columns, true);
     }
 
     /** @phpstan-impure */
@@ -410,7 +425,7 @@ final class OAuthStore
         }
     }
 
-    /** @param array{at: int, client: string, tool: string, target: string, option: ?int, label: ?string, answers: ?int, text_chars: ?int, outcome: string, detail: ?string} $row
+    /** @param array{at: int, client: string, tool: string, target: string, option: ?int, label: ?string, answers: ?int, text_chars: ?int, outcome: string, detail: ?string, params?: ?string} $row
      * @return int the new row's id
      */
     public static function audit_write(array $row): int
@@ -418,8 +433,8 @@ final class OAuthStore
         $pdo = (new self())->db();
         $pdo->prepare('DELETE FROM write_audit WHERE at < ?')->execute([$row['at'] - self::AUDIT_RETENTION]);
         $pdo->prepare(
-            'INSERT INTO write_audit (at, client, tool, target, option, label, answers, text_chars, outcome, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([$row['at'], $row['client'], $row['tool'], $row['target'], $row['option'], $row['label'], $row['answers'], $row['text_chars'], $row['outcome'], $row['detail']]);
+            'INSERT INTO write_audit (at, client, tool, target, option, label, answers, text_chars, outcome, detail, params) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([$row['at'], $row['client'], $row['tool'], $row['target'], $row['option'], $row['label'], $row['answers'], $row['text_chars'], $row['outcome'], $row['detail'], $row['params'] ?? null]);
         return (int)$pdo->lastInsertId();
     }
 

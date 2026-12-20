@@ -31,7 +31,7 @@
       <label for="passphrase">Authorize passphrase</label>
       <input type="password" id="passphrase" name="passphrase" autocomplete="current-password">
       <?php if (!empty($write_offered)): ?>
-        <label class="write-grant"><input type="checkbox" name="grant_write" value="1"> Also allow this client to send messages to your sessions and answer their prompts. Answering can approve a permission prompt, which lets that session run the command it asked for.</label>
+        <label class="write-grant"><input type="checkbox" name="grant_write" value="1"> Also allow this client to send messages to your sessions, answer their prompts, and start, resume, wake, rotate and stop sessions. Answering can approve a permission prompt, which lets that session run the command it asked for.</label>
       <?php endif; ?>
       <div class="actions">
         <button type="submit" name="decision" value="approve" class="approve">Approve</button>

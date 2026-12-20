@@ -20,6 +20,9 @@ final class McpServer
     private const AUDIT_UNAVAILABLE = 'Write audit unavailable; nothing was sent';
     private const RATE_LIMITED = 'Write rate limit reached; try again later';
 
+    private const INSTRUCTIONS_READ = 'Use the sessioneer tools to read tracked agent sessions, the sessioneer CLI reference and the AI workflow docs.';
+    private const INSTRUCTIONS_WRITE = 'Use the sessioneer tools to read tracked agent sessions, the sessioneer CLI reference and the AI workflow docs; when allowed, message, answer, start, resume, wake, rotate and stop sessions.';
+
     private bool $writeEffective;
 
     /** @param callable(array<string, mixed>):array<string, mixed>|null $hostCall
@@ -93,9 +96,7 @@ final class McpServer
             'protocolVersion' => $protocolVersion,
             'capabilities' => ['tools' => ['listChanged' => false]],
             'serverInfo' => ['name' => 'sessioneer', 'version' => self::VERSION],
-            'instructions' => McpConfig::write_enabled()
-                ? 'Use the sessioneer tools to read tracked agent sessions; when allowed, send them messages and answer their prompts.'
-                : 'Use the sessioneer tools to read tracked agent sessions.',
+            'instructions' => McpConfig::write_enabled() ? self::INSTRUCTIONS_WRITE : self::INSTRUCTIONS_READ,
         ];
     }
 
@@ -146,15 +147,18 @@ final class McpServer
     private function write_call(mixed $id, string $name, array $args): array
     {
         $now = time();
+        $run = in_array($name, McpRunTools::NAMES, true);
+        $text = $args['message'] ?? $args['prompt'] ?? $args['text'] ?? null;
         $audit = [
             'at' => $now,
             'client' => $this->client,
             'tool' => $name,
-            'target' => (string)$args['target'],
+            'target' => $run ? McpRunTools::audit_target($name, $args) : (string)$args['target'],
             'option' => is_int($args['option'] ?? null) ? $args['option'] : null,
             'label' => is_string($args['expected_label'] ?? null) ? mb_substr($args['expected_label'], 0, 200) : null,
             'answers' => is_array($args['answers'] ?? null) ? count($args['answers']) : null,
-            'text_chars' => is_string($args['message'] ?? $args['text'] ?? null) ? mb_strlen($args['message'] ?? $args['text']) : null,
+            'text_chars' => is_string($text) ? mb_strlen($text) : null,
+            'params' => $run ? McpRunTools::audit_params($args) : null,
             'outcome' => 'rate_limited',
             'detail' => self::RATE_LIMITED,
         ];

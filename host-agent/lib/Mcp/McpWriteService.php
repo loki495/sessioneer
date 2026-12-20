@@ -12,9 +12,10 @@ use HostAgent\Services\TranscriptRedactor;
 use HostAgent\Stores\SidecarStore;
 
 /**
- * The host half of the MCP write tools: one entry point, a hard allowlist of two tools, and every reply passed
+ * The host half of the MCP write tools: one entry point, a hard allowlist of ten tools, and every reply passed
  * through TranscriptRedactor. A message goes out as a stamped peer message from the connector, never as the
- * user's own input, and an answer goes through the same checks as `sessioneer --answer`.
+ * user's own input, and an answer goes through the same checks as `sessioneer --answer`. The eight run tools
+ * (launch, resume, stop, wake, schedule after a reset, rotate, offer a rotation) are McpRunService's.
  *
  * The host gate (`MCP_WRITE_ENABLED=1` in the host agent's environment) is the first check of every call. The host
  * socket is the trust boundary: any same-user process that can reach it can send `mcp_write` when the gate is on.
@@ -23,7 +24,7 @@ use HostAgent\Stores\SidecarStore;
  */
 final class McpWriteService
 {
-    public const TOOLS = ['send_message', 'answer_prompt'];
+    public const TOOLS = ['send_message', 'answer_prompt', 'launch_session', 'resume_session', 'kill_session', 'schedule_wake', 'cancel_wake', 'schedule_reset', 'rotate_session', 'offer_rotation'];
 
     /**
      * @param array<string, mixed> $request
@@ -43,7 +44,12 @@ final class McpWriteService
         }
 
         try {
-            $result = $tool === 'send_message' ? self::send_message($args, self::client($request['client'] ?? null)) : self::answer_prompt($args);
+            $client = McpStamp::client($request['client'] ?? null);
+            $result = match ($tool) {
+                'send_message' => self::send_message($args, $client),
+                'answer_prompt' => self::answer_prompt($args),
+                default => McpRunService::call($tool, $args, $client),
+            };
         } catch (\Throwable $e) {
             error_log('McpWriteService ' . $tool . ': ' . $e::class);
 
@@ -80,13 +86,6 @@ final class McpWriteService
         return false;
     }
 
-    private static function client(mixed $client): string
-    {
-        $clean = is_string($client) ? substr((string)preg_replace('/[^A-Za-z0-9_-]/', '', $client), 0, 8) : '';
-
-        return $clean === '' ? 'unknown' : $clean;
-    }
-
     /**
      * @param array<string, mixed> $args
      * @return array<string, mixed>
@@ -118,9 +117,7 @@ final class McpWriteService
         }
 
         // The real stamp is the leading one; a peer stamp inside the body is a forgery attempt.
-        $message = str_replace('[sessioneer peer:', '[quoted peer:', $message);
-
-        return LaunchService::send(['target' => $name, 'message' => $message, 'external_sender' => 'MCP connector ' . $client]);
+        return LaunchService::send(['target' => $name, 'message' => McpStamp::quote($message), 'external_sender' => McpStamp::label($client)]);
     }
 
     /**
