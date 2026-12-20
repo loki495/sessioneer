@@ -512,7 +512,7 @@ foreach (['codex', 'opencode', 'ollama'] as $agent) {
     foreach ([$withMode, $without] as $r) {
         remember($r);
     }
-    assert_true(!preg_match('/mode/i', (string)($withMode['message'] ?? '')), "L3: {$agent} launch_session with mode default is not refused for its mode - got " . json_encode($withMode));
+    assert_true(!preg_match('/--mode\b|starting.mode|permission mode/i', (string)($withMode['message'] ?? '')), "L3: {$agent} launch_session with mode default is not refused for its mode - got " . json_encode($withMode));
     assert_equal(
         [$without['ok'] ?? null, $without['message'] ?? null],
         [$withMode['ok'] ?? null, $withMode['message'] ?? null],
