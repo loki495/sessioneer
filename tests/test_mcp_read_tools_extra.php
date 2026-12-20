@@ -267,6 +267,40 @@ try {
     git($repo, 'rm', '-q', '--cached', 'ai/later.md');
     assert_equal(['ok' => false, 'message' => 'No such AI doc: later.md'], read_tool('get_ai_doc', ['path' => 'later.md']), 'once untracked it is refused again');
 
+    // Security review L2: the index still says 100644, but the work tree holds a symlink to another file inside the
+    // root. A doc is served only when its realpath is exactly <root>/<path>, so neither swap is listed or readable.
+    echo "AI docs: a tracked regular file swapped for a symlink in the work tree\n";
+    file_put_contents($docs . '/swapped.md', "tracked regular\n");
+    file_put_contents($docs . '/swapped-tracked.md', "tracked regular too\n");
+    git($repo, 'add', 'ai/swapped.md', 'ai/swapped-tracked.md');
+    git($repo, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'swap fixture');
+    unlink($docs . '/swapped.md');
+    symlink('ignored.md', $docs . '/swapped.md');
+    unlink($docs . '/swapped-tracked.md');
+    symlink('skills/nested/deep.md', $docs . '/swapped-tracked.md');
+    $swapModes = [];
+    foreach (explode("\n", git($docs, 'ls-files', '-s', 'swapped.md', 'swapped-tracked.md')) as $line) {
+        if (preg_match('/^(\d{6}) \S+ \d\t(.+)$/', $line, $mm) === 1) {
+            $swapModes[$mm[2]] = $mm[1];
+        }
+    }
+    assert_true(
+        ($swapModes['swapped.md'] ?? '') === '100644' && ($swapModes['swapped-tracked.md'] ?? '') === '100644'
+            && is_link($docs . '/swapped.md') && is_link($docs . '/swapped-tracked.md') && is_file($docs . '/ignored.md'),
+        'precondition: both swapped paths are 100644 in the index and symlinks inside the root in the work tree - got ' . json_encode($swapModes)
+    );
+    $swapPaths = array_column(read_tool('list_ai_docs')['files'] ?? [], 'path');
+    assert_true(!in_array('swapped.md', $swapPaths, true), 'L2: a tracked 100644 path that is now a symlink to an ignored file is not listed');
+    assert_true(!in_array('swapped-tracked.md', $swapPaths, true), 'L2: a tracked 100644 path that is now a symlink to another tracked doc is not listed');
+    assert_true(in_array('skills/nested/deep.md', $swapPaths, true), 'L2: the symlink target that is itself a tracked doc is still listed under its own path');
+    $swapped = read_tool('get_ai_doc', ['path' => 'swapped.md']);
+    assert_equal(['ok' => false, 'message' => 'No such AI doc: swapped.md'], $swapped, 'L2: get_ai_doc refuses the swapped path as no such doc');
+    assert_true(!str_contains((string)json_encode($swapped), 'ignored'), 'L2: and the ignored file\'s content never leaves the host');
+    assert_equal(['ok' => false, 'message' => 'No such AI doc: swapped-tracked.md'], read_tool('get_ai_doc', ['path' => 'swapped-tracked.md']), 'L2: get_ai_doc refuses the path swapped for a symlink to a tracked doc');
+    git($repo, 'rm', '-q', '--cached', 'ai/swapped.md', 'ai/swapped-tracked.md');
+    unlink($docs . '/swapped.md');
+    unlink($docs . '/swapped-tracked.md');
+
     // ---- get_cli_usage ------------------------------------------------------------------------
 
     echo "get_cli_usage\n";
@@ -364,6 +398,30 @@ try {
     assert_true($profileQuota($quota) !== [], 'precondition: the quota action reports per-account readings');
     assert_equal($profileQuota($quota), $profileQuota($usage), 'get_usage carries the quota action\'s per-account readings');
 
+    // Security review M2: token counters are numbers, not secrets. A fixture opencode.db gives the quota reply
+    // its tokens_* integers; they must reach the MCP reply as the same integers, not [redacted].
+    echo "get_usage: token counters come through as numbers\n";
+    $ocDb = $root . '/fixture-opencode.db';
+    $pdo = new PDO('sqlite:' . $ocDb);
+    $pdo->exec('CREATE TABLE session (id TEXT PRIMARY KEY, cost REAL DEFAULT 0, tokens_input INTEGER DEFAULT 0, tokens_output INTEGER DEFAULT 0, tokens_reasoning INTEGER DEFAULT 0, tokens_cache_read INTEGER DEFAULT 0, tokens_cache_write INTEGER DEFAULT 0, time_updated INTEGER NOT NULL DEFAULT 0)');
+    $pdo->exec("INSERT INTO session VALUES ('ses_fixture1', 1.25, 123456, 2345, 345, 45678, 5678, 0)");
+    $pdo = null;
+    $savedOcDb = (string)getenv('OPENCODE_DB_PATH');
+    putenv('OPENCODE_DB_PATH=' . $ocDb);
+    try {
+        $rawQuota = dispatch_action(['action' => 'quota']);
+        $usage = read_tool('get_usage');
+    } finally {
+        putenv('OPENCODE_DB_PATH=' . $savedOcDb);
+    }
+    $rawOc = is_array($rawQuota['agents']['opencode']['quota'] ?? null) ? $rawQuota['agents']['opencode']['quota'] : [];
+    assert_true(($rawOc['tokens_input'] ?? null) === 123456, 'precondition: the quota action reads tokens_input 123456 from the fixture opencode.db - got ' . json_encode($rawOc));
+    $ocUsage = is_array($usage['agents']['opencode']['quota'] ?? null) ? $usage['agents']['opencode']['quota'] : [];
+    foreach (['tokens_input' => 123456, 'tokens_output' => 2345, 'tokens_reasoning' => 345, 'tokens_cache_read' => 45678, 'tokens_cache_write' => 5678] as $key => $value) {
+        assert_equal($value, $ocUsage[$key] ?? null, "M2: get_usage carries opencode {$key} as the integer {$value}");
+    }
+    assert_equal(1.25, $ocUsage['cost'] ?? null, 'M2: and its cost as the float');
+
     // ---- get_next -----------------------------------------------------------------------------
 
     echo "get_next\n";
@@ -403,6 +461,17 @@ try {
         refused(read_tool('get_next', $args), "deny 5: get_next {$label}");
     }
     assert_equal(null, SessionOfferStore::get('flow-mcp', time()), 'no get_next call posted an offer');
+
+    // Security review M2: facts.context_tokens is a count, not a secret; it must reach the MCP reply as the integer.
+    echo "get_next: facts.context_tokens comes through as a number\n";
+    SessionStatusStore::update_status('flow-mcp', ['context_usage' => ['input_tokens' => 123456, 'model' => 'claude-opus-5-5']]);
+    $directFacts = FlowService::next(['session' => 'flow-mcp'], FlowService::live())['facts'] ?? null;
+    if (($directFacts['context_tokens'] ?? null) !== 123456) {
+        assert_true(false, 'precondition: FlowService::next reads context_tokens 123456 for the fixture - got ' . json_encode($directFacts));
+    }
+    $next = read_tool('get_next', ['target' => 'flow-mcp']);
+    assert_equal(123456, $next['facts']['context_tokens'] ?? null, 'M2: get_next carries facts.context_tokens as the integer, not [redacted]');
+    assert_true(is_int($next['facts']['idle_seconds'] ?? null), 'M2: and facts.idle_seconds as an integer - got ' . json_encode($next['facts']['idle_seconds'] ?? null));
 
     // ---- list_wakes ---------------------------------------------------------------------------
 
@@ -481,6 +550,60 @@ try {
     assert_equal([41, 42], array_column(is_array(read_tool('list_wakes', ['target' => 'conv-w1'])['wakes'] ?? null) ? read_tool('list_wakes', ['target' => 'conv-w1'])['wakes'] : [], 'job'), 'a conversation id narrows it too');
     refused(read_tool('list_wakes', ['target' => 'nope']), 'list_wakes of an unknown target');
     refused(read_tool('list_wakes', ['target' => 'a b']), 'list_wakes with a bad target');
+
+    // Security review L1: prompt_preview (whitespace-collapsed, cut at 160 characters) must come from the redacted
+    // prompt, or be absent. Each secret straddles character 160 after a space (the redactor needs a word boundary):
+    // a cut before redaction leaves a fragment too short for the redactor's patterns. Bodies are digits only, so no
+    // digit pair can occur in a redaction marker or in the filler letters.
+    echo "list_wakes: prompt_preview is redacted before the cut\n";
+    $digits = static function (int $n): string {
+        $out = '';
+        for ($i = 0; $i < $n; $i++) {
+            $out .= (string)random_int(0, 9);
+        }
+
+        return $out;
+    };
+    $previewCases = [];
+    // Starts at character 155: a cut keeps `sk-an`, which no pattern matches.
+    $body = $digits(40);
+    $previewCases[47] = ['filler' => str_repeat('P', 154) . ' ', 'secret' => 'sk-ant-api03-' . $body, 'body' => $body];
+    // Starts at character 150: a cut keeps `sk-ant-api`, the sk-ant prefix plus following characters.
+    $body = $digits(40);
+    $previewCases[48] = ['filler' => str_repeat('Q', 149) . ' ', 'secret' => 'sk-ant-api03-' . $body, 'body' => $body];
+    // Starts at character 145: a cut keeps `sk-proj-` plus seven digits, too short for the generic sk- pattern.
+    $body = $digits(40);
+    $previewCases[49] = ['filler' => str_repeat('R', 144) . ' ', 'secret' => 'sk-proj-' . $body, 'body' => $body];
+    foreach ($previewCases as $job => $case) {
+        $rig->add($job, $future($job - 40), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', $case['filler'] . $case['secret'] . ' tail of the prompt')));
+    }
+    $rig->clear_cache();
+    $previewReply = read_tool('list_wakes');
+    $previewByJob = array_column(is_array($previewReply['wakes'] ?? null) ? $previewReply['wakes'] : [], null, 'job');
+    foreach ($previewCases as $job => $case) {
+        assert_true(isset($previewByJob[$job]), "precondition: wake {$job} is listed");
+        $wake = is_array($previewByJob[$job] ?? null) ? $previewByJob[$job] : [];
+        assert_true(!str_contains((string)json_encode($wake), substr($case['secret'], 0, 10)), "L1: wake {$job}: no part of the reply carries the secret's prefix");
+        if (!array_key_exists('prompt_preview', $wake)) {
+            assert_true(true, "L1: wake {$job}: prompt_preview is absent (allowed)");
+            continue;
+        }
+        $preview = $wake['prompt_preview'];
+        $previewText = is_string($preview) ? $preview : '';
+        $core = str_ends_with($previewText, '…') ? mb_substr($previewText, 0, -1) : $previewText;
+        assert_true(is_string($preview), "L1: wake {$job}: prompt_preview is a string when present");
+        assert_true(mb_strlen($core) <= 160, "L1: wake {$job}: prompt_preview is at most 160 characters (plus an optional trailing ellipsis) - got " . mb_strlen($core));
+        assert_true(str_starts_with($previewText, $case['filler']), "L1: wake {$job}: prompt_preview keeps the text before the secret");
+        $tail = substr($previewText, strlen($case['filler']));
+        assert_true(!str_contains($tail, 'sk-'), "L1: wake {$job}: prompt_preview carries no fragment of the secret's prefix - got " . json_encode($tail));
+        $leak = false;
+        for ($i = 0; $i < strlen($case['body']) - 1; $i++) {
+            if (str_contains($tail, substr($case['body'], $i, 2))) {
+                $leak = true;
+            }
+        }
+        assert_true(!$leak, "L1: wake {$job}: prompt_preview carries no part of the key body" . ($leak ? ' - got ' . json_encode($tail) : ''));
+    }
 
     // ---- list_dropped -------------------------------------------------------------------------
 

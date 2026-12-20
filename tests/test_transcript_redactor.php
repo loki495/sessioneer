@@ -112,4 +112,34 @@ assert_equal('ok', $entries['name'], 'other values are kept');
 assert_equal('[redacted]', $entries['nested']['Authorization'], 'nested secret keys are replaced');
 assert_equal(3, $entries['nested']['count'], 'and other nested values are kept');
 
+// Security review M2: a key that names a token redacts a string value only; a counter such as context_tokens is a
+// number and must come through, or every token count in an MCP reply turns into [redacted].
+echo "Token-named keys: only strings are redacted\n";
+$entries = TranscriptRedactor::redact_entries([
+    'facts' => ['context_tokens' => 123456, 'idle_seconds' => 12],
+    'tokens_input' => 42,
+    'tokens_output' => 0,
+    'token_ratio' => 0.75,
+    'max_tokens' => -1,
+    'token_seen' => true,
+    'token_missing' => false,
+    'api_token' => 'abc123',
+    'access_token' => 'xyz789',
+    'session_token' => '123456',
+    'nested' => ['refresh_token' => 'r-value', 'tokens_cached' => 7],
+]);
+assert_equal(123456, $entries['facts']['context_tokens'], 'M2: an int under context_tokens is kept as the int');
+assert_equal(12, $entries['facts']['idle_seconds'], 'M2: its sibling is kept');
+assert_equal(42, $entries['tokens_input'], 'M2: an int under tokens_input is kept');
+assert_equal(0, $entries['tokens_output'], 'M2: a zero under tokens_output is kept');
+assert_equal(0.75, $entries['token_ratio'], 'M2: a float under a token-named key is kept');
+assert_equal(-1, $entries['max_tokens'], 'M2: a negative int under a token-named key is kept');
+assert_equal(true, $entries['token_seen'], 'M2: true under a token-named key is kept');
+assert_equal(false, $entries['token_missing'], 'M2: false under a token-named key is kept');
+assert_equal(7, $entries['nested']['tokens_cached'], 'M2: a nested int under a token-named key is kept');
+assert_equal('[redacted]', $entries['api_token'], 'M2: a string under api_token is still redacted');
+assert_equal('[redacted]', $entries['access_token'], 'M2: a string under access_token is still redacted');
+assert_equal('[redacted]', $entries['session_token'], 'M2: a numeric-looking string under a token key is still redacted (strings are never exempt)');
+assert_equal('[redacted]', $entries['nested']['refresh_token'], 'M2: a nested string under refresh_token is still redacted');
+
 test_exit();
