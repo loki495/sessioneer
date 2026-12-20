@@ -27,6 +27,7 @@ final class McpReadService
     public const TOOLS = ['list_sessions', 'get_session', 'digest', 'quota_resets', 'list_ai_docs', 'get_ai_doc', 'get_cli_usage', 'get_usage', 'get_next', 'list_wakes', 'list_dropped', 'list_peers'];
     public const MAX_HISTORY = 50;
     public const MESSAGE_LIMIT = 600;
+    private const PREVIEW_LIMIT = 160;
 
     /**
      * @param array<string, mixed> $request
@@ -236,7 +237,10 @@ final class McpReadService
         foreach ($reply['wakes'] ?? [] as $i => $wake) {
             if (is_string($wake['prompt'] ?? null)) {
                 // Redacted before the cut so the cut cannot leave the start of a secret behind.
-                $reply['wakes'][$i]['prompt'] = mb_substr(TranscriptRedactor::redact($wake['prompt']), 0, self::MESSAGE_LIMIT);
+                $redacted = TranscriptRedactor::redact($wake['prompt']);
+                $preview = trim((string)preg_replace('/\s+/u', ' ', $redacted));
+                $reply['wakes'][$i]['prompt'] = mb_substr($redacted, 0, self::MESSAGE_LIMIT);
+                $reply['wakes'][$i]['prompt_preview'] = mb_strlen($preview) > self::PREVIEW_LIMIT ? mb_substr($preview, 0, self::PREVIEW_LIMIT) . '…' : $preview;
             }
         }
 

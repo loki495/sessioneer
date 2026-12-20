@@ -74,7 +74,7 @@ final class McpRunService
             'prompt' => McpStamp::stamp($client, (string)$args['prompt']),
             'model' => $args['model'] ?? null,
             'effort' => $args['effort'] ?? null,
-            'starting_mode' => $args['mode'] ?? null,
+            'starting_mode' => ($args['mode'] ?? 'default') === 'default' ? null : $args['mode'],
             'profile' => $args['profile'] ?? null,
             'set_name' => $args['title'] ?? null,
             'task_id' => $args['task_id'] ?? null,
@@ -93,16 +93,10 @@ final class McpRunService
             return self::refuse($bad);
         }
 
-        $workdir = null;
+        $workdir = self::checked_workdir($args, false);
 
-        if (array_key_exists('workdir', $args)) {
-            $dir = McpLaunchRoots::check((string)$args['workdir']);
-
-            if (!$dir['ok']) {
-                return self::refuse($dir['message']);
-            }
-
-            $workdir = $dir['path'];
+        if (is_array($workdir)) {
+            return $workdir;
         }
 
         $holder = SessionControl::resolve((string)$args['conversation_id']);
@@ -190,14 +184,13 @@ final class McpRunService
 
         $workdir = null;
 
-        if (isset($args['workdir'])) {
-            $dir = McpLaunchRoots::check((string)$args['workdir']);
+        // Only a fresh start launches a session; waking a tracked one is not gated.
+        if (!isset($args['wake_target'])) {
+            $workdir = self::checked_workdir($args, true);
 
-            if (!$dir['ok']) {
-                return self::refuse($dir['message']);
+            if (is_array($workdir)) {
+                return $workdir;
             }
-
-            $workdir = $dir['path'];
         }
 
         $agent = (string)$args['agent'];
@@ -243,16 +236,10 @@ final class McpRunService
             return self::refuse($bad);
         }
 
-        $workdir = null;
+        $workdir = self::checked_workdir($args, false);
 
-        if (isset($args['workdir'])) {
-            $dir = McpLaunchRoots::check((string)$args['workdir']);
-
-            if (!$dir['ok']) {
-                return self::refuse($dir['message']);
-            }
-
-            $workdir = $dir['path'];
+        if (is_array($workdir)) {
+            return $workdir;
         }
 
         $name = self::session((string)$args['target']);
@@ -261,12 +248,15 @@ final class McpRunService
             return $name;
         }
 
-        // A handoff or plan builds its own template prompt; only the caller's own text is stamped.
+        // A handoff or plan builds its own template prompt; only the caller's own text is stamped, and the stamp
+        // leads the whole built prompt so no unstamped wrapper text precedes it.
+        $text = isset($args['prompt']);
         return FlowService::rotate(self::compact([
             'session' => $name,
             'handoff_id' => isset($args['handoff_id']) ? (string)$args['handoff_id'] : null,
             'plan_id' => isset($args['plan_id']) ? (string)$args['plan_id'] : null,
-            'prompt' => isset($args['prompt']) ? McpStamp::stamp($client, (string)$args['prompt']) : null,
+            'prompt' => $text ? McpStamp::quote((string)$args['prompt']) : null,
+            'stamp_prefix' => $text ? McpStamp::prefix(McpStamp::label($client)) : null,
             'agent' => $args['agent'] ?? null,
             'model' => $args['model'] ?? null,
             'effort' => $args['effort'] ?? null,
@@ -305,6 +295,28 @@ final class McpRunService
             'plan_id' => isset($args['plan_id']) ? (string)$args['plan_id'] : null,
             'prompt' => isset($args['prompt']) ? McpStamp::stamp($client, (string)$args['prompt']) : null,
         ]), FlowService::live());
+    }
+
+    /**
+     * The launch roots gate shared by every tool that starts a process: refused when no root is configured, and a
+     * given workdir must lie inside one. Null means no workdir, so the session keeps its own cwd.
+     *
+     * @param array<string, mixed> $args
+     * @return string|array{ok: false, message: string}|null the workdir's realpath, the refusal, or null
+     */
+    private static function checked_workdir(array $args, bool $required): string|array|null
+    {
+        if (McpLaunchRoots::roots() === []) {
+            return self::refuse(McpLaunchRoots::NOT_CONFIGURED);
+        }
+
+        if (!isset($args['workdir'])) {
+            return $required ? self::refuse('workdir is required with handoff_id or plan_id') : null;
+        }
+
+        $dir = McpLaunchRoots::check((string)$args['workdir']);
+
+        return $dir['ok'] ? $dir['path'] : self::refuse($dir['message']);
     }
 
     /** @return string|array{ok: false, message: string} the tracked session's name, or the refusal */

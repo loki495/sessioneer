@@ -261,7 +261,7 @@ final class FlowService
      * source is archived only when the receiver has started and the source is idle and claim-free.
      *
      * @param array<string, mixed> $request session; one of handoff_id, plan_id, prompt; optional agent,
-     *     profile, model, effort, workdir, set_name, dry_run
+     *     profile, model, effort, workdir, set_name, dry_run, stamp_prefix (put first in the receiver's prompt)
      * @param array<string, mixed> $deps
      * @param ?array{?string, ?string} $expectedContext
      * @return array<string, mixed>
@@ -277,7 +277,7 @@ final class FlowService
         $old = $known[1];
 
         try {
-            $prompt = self::rotatePrompt($request, $session, $old);
+            $prompt = (is_string($request['stamp_prefix'] ?? null) ? $request['stamp_prefix'] . ' ' : '') . self::rotatePrompt($request, $session, $old);
             $launch = self::receiverRequest($request, $old, $prompt, (string) (SessionStatusStore::read_status($session)['mode'] ?? ''));
         } catch (\InvalidArgumentException $e) {
             return ['ok' => false, 'message' => $e->getMessage()];

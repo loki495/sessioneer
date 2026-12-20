@@ -31,7 +31,7 @@ final class McpStamp
 
     public static function quote(string $text): string
     {
-        return str_replace('[sessioneer peer:', '[quoted peer:', $text);
+        return preg_replace('/\[\s*sessioneer\s+peer\s*:/iu', '[quoted peer:', $text) ?? '';
     }
 
     public static function stamp(string $client, string $text): string

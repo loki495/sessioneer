@@ -114,7 +114,7 @@ final class McpAiDocs
 
             $real = realpath($root . '/' . $m[2]);
 
-            if ($real === false || !str_starts_with($real, $root . '/') || !is_file($real)) {
+            if ($real !== $root . '/' . $m[2] || !is_file($real)) {
                 continue;
             }
 

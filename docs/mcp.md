@@ -106,8 +106,13 @@ text (`prompt`, `message`, `title`) must not be blank or hold control characters
 from whitelisted keys, so `from`, `force`, `as_user`, tool lists, `runtime`, `post`, `dry_run` and the like
 are never forwarded (the web schemas reject them). `launch_session`, `resume_session`,
 `schedule_reset` and `rotate_session` take a `workdir` only inside `MCP_LAUNCH_ROOTS`: an absolute path
-whose realpath is a root or under one; the realpath is what is used. Unset, it answers "Launching
-from MCP is not configured on the host (MCP_LAUNCH_ROOTS)". `kill_session` is never forced, so a working
+whose realpath is a root or under one; the realpath is what is used. With the roots unset or empty,
+`launch_session`, `resume_session`, `rotate_session` and a fresh-start `schedule_reset` (`handoff_id` or
+`plan_id`) answer "Launching from MCP is not configured on the host (MCP_LAUNCH_ROOTS)"; `schedule_reset`
+with only `wake_target` is not gated. `resume_session` and `rotate_session` without a `workdir` keep the
+existing session's own cwd; a fresh-start `schedule_reset` requires a `workdir` under a root. `launch_session`
+with `mode` `default` sets no starting mode. `rotate_session` with a `prompt` puts the MCP stamp first in the
+whole prompt the receiver gets. `kill_session` is never forced, so a working
 or blocked session is refused. `resume_session` with a prompt is refused for a tmux session waiting on a
 prompt. Rotation archives the source session when it is idle and holds no claims.
 
@@ -180,7 +185,7 @@ the first three are all valid; otherwise every MCP and OAuth path is a 404 and n
 | `MCP_RATE_LIMIT` | `60` | `/mcp` requests per rolling minute, 1 to 600. |
 | `MCP_WRITE_ENABLED` | (off) | Must be exactly `1` to offer the write tools and the `sessions:write` scope. The host agent reads its own `MCP_WRITE_ENABLED` from `host-agent/.env` and refuses writes unless it is `1` too. |
 | `MCP_WRITE_RATE_LIMIT` | `10` | Write calls per rolling 10 minutes, 1 to 100. |
-| `MCP_LAUNCH_ROOTS` (host agent) | (none) | Colon-separated absolute directories run tools may use as `workdir`. Set in `host-agent/.env`. |
+| `MCP_LAUNCH_ROOTS` (host agent) | (none) | Colon-separated absolute directories run tools may use as `workdir`. Unset: no MCP launch, resume, rotate or fresh-start `schedule_reset`. Set in `host-agent/.env`. |
 | `MCP_AI_DOCS_ROOT` (host agent) | (none) | A directory in a git work tree; its tracked regular files (at most 262144 bytes, no symlinks or submodules) are what `list_ai_docs` and `get_ai_doc` serve. Set in `host-agent/.env`. |
 | `MCP_STATE_DIR` | `QUICK_PROMPT_STATE_DIR`, else the system temp dir | Where `mcp.sqlite` lives. The container uses the quick prompt state volume. |
 

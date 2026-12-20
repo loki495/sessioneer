@@ -44,7 +44,7 @@ final class TranscriptRedactor
     {
         $result = [];
         foreach ($entries as $key => $value) {
-            if (is_string($key) && is_scalar($value) && $value !== '' && preg_match('/(password|passwd|secret|token|api[_-]?key|access[_-]?key|authorization|_key$)/i', $key) === 1) {
+            if (is_string($key) && is_string($value) && $value !== '' && preg_match('/(password|passwd|secret|token|api[_-]?key|access[_-]?key|authorization|_key$)/i', $key) === 1) {
                 $result[$key] = self::REDACTED;
                 continue;
             }
