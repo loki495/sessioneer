@@ -39,6 +39,14 @@ trait McpResponse
         header('Content-Type: application/json; charset=utf-8');
         $body = $result;
         unset($body['_http'], $body['_headers'], $body['_location'], $body['_view']);
+        // PHP encodes an empty array as [], but a JSON Schema's "properties" must be an object; strict clients drop the whole tool list.
+        if (isset($body['result']['tools']) && is_array($body['result']['tools'])) {
+            foreach ($body['result']['tools'] as $i => $tool) {
+                if (is_array($tool) && ($tool['inputSchema']['properties'] ?? null) === []) {
+                    $body['result']['tools'][$i]['inputSchema']['properties'] = new \stdClass();
+                }
+            }
+        }
         if ($body !== []) {
             echo json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         }
