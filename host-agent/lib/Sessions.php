@@ -920,6 +920,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'mcp_write':
             return \HostAgent\Mcp\McpWriteService::handle($request);
 
+        case 'flow_auto_wake':
+            return \HostAgent\SessionFlow\AutoWake::ensure(is_string($request['session'] ?? null) ? $request['session'] : '');
+
         case 'flow_schedule':
             return \HostAgent\SessionFlow\ResetSchedule::schedule($request);
 

@@ -323,6 +323,7 @@ final class FlowService
             }
             SidecarStore::set_rotation($name, $session, null);
             SidecarStore::set_rotation($session, null, $name);
+            AutoWake::cancel_session($session, 'rotated');
             $archive = self::archive_source($session, $deps);
         } finally {
             if (!$dispatched && $reservation !== null) {
@@ -368,6 +369,7 @@ final class FlowService
         }
         SidecarStore::set_rotation($receiver, $source, null);
         SidecarStore::set_rotation($source, null, $receiver);
+        AutoWake::cancel_session($source, 'replaced');
 
         return ['ok' => true, 'source' => $source, 'receiver' => $receiver] + self::archive_source($source, $deps);
     }

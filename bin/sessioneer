@@ -51,6 +51,7 @@ function usage(): string
       Spawned sessions:  sessioneer --spawned [--json]  |  sessioneer --reap [--json]
       Usage stats:       sessioneer --usage
       Quota resets:      sessioneer --resets [--json]
+      Early reset wake:  sessioneer --auto-wake TARGET [--json]
       Wake at a reset:   sessioneer --schedule-reset AGENT[:PROFILE] --approve (--wake TARGET | --handoff ID | --plan ID) [--workdir DIR] [--json]
       Context state:     sessioneer --next [TARGET | --all] [--intent step-end|wait|done] [--handoff ID | --plan ID] [--post] [--no-gates] [--json]
       Rotate to fresh:   sessioneer --rotate [TARGET] (--handoff ID | --plan ID | --prompt TEXT) [--dry-run] [--json]
@@ -202,6 +203,13 @@ function usage(): string
                         PROFILE may be omitted for an agent with a single profile. Repeating
                         it returns the pending job. Refused when atd is not running. List it
                         with --wake-list, cancel it with --wake-cancel JOB.
+      --auto-wake TARGET
+                        keep one automatic reset wake queued for that session while its
+                        account has a quota window at or above the go limit (80% by default).
+                        The wake targets the latest full window's reset, else the soonest
+                        pressured one, and moves when that changes. Repeating it is safe; with no
+                        pressure nothing is queued. Prints the state (scheduled, existing, moved
+                        or none); exit 1 with the reason on failure.
       --approve         with --schedule-reset: the explicit approval; without it nothing is queued
       --peers           list the other live sessions in this session's git
                         repository: name, status, branch, directory
@@ -446,7 +454,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -521,10 +529,14 @@ if (isset($opts['h']) || isset($opts['help'])) {
     exit(0);
 }
 
+if (!isset($opts['auto-wake']) && in_array('--auto-wake', $argv, true)) {
+    fail('--auto-wake takes one session name or conversation id');
+}
+
 if (isset($opts['task']) || in_array('--task', $argv, true)) {
     $task = $opts['task'] ?? null;
     if (!is_string($task) || !preg_match('/\A[1-9][0-9]{0,9}\z/', $task)) fail('--task must be a Dibs id, digits only');
-    foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'resets', 'child-report'] as $flag) {
+    foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'auto-wake', 'resets', 'child-report'] as $flag) {
         if (isset($opts[$flag])) fail("--task does not apply to --{$flag}");
     }
     foreach (['list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped', 'resume-packet', 'adopt'] as $flag) {
@@ -764,7 +776,7 @@ if ($awayActions !== []) {
 
     foreach (array_keys($opts) as $given) {
         if (!in_array($given, $allowed, true)) {
-            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap', 'whoami', 'wake', 'wait', 'resume', 'waiting-on', 'replaces', 'tag', 'tag-add', 'tag-remove', 'tag-set', 'child-report'], true)
+            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'auto-wake', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap', 'whoami', 'wake', 'wait', 'resume', 'waiting-on', 'replaces', 'tag', 'tag-add', 'tag-remove', 'tag-set', 'child-report'], true)
                 ? "--{$command} cannot be combined with --{$given}"
                 : "--{$given} does not apply to --{$command}");
         }
@@ -906,7 +918,7 @@ if (isset($opts['waiting-on'])) {
 
     foreach (array_keys($opts) as $other) {
         if (!in_array($other, ['waiting-on', 'session', 'json'], true)) {
-            fail(in_array($other, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'set-name', 'spawned', 'reap', 'whoami', 'wake'], true)
+            fail(in_array($other, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'auto-wake', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'set-name', 'spawned', 'reap', 'whoami', 'wake'], true)
                 ? "--waiting-on cannot be combined with --{$other}"
                 : "--{$other} does not apply to --waiting-on");
         }
@@ -1015,6 +1027,45 @@ $flowId = static function (string $name) use ($opts): ?string {
     return $opts[$name];
 };
 
+if (isset($opts['auto-wake'])) {
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, ['auto-wake', 'json'], true)) {
+            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap'], true)
+                ? "--auto-wake cannot be combined with --{$given}"
+                : "--{$given} does not apply to --auto-wake");
+        }
+    }
+
+    $autoTarget = $opts['auto-wake'];
+
+    if (!is_string($autoTarget) || trim($autoTarget) === '' || $prompt !== '') {
+        fail('--auto-wake takes one session name or conversation id and no prompt');
+    }
+
+    $reply = AgentClient::agent_call(['action' => 'flow_auto_wake', 'session' => $autoTarget]);
+
+    if (($reply['ok'] ?? false) !== true) {
+        fail((string)($reply['message'] ?? 'automatic wake failed'));
+    }
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+        exit(0);
+    }
+
+    date_default_timezone_set(\HostAgent\Services\SessionWakeService::system_timezone());
+    $when = isset($reply['at']) ? ' for ' . date('Y-m-d H:i T', (int)$reply['at']) : '';
+    $state = (string)($reply['state'] ?? '');
+    echo match (true) {
+        $state === 'none' => 'No quota pressure; no automatic wake needed',
+        !empty($reply['manual']) => 'A manual reset wake already exists: job ' . (int)$reply['job'] . $when,
+        $state === 'existing' => 'Automatic wake already queued: job ' . (int)$reply['job'] . $when,
+        $state === 'moved' => 'Automatic wake moved: job ' . (int)$reply['job'] . $when,
+        default => 'Automatic wake scheduled: job ' . (int)($reply['job'] ?? 0) . $when,
+    }, "\n";
+    exit(0);
+}
+
 $quotaCommand = isset($opts['resets']) ? 'resets' : (isset($opts['schedule-reset']) ? 'schedule-reset' : null);
 
 if (isset($opts['approve']) && !isset($opts['schedule-reset'])) {
@@ -1031,7 +1082,7 @@ if ($quotaCommand !== null) {
 
     foreach (array_keys($opts) as $given) {
         if (!in_array($given, $allowed, true)) {
-            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap'], true)
+            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'auto-wake', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap'], true)
                 ? "{$flag} cannot be combined with --{$given}"
                 : "--{$given} does not apply to {$flag}");
         }

@@ -158,6 +158,13 @@ class SqliteDb
                 dismissed_at INTEGER,
                 launched_at INTEGER
             );
+            CREATE TABLE IF NOT EXISTS flow_auto_wakes (
+                agent_session_id TEXT PRIMARY KEY,
+                session_name TEXT NOT NULL,
+                job INTEGER NOT NULL,
+                at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS session_seen (
                 conversation_id TEXT PRIMARY KEY,
                 seen_at INTEGER NOT NULL,

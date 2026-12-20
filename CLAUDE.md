@@ -385,6 +385,8 @@ Docker-spawned, makes that impossible by construction — not by convention.
    live `/api/session/active` map for an OpenCode working/idle state, which is
    what makes `--wait` see a turn finish instead of a stale stored idle.
 
+   `flow_auto_wake` (`--auto-wake`, `SessionFlow\AutoWake`) keeps one reset wake per quota-pressured conversation, recorded in `AutoWakeStore` (`flow_auto_wakes`); only recorded jobs are cancelled (turn-end Status, rotation links, `SidecarStore::delete_sidecar`), never manual ones (docs/cli.md, "Automatic reset wakes").
+
    `packages/sessioneer-client` is the PHP side of that same CLI contract: a
    standalone Composer package a Laravel app uses to run one `sessioneer --wait
    --json` turn (argv/stdin, safe option tokens, separate streams, a hard

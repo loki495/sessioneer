@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace HostAgent\Stores;
 
 use HostAgent\Services\Config;
+use HostAgent\SessionFlow\AutoWake;
 
 /**
  * Per-session metadata (workdir, spawned_at, agent_session_id) that
@@ -393,6 +394,10 @@ class SidecarStore
 
         $stmt = $db->prepare('DELETE FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
+
+        if (is_string($conversationId) && $conversationId !== '') {
+            AutoWake::cancel($conversationId, 'session removed');
+        }
     }
 
     /**
