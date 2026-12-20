@@ -427,11 +427,19 @@ try {
     }
     $edge585Secret = 'sk-ant-api03-' . $digitBody;
     $rig->add(45, $future(5), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', str_repeat('F', 584) . ' ' . $edge585Secret . ' tail')));
+    // A generic key starting at character 585: its 15-character leftover after a cut is too short for the
+    // redactor's generic `sk-` pattern, so only redacting before the cut hides it.
+    $projBody = '';
+    for ($i = 0; $i < 32; $i++) {
+        $projBody .= (string)random_int(0, 9);
+    }
+    $projSecret = 'sk-proj-' . $projBody;
+    $rig->add(46, $future(6), WakeRig::body(\HostAgent\Services\SessionWakeService::script('opencode', 'ses_abc', '', '', str_repeat('G', 584) . ' ' . $projSecret . ' tail')));
     $rig->clear_cache();
     $wakes = read_tool('list_wakes');
     assert_equal(true, $wakes['ok'] ?? null, 'success 8: list_wakes answers ok' . (($wakes['ok'] ?? false) === true ? '' : ' - got ' . json_encode($wakes)));
     $byJob = array_column(is_array($wakes['wakes'] ?? null) ? $wakes['wakes'] : [], null, 'job');
-    assert_equal([41, 42, 43, 44, 45], array_keys($byJob), 'every Sessioneer wake is listed');
+    assert_equal([41, 42, 43, 44, 45, 46], array_keys($byJob), 'every Sessioneer wake is listed');
     assert_equal(str_repeat('L', 600), $byJob[41]['prompt'] ?? null, 'list_wakes includes the prompt, cut to 600 characters');
     assert_true(is_string($byJob[42]['prompt'] ?? null) && str_contains($byJob[42]['prompt'], 'key ') && !str_contains($byJob[42]['prompt'], $wakeSecret), 'a wake prompt is redacted');
     assert_true(!str_contains((string)json_encode($wakes), $wakeSecret), 'no secret anywhere in the reply');
@@ -451,6 +459,18 @@ try {
         }
     }
     assert_true(!$bodyLeak, 'and no part of its key body' . ($bodyLeak ? ' - got ' . json_encode($after585) : ''));
+    $proj = (string)($byJob[46]['prompt'] ?? '');
+    assert_true(str_starts_with($proj, str_repeat('G', 584) . ' '), 'the sk-proj edge wake keeps its text before the secret');
+    assert_true(mb_strlen($proj) <= 600, 'the sk-proj edge wake prompt is at most 600 characters');
+    $afterProj = substr($proj, 585);
+    assert_true(!str_contains($afterProj, 'sk-proj'), 'a sk-proj key starting at character 585 leaves no sk-proj fragment (redacted, then cut)' . (str_contains($afterProj, 'sk-proj') ? ' - got ' . json_encode($afterProj) : ''));
+    $projLeak = false;
+    for ($i = 0; $i < strlen($projBody) - 1; $i++) {
+        if (str_contains($afterProj, substr($projBody, $i, 2))) {
+            $projLeak = true;
+        }
+    }
+    assert_true(!$projLeak, 'and no part of the sk-proj key body' . ($projLeak ? ' - got ' . json_encode($afterProj) : ''));
     $noPrompt = read_tool('list_wakes', ['include_prompt' => false]);
     $noPromptByJob = array_column(is_array($noPrompt['wakes'] ?? null) ? $noPrompt['wakes'] : [], null, 'job');
     assert_equal(str_repeat('L', 600), $noPromptByJob[41]['prompt'] ?? null, 'include_prompt false in args is not forwarded: prompts are still returned');
