@@ -106,6 +106,13 @@ final class McpRunService
         }
 
         if ($holder !== null) {
+            // The launch reuses or resumes the holder in its own cwd, so that cwd must pass whatever workdir is given.
+            $own = self::session_workdir([], $holder);
+
+            if (is_array($own)) {
+                return $own;
+            }
+
             $workdir = self::session_workdir($args, $holder);
 
             if (is_array($workdir)) {
