@@ -16,13 +16,16 @@ reaches `HostAgent\Mcp\McpWriteService`, which refuses every tool not on its ten
 hands the eight run tools to `McpRunService`. No model is called,
 and every reply passes through `TranscriptRedactor` before it leaves the host. A value the redactor
 cannot process (a regex error on a very large string) is replaced whole by `[redacted]`.
+It also replaces the user and password of a URL (`scheme://user:pass@host`) and the value of an environment-style
+assignment whose name ends in `PASSWORD`, `PASSWD`, `PWD`, `SECRET`, `TOKEN`, `API_KEY`, `APIKEY` or `_KEY`, with or without
+an underscore before the suffix.
 
 ## Tools
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `list_sessions` | `filter` (one of `working`, `blocked_permission`, `blocked_question`, `quota`, `errored`, `finished`, `unknown`), `since` (unix time) | Tracked sessions with their end state |
-| `get_session` | `target` (session name or conversation id, required), `history` (0 to 50 messages) | One session with its recent transcript |
+| `get_session` | `target` (session name or conversation id, required), `history` (0 to 50 messages) | One tracked session: a fixed set of fields (`McpSessionView`) and its recent transcript. A terminal process that has no tracked session is never returned. In the transcript only message and plan text are kept; a tool call, tool result, image or unknown block is reduced to its `kind` |
 | `digest` | `since` (unix time) | Recent activity across sessions |
 | `quota_resets` | none | When each account quota next resets |
 | `list_ai_docs` | none | The tracked AI workflow docs (`path`, `bytes`) under `MCP_AI_DOCS_ROOT` |

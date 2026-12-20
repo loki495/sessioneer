@@ -52,6 +52,27 @@ assert_equal('APP_SECRET=[redacted]', $redact('APP_SECRET=abc123'), 'a *_SECRET 
 assert_equal('GITHUB_TOKEN=[redacted]', $redact('GITHUB_TOKEN=abc123'), 'a *_TOKEN env value is replaced');
 assert_equal('AWS_KEY=[redacted]', $redact('AWS_KEY=abc123'), 'a *_KEY env value is replaced');
 
+echo "Environment names without an underscore before the suffix, PWD and API_KEY\n";
+assert_equal('MYSQL_PWD=[redacted]', $redact('MYSQL_PWD=hunter2'), 'a *_PWD env value is replaced');
+assert_equal('DBPASSWORD=[redacted]', $redact('DBPASSWORD=hunter2'), 'a PASSWORD suffix without an underscore is replaced');
+assert_equal('APPSECRET=[redacted]', $redact('APPSECRET=hunter2'), 'a SECRET suffix without an underscore is replaced');
+assert_equal('STRIPETOKEN=[redacted]', $redact('STRIPETOKEN=hunter2'), 'a TOKEN suffix without an underscore is replaced');
+assert_equal('DB_PASSWD=[redacted]', $redact('DB_PASSWD=hunter2'), 'a *_PASSWD env value is replaced');
+assert_equal('OPENAI_API_KEY=[redacted]', $redact('OPENAI_API_KEY=hunter2'), 'a *_API_KEY env value is replaced');
+assert_equal('OPENAIAPIKEY=[redacted]', $redact('OPENAIAPIKEY=hunter2'), 'an APIKEY suffix without an underscore is replaced');
+assert_equal('MYSQL_PWD=[redacted] mysql', $redact('MYSQL_PWD=hunter2 mysql'), 'only the value is replaced');
+assert_equal('LANG=en_US.UTF-8', $redact('LANG=en_US.UTF-8'), 'an ordinary env assignment is unchanged');
+assert_equal('HOSTNAME=devbox', $redact('HOSTNAME=devbox'), 'a name that merely contains a suffix letter run is unchanged');
+
+echo "URL userinfo\n";
+assert_equal('https://[redacted]@example.com/path', $redact('https://user:pass@example.com/path'), 'user and password in a URL are replaced');
+assert_equal('postgres://[redacted]@db:5432/app', $redact('postgres://app:s3cret@db:5432/app'), 'userinfo in a database URL is replaced');
+assert_equal('git+ssh://[redacted]@host/repo.git', $redact('git+ssh://deploy:abc@host/repo.git'), 'a scheme with a plus sign is covered');
+assert_equal('https://[redacted]@example.com/', $redact('https://ghp_abcdefghijkl@example.com/'), 'a token-only userinfo is replaced');
+assert_equal('https://example.com/path?next=a@b', $redact('https://example.com/path?next=a@b'), 'an @ after the host is not userinfo');
+assert_equal('mail me at user@example.com', $redact('mail me at user@example.com'), 'a plain email address is unchanged');
+assert_equal('see https://example.com/docs', $redact('see https://example.com/docs'), 'a URL without userinfo is unchanged');
+
 echo "ANSI and unchanged content\n";
 assert_equal('plain red text', $redact("\x1b[31mplain red text\x1b[0m"), 'ANSI escape sequences are stripped');
 $prose = 'I updated the service and the parser handles it.';

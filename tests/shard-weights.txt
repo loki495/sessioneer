@@ -232,3 +232,4 @@ test_mcp_read_tools_extra.php 4
 test_mcp_run_schedule.php 3
 test_mcp_run_server.php 10
 test_mcp_run_service.php 45
+test_mcp_session_view.php 1
