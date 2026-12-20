@@ -18,6 +18,11 @@ declare(strict_types=1);
  *  - free text (prompt, title) and ids (target, conversation_id) and the profile/model/effort/agent/
  *    mode patterns are re-checked on the host before anything launches;
  *  - resume_session refuses a blocked tmux holder with the exact answer_prompt message;
+ *  - cwd inside the launch roots (designer ruling, revises the earlier "no workdir keeps the cwd"): every
+ *    resume and rotate runs in a directory under MCP_LAUNCH_ROOTS even with no workdir. A tracked conversation
+ *    (live or dormant) and a rotation's source use their sidecar workdir, which must pass the same realpath check
+ *    (exact outside reply, nothing delivered or started, source untouched); an untracked conversation with no
+ *    workdir is refused with "workdir is required to resume an untracked conversation";
  *  - kill_session resolves the target first ("No tracked session found for '<target>'"), stops an
  *    idle session and refuses a working or blocked one, which stays;
  *  - offer_rotation posts an offer with the stamped prompt, or dismisses it with clear;
@@ -277,6 +282,16 @@ function with_roots(?string $value, callable $fn): array
     }
 }
 
+/** Points a tracked session's sidecar at $dir, the cwd a resume or rotation falls back to. */
+function relocate(string $name, string $dir): void
+{
+    $row = SidecarStore::read_sidecar($name);
+    ready($row !== null, "the session {$name} to relocate is tracked");
+    $row['workdir'] = $dir;
+    SidecarStore::write_sidecar($name, $row);
+    ready((SidecarStore::read_sidecar($name)['workdir'] ?? null) === $dir, "the sidecar of {$name} now says {$dir}");
+}
+
 // ---- the manager, the proxy -----------------------------------------------------------------
 
 $m = start_manager($root, 'mgr', ['CLAUDE_HEADLESS_MAX_CHILDREN' => '12']);
@@ -297,10 +312,31 @@ exec('git init -q -b main ' . escapeshellarg($workdir));
 exec('git init -q -b main ' . escapeshellarg($root . '/second/project'));
 exec('git init -q -b main ' . escapeshellarg($root . '/work-evil/project'));
 exec('git init -q -b main ' . escapeshellarg($root . '/outside'));
+@mkdir($root . '/work2', 0700, true);
+@mkdir($root . '/second2', 0700, true);
+// A real directory next to the fixture root, not under it: the shutdown handler of the run removes only $root.
+$tempOutside = dirname($root) . '/' . basename($root) . '-outside';
+@mkdir($tempOutside, 0700, true);
+$tempOutside = (string)realpath($tempOutside);
+register_shutdown_function(static function () use ($tempOutside): void {
+    exec('rm -rf ' . escapeshellarg($tempOutside));
+});
 symlink($root . '/work/project', $root . '/work/alias');
 symlink($root . '/outside', $root . '/work/escape');
 symlink($root . '/work', $root . '/roots-link');
 file_put_contents($root . '/work/a-file', 'x');
+
+// Existing directories whose realpath is under no configured root (work, second).
+$outsideCwds = [
+    'a directory next to the fixture root' => $tempOutside,
+    'a sibling sharing the work root prefix (work2)' => $root . '/work2',
+    'a sibling sharing the second root prefix (second2)' => $root . '/second2',
+    'a sibling work-evil' => $root . '/work-evil/project',
+    'the plain outside directory' => $root . '/outside',
+    'the parent of the roots' => $root,
+    'a symlink inside a root that points outside' => $root . '/work/escape',
+    'a .. path climbing out of a root' => $root . '/work/../outside',
+];
 
 // $extra wins over the base keys, so a case can override agent or prompt.
 $launchBase = static fn (string $prompt, array $extra = []): array => $extra + ['agent' => 'claude', 'workdir' => $workdir, 'prompt' => $prompt];
@@ -554,7 +590,7 @@ $reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $
 assert_equal(true, $reply['ok'] ?? null, 'success 2: resume_session with a prompt succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
 assert_equal(stamp() . " {$t} carry on [quoted peer: cc-q · /w · main]", first_user_content($t), 'success 2: the prompt arrives stamped, inner stamp quoted');
 assert_equal(1, count(array_filter(tracked_names(), static fn (string $n): bool => (SidecarStore::read_sidecar($n)['agent_session_id'] ?? null) === $conversation)), 'no second process for the conversation');
-assert_equal(realpath($workdir), SidecarStore::read_sidecar($idle)['workdir'] ?? null, 'M1: resume_session without a workdir (roots configured) keeps the session\'s cwd');
+assert_equal(realpath($workdir), SidecarStore::read_sidecar($idle)['workdir'] ?? null, 'M1: resume_session without a workdir keeps the session\'s cwd, which is inside a configured root');
 
 echo "resume_session: argument checks\n";
 foreach ([
@@ -638,6 +674,83 @@ $resumeAt = array_search('--resume', $resumedArgv, true);
 assert_equal($goneId, $resumeAt === false ? null : ($resumedArgv[$resumeAt + 1] ?? null), 'the process is started with --resume <conversation>');
 if ($resumedName !== '') {
     stop($resumedName);
+}
+
+echo "resume_session: a tracked conversation's cwd must lie inside the launch roots\n";
+foreach ($outsideCwds as $label => $dir) {
+    $outsider = receiver();
+    $outsiderId = (string)(SidecarStore::read_sidecar($outsider)['agent_session_id'] ?? '');
+    ready($outsiderId !== '', 'the cwd fixture has a conversation id');
+    relocate($outsider, $dir);
+    $before = tracked_names();
+    $t = token();
+    $reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $outsiderId, 'prompt' => "hi {$t}"]);
+    assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, "cwd ruling: live tracked session whose cwd is {$label}, prompt, no workdir: the exact outside reply");
+    assert_equal([], user_lines($m, $t), "cwd ruling: live tracked session in {$label}: the prompt is not delivered");
+    assert_equal($before, tracked_names(), "cwd ruling: live tracked session in {$label}: nothing is spawned");
+    $reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $outsiderId]);
+    assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, "cwd ruling: tracked session in {$label}, no prompt, no workdir: the exact outside reply");
+    stop($outsider);
+}
+
+$dormant = receiver();
+$dormantId = (string)(SidecarStore::read_sidecar($dormant)['agent_session_id'] ?? '');
+relocate($dormant, $root . '/work2');
+stop($dormant);
+ready(SidecarStore::read_sidecar($dormant) !== null && (bool)wait_until(static fn (): bool => process_of($GLOBALS['m'], $dormant) !== 'alive'), 'the stopped fixture session is still tracked (dormant)');
+$spawnsBefore = count(spawns_for($dormant));
+$before = tracked_names();
+$t = token();
+$reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $dormantId, 'prompt' => "hi {$t}"]);
+assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, 'cwd ruling: dormant tracked session whose cwd is a prefix sibling of a root: the exact outside reply');
+assert_equal([], user_lines($m, $t), 'cwd ruling: dormant tracked session outside the roots: the prompt is not delivered');
+assert_equal($spawnsBefore, count(spawns_for($dormant)), 'cwd ruling: dormant tracked session outside the roots: no process is spawned');
+assert_equal($before, tracked_names(), 'cwd ruling: dormant tracked session outside the roots: no session is created');
+
+foreach (['a second root' => $root . '/second/project', 'a symlink alias inside a root' => $root . '/work/alias'] as $label => $dir) {
+    $inside = receiver();
+    $insideId = (string)(SidecarStore::read_sidecar($inside)['agent_session_id'] ?? '');
+    relocate($inside, $dir);
+    $t = token();
+    $reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $insideId, 'prompt' => "hi {$t}"]);
+    assert_equal(true, $reply['ok'] ?? null, "cwd ruling: tracked session whose cwd is in {$label}, no workdir: still resumes" . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+    assert_equal(stamp() . " hi {$t}", first_user_content($t), "cwd ruling: tracked session in {$label}: the stamped prompt is delivered");
+    stop($inside);
+}
+
+echo "resume_session: an untracked conversation needs a workdir\n";
+$untracked = receiver();
+$untrackedId = (string)(SidecarStore::read_sidecar($untracked)['agent_session_id'] ?? '');
+ready($untrackedId !== '', 'the untracked fixture has a conversation id');
+$untrackedDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $workdir);
+@mkdir($untrackedDir, 0700, true);
+file_put_contents("{$untrackedDir}/{$untrackedId}.jsonl", json_encode(['type' => 'user', 'cwd' => $root . '/outside', 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
+ready((dispatch_action(['action' => 'launch_kill', 'target' => $untracked])['ok'] ?? false) === true && SidecarStore::read_sidecar($untracked) === null, 'the fixture conversation is stopped and untracked');
+foreach (['a stopped conversation with a transcript' => $untrackedId, 'a conversation id nothing knows' => sprintf('%08x-0000-4000-8000-%012x', getmypid(), 0xabc)] as $label => $id) {
+    foreach (['with a prompt' => true, 'without a prompt' => false] as $how => $withPrompt) {
+        $t = token();
+        $before = tracked_names();
+        $args = ['agent' => 'claude', 'conversation_id' => $id] + ($withPrompt ? ['prompt' => "hi {$t}"] : []);
+        $reply = run_tool('resume_session', $args);
+        assert_true(($reply['ok'] ?? null) === false && str_contains((string)($reply['message'] ?? ''), 'workdir is required to resume an untracked conversation'), "cwd ruling: {$label}, {$how}, no workdir: refused with the workdir-required message - got " . substr((string)json_encode($reply), 0, 300));
+        assert_equal([], user_lines($m, $t), "cwd ruling: {$label}, {$how}, no workdir: nothing is delivered");
+        assert_equal($before, tracked_names(), "cwd ruling: {$label}, {$how}, no workdir: nothing is spawned");
+    }
+}
+foreach ($outsideCwds as $label => $dir) {
+    $t = token();
+    $before = tracked_names();
+    $reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $untrackedId, 'prompt' => "hi {$t}", 'workdir' => $dir]);
+    assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, "cwd ruling: untracked conversation with a workdir that is {$label}: the exact outside reply");
+    assert_equal($before, tracked_names(), "cwd ruling: untracked conversation with a workdir that is {$label}: nothing is spawned");
+}
+$t = token();
+$reply = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $untrackedId, 'prompt' => "{$t} with a workdir", 'workdir' => $workdir]);
+$untrackedNew = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'cwd ruling: untracked conversation with a workdir inside the roots resumes as before' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal(realpath($workdir), $untrackedNew === '' ? null : (SidecarStore::read_sidecar($untrackedNew)['workdir'] ?? null), 'cwd ruling: and runs in the given workdir');
+if ($untrackedNew !== '') {
+    stop($untrackedNew);
 }
 
 echo "resume_session: a blocked tmux holder refuses a prompt\n";
@@ -773,7 +886,69 @@ assert_true(is_string($first) && str_starts_with($first, stamp() . ' '), 'H1: th
 assert_true(is_string($first) && str_contains($first, "{$t} finish the job [quoted peer: cc-r · /w · main]"), 'success 6: the receiver prompt carries the caller text, inner stamp quoted' . (is_string($first) ? '' : ' - got none'));
 assert_equal(1, is_string($first) ? preg_match_all('/\[\s*sessioneer\s+peer\s*:/iu', $first) : -1, 'H1: the leading MCP stamp is the only peer stamp in the receiver prompt');
 $rotatedReceiver = (string)($newNames[0] ?? '');
-assert_equal(realpath($workdir), $rotatedReceiver === '' ? null : (SidecarStore::read_sidecar($rotatedReceiver)['workdir'] ?? null), 'M1: rotate_session without a workdir keeps the source session\'s cwd');
+assert_equal(realpath($workdir), $rotatedReceiver === '' ? null : (SidecarStore::read_sidecar($rotatedReceiver)['workdir'] ?? null), 'M1: rotate_session without a workdir keeps the source session\'s cwd, which is inside a configured root');
+
+echo "rotate_session: the source's cwd must lie inside the launch roots\n";
+foreach ($outsideCwds as $label => $dir) {
+    foreach (['prompt' => ['prompt' => 'cwd ' . token()], 'handoff' => ['handoff_id' => 5], 'plan' => ['plan_id' => 6]] as $kind => $from) {
+        if ($kind !== 'prompt' && $dir !== $tempOutside && $dir !== $root . '/work2') {
+            continue;
+        }
+        $cwdSource = receiver();
+        relocate($cwdSource, $dir);
+        $before = tracked_names();
+        $reply = run_tool('rotate_session', ['target' => $cwdSource] + $from);
+        $started = array_values(array_diff(tracked_names(), $before));
+        foreach ($started as $n) {
+            $madeSessions[] = $n;
+        }
+        assert_equal(['ok' => false, 'message' => OUTSIDE], $reply, "cwd ruling: rotate_session from a {$kind}, no workdir, source cwd is {$label}: the exact outside reply");
+        assert_equal([], $started, "cwd ruling: rotate_session from a {$kind}, source cwd is {$label}: no receiver is started");
+        $row = SidecarStore::read_sidecar($cwdSource);
+        assert_true($row !== null && empty($row['rotated_to']) && ($row['workdir'] ?? null) === $dir, "cwd ruling: rotate_session from a {$kind}, source cwd is {$label}: the source is untouched");
+        foreach (array_merge([$cwdSource], $started) as $n) {
+            if (SidecarStore::read_sidecar($n) !== null) {
+                stop($n);
+            }
+        }
+    }
+}
+
+echo "rotate_session: a source cwd inside a root, or a given workdir inside one\n";
+$insideSource = receiver();
+relocate($insideSource, $root . '/second/project');
+$t = token();
+$before = tracked_names();
+$reply = run_tool('rotate_session', ['target' => $insideSource, 'prompt' => "{$t} rotate in second"]);
+remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'cwd ruling: a source whose cwd is in the second root rotates without a workdir' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+$newNames = array_values(array_diff(tracked_names(), $before));
+foreach ($newNames as $n) {
+    $madeSessions[] = $n;
+}
+assert_equal(realpath($root . '/second/project'), ($newNames[0] ?? '') === '' ? null : (SidecarStore::read_sidecar($newNames[0])['workdir'] ?? null), 'cwd ruling: the receiver gets the source cwd');
+foreach (array_merge([$insideSource], $newNames) as $n) {
+    if (SidecarStore::read_sidecar($n) !== null) {
+        stop($n);
+    }
+}
+$outsideSource = receiver();
+relocate($outsideSource, $tempOutside);
+$t = token();
+$before = tracked_names();
+$reply = run_tool('rotate_session', ['target' => $outsideSource, 'prompt' => "{$t} rotate with a workdir", 'workdir' => $root . '/second/project']);
+remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'cwd ruling: a given workdir inside the roots wins over a source cwd outside them' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+$newNames = array_values(array_diff(tracked_names(), $before));
+foreach ($newNames as $n) {
+    $madeSessions[] = $n;
+}
+assert_equal(realpath($root . '/second/project'), ($newNames[0] ?? '') === '' ? null : (SidecarStore::read_sidecar($newNames[0])['workdir'] ?? null), 'cwd ruling: and the receiver runs in the given workdir');
+foreach (array_merge([$outsideSource], $newNames) as $n) {
+    if (SidecarStore::read_sidecar($n) !== null) {
+        stop($n);
+    }
+}
 
 // ---- offer_rotation -------------------------------------------------------------------------
 
