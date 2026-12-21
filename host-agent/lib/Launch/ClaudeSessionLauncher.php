@@ -209,7 +209,7 @@ class ClaudeSessionLauncher implements SessionLauncher
 
         if ($killed['ok'] === true) {
             // Same as the `kill` action: the session leaves the list at once.
-            SidecarStore::delete_sidecar($tracked);
+            SidecarStore::delete_sidecar($tracked, 'killed');
             SessionStatusStore::delete_status($tracked);
         }
 

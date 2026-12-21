@@ -371,7 +371,7 @@ class SessionLifecycleService
             return ['ok' => false, 'message' => "Failed to kill {$requested}: " . trim($result['stderr'])];
         }
 
-        SidecarStore::delete_sidecar($requested);
+        SidecarStore::delete_sidecar($requested, 'killed');
         PendingToolStore::delete_pending_tool($requested);
         SessionStatusStore::delete_status($requested);
 
@@ -405,7 +405,7 @@ class SessionLifecycleService
             $result = TmuxService::tmux_run(['kill-session', '-t', $session['name']]);
 
             if ($result['exit'] === 0) {
-                SidecarStore::delete_sidecar($session['name']);
+                SidecarStore::delete_sidecar($session['name'], 'reaped (idle)');
                 $killed[] = $session['name'];
             } else {
                 $failed[] = $session['name'];

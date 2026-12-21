@@ -162,7 +162,7 @@ class OpenCodeSessionLauncher implements SessionLauncher
             return ['ok' => false, 'name' => $name, 'message' => (string)($killed['message'] ?? 'Could not stop the session')];
         }
 
-        SidecarStore::delete_sidecar($name);
+        SidecarStore::delete_sidecar($name, 'killed');
         SessionStatusStore::delete_status($name);
 
         return ['ok' => true, 'name' => $name, 'message' => "Session {$name} stopped; its conversation can be resumed"];

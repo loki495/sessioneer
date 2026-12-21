@@ -105,7 +105,7 @@ final class SessionRuntimeSwitchService
 
         // The tmux resume refuses a conversation that still has a headless
         // sidecar, so the old rows must go first.
-        SidecarStore::delete_sidecar($name);
+        SidecarStore::delete_sidecar($name, 'runtime switch');
         SessionStatusStore::delete_status($name);
 
         $resumed = SessionLifecycleService::resume_agent_session($workdir, $agentSessionId, $profile);

@@ -162,7 +162,7 @@ final class QuickPromptService
             error_log('Quick Prompt cleanup failed: ' . $e::class);
             return false;
         }
-        SidecarStore::delete_sidecar($id);
+        SidecarStore::delete_sidecar($id, 'quick prompt disposed');
         SessionStatusStore::delete_status($id);
         return $stopped['ok'] === true;
     }
