@@ -10,6 +10,7 @@ use HostAgent\Services\Config;
 use HostAgent\Services\ProcessRunner;
 use HostAgent\Services\QuotaService;
 use HostAgent\Services\TranscriptRouter;
+use HostAgent\Stores\QuotaSnapshotStore;
 use HostAgent\Stores\SessionOfferStore;
 use HostAgent\Stores\SessionStatusStore;
 use HostAgent\Stores\SidecarStore;
@@ -710,6 +711,10 @@ final class FlowService
             'stored_statuses' => [SessionStatusStore::class, 'read_many'],
             'facts' => static fn (string $session, array $row): ?array => self::storedFacts($session, $row),
             'quota' => static fn (string $key): ?array => self::quotaReading($usage(), $key),
+            'burn' => static function (string $account, array $reading, array $facts, Thresholds $t, int $now): array {
+                QuotaSnapshotStore::record($account, $reading, $now);
+                return BurnRate::estimate(QuotaSnapshotStore::recent($account, $now - $t->get('BURN_HISTORY_SECONDS')), $reading, $t, $now, self::text($facts['source']['model'] ?? null), self::text($facts['source']['effort'] ?? null));
+            },
             'receivers' => self::receivers(),
             'thresholds' => Thresholds::fromFile(Config::session_flow_thresholds_path()),
             'sessions' => static fn (): array => array_column(SidecarStore::list_runtime_sidecars('headless'), 'session_name'),
@@ -913,8 +918,11 @@ final class FlowService
 
         $source = $facts['source']['agent'] . '/' . $facts['source']['profile'];
         $facts['quota'] = $deps['quota']($source);
+        if (isset($deps['burn']) && is_callable($deps['burn']) && is_array($facts['quota'])) {
+            $facts['burn'] = $deps['burn']($source, $facts['quota'], $facts, $t, $now);
+        }
         $decision = FlowDecider::decide($facts, [], $t, $intent, $now);
-        if (in_array($decision['state'], ['ROTATE', 'PARK'], true)) {
+        if (in_array($decision['state'], ['ROTATE', 'PARK'], true) && $deps['receivers'] !== []) {
             $map = [];
             $old = $facts['_sidecar'] ?? SidecarStore::read_sidecar($session) ?? [];
             $mode = (string) (array_key_exists('_mode', $facts) ? $facts['_mode'] : (SessionStatusStore::read_status($session)['mode'] ?? ''));
@@ -995,7 +1003,7 @@ final class FlowService
             '_mode' => $status['mode'] ?? '',
             'context_tokens' => $stored['context_tokens'] ?? null,
             'idle_seconds' => $activity === null ? null : max(0, $now - $activity),
-            'source' => ['agent' => $agent, 'profile' => $profile, 'status' => (string) ($status['status'] ?? 'idle')],
+            'source' => ['agent' => $agent, 'profile' => $profile, 'status' => (string) ($status['status'] ?? 'idle'), 'model' => self::text($status['model'] ?? null) ?? self::text($sidecar['model'] ?? null), 'effort' => self::text($status['effort'] ?? null) ?? self::text($sidecar['effort'] ?? null)],
         ];
     }
 
@@ -1034,7 +1042,7 @@ final class FlowService
 
     /**
      * @param array<string, mixed> $usage QuotaService::get_quota()
-     * @return array{session_pct: ?int, week_pct: ?int, resets_at: ?int, session_resets_at: ?int, week_resets_at: ?int}|null
+     * @return array{captured_at: ?int, session_pct: ?int, week_pct: ?int, resets_at: ?int, session_resets_at: ?int, week_resets_at: ?int}|null
      */
     private static function quotaReading(array $usage, string $key): ?array
     {
@@ -1048,7 +1056,10 @@ final class FlowService
         $worst = ($week['pct'] ?? -1) > ($session['pct'] ?? -1) ? $week : $session;
         $pct = static fn ($w): ?int => is_array($w) && is_int($w['pct'] ?? null) ? $w['pct'] : null;
 
+        $captured = $quota['captured_at'] ?? null;
+        $captured = is_int($captured) ? $captured : (is_string($captured) ? strtotime($captured) : false);
         return [
+            'captured_at' => $captured === false ? null : $captured,
             'session_pct' => $pct($session),
             'week_pct' => $pct($week),
             'resets_at' => is_int($worst['resets_at'] ?? null) ? $worst['resets_at'] : null,

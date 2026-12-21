@@ -236,3 +236,8 @@ test_mcp_session_view.php 1
 test_status_line_sections.php 1
 test_status_line_waiting_items.php 3
 test_format_bypass_log.php 1
+test_quota_snapshot_store.php 1
+test_session_flow_burn_decider.php 1
+test_session_flow_burn_dependencies.php 1
+test_session_flow_burn_rate.php 1
+test_session_flow_burn_service.php 1

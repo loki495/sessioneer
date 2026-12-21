@@ -10,6 +10,13 @@ final class Thresholds
     public const DEFAULT_QUOTA_PARK = 90;
 
     private const DEFAULTS = [
+        'BURN_HEADROOM_MULTIPLIER' => 2,
+        'BURN_PARK_MULTIPLIER' => 1,
+        'BURN_STEP_MINUTES' => 15,
+        'BURN_MIN_SAMPLES' => 3,
+        'BURN_MIN_SPAN_SECONDS' => 120,
+        'BURN_MAX_AGE_SECONDS' => 300,
+        'BURN_HISTORY_SECONDS' => 1800,
         'CTX_GO_MAX' => 150000,
         'QUOTA_GO_MAX' => 80,
         'CTX_ROTATE' => 250000,
@@ -43,13 +50,18 @@ final class Thresholds
             [$key, $raw] = array_map('trim', explode('=', $line, 2)) + [1 => ''];
             if (!isset(self::DEFAULTS[$key])) {
                 $warnings[] = "unknown threshold key $key ignored";
-            } elseif (preg_match('/^\d+$/', $raw) === 1) {
+            } elseif (preg_match('/^\d+$/', $raw) === 1 && (!str_starts_with($key, 'BURN_') || (int) $raw > 0)) {
                 $values[$key] = (int) $raw;
             } else {
                 $warnings[] = "invalid value for $key ('$raw'); using default " . self::DEFAULTS[$key];
             }
         }
 
+        if ($values['BURN_HEADROOM_MULTIPLIER'] <= $values['BURN_PARK_MULTIPLIER']) {
+            $warnings[] = 'inverted burn multipliers; using defaults';
+            $values['BURN_HEADROOM_MULTIPLIER'] = self::DEFAULTS['BURN_HEADROOM_MULTIPLIER'];
+            $values['BURN_PARK_MULTIPLIER'] = self::DEFAULTS['BURN_PARK_MULTIPLIER'];
+        }
         return new self($values, $warnings);
     }
 
