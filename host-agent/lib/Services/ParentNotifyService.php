@@ -366,7 +366,7 @@ class ParentNotifyService
         }
         $lines = array_values(array_filter(preg_split('/\r?\n/', implode("\n", $texts)) ?: [], static fn (string $l): bool => trim($l) !== ''));
         foreach (array_reverse(array_slice($lines, -3)) as $line) {
-            if (preg_match(StatusLine::pattern(), $line) === 1) {
+            if (preg_match(StatusLine::pattern(), trim($line)) === 1) {
                 return trim($line);
             }
         }
