@@ -1,0 +1,199 @@
+<?php
+
+declare(strict_types=1);
+
+namespace HostAgent\Stores;
+
+use HostAgent\Services\Config;
+
+/**
+ * The launch ledger: one row per agent and conversation id, recording which
+ * plan or task a conversation served, where it ran and how it ended. Unlike
+ * the sidecar it outlives kill, archive, reap, prune and a host reboot, so
+ * this class deliberately has no way to delete a row: an ending only marks
+ * the row archived.
+ */
+class LaunchLedgerStore
+{
+    private const TEXT_FIELDS = [
+        'session_name', 'workdir', 'runtime', 'model', 'effort', 'profile',
+        'launcher', 'launcher_id', 'title', 'previous_conversation_id', 'transcript_path',
+    ];
+
+    private const FILTERS = ['agent', 'task_id', 'workdir', 'archived', 'since'];
+
+    private const MAX_LIMIT = 1000;
+
+    private static function db(): \PDO
+    {
+        return SqliteDb::connect(Config::ledger_sqlite_path(), SqliteDb::ledger_schema());
+    }
+
+    /**
+     * Inserts the row or merges into it. A null field never clears a stored
+     * value: callers mirror partial writes (a sidecar written before its
+     * conversation id or model is known) and must not erase what an earlier
+     * write recorded.
+     *
+     * @param array<string, mixed> $fields
+     */
+    public static function upsert(string $agent, string $conversationId, array $fields, ?int $now = null): void
+    {
+        self::require_key($agent, $conversationId);
+        $values = self::encode_fields($fields);
+        $now ??= time();
+
+        $columns = array_keys($values);
+        $insertColumns = array_merge(['agent', 'conversation_id'], $columns, ['first_seen_at', 'last_seen_at']);
+        $placeholders = array_map(static fn (string $c): string => ':' . $c, $insertColumns);
+        $updates = array_map(static fn (string $c): string => "{$c} = COALESCE(excluded.{$c}, {$c})", $columns);
+        $updates[] = 'last_seen_at = excluded.last_seen_at';
+
+        $sql = 'INSERT INTO launch_ledger (' . implode(', ', $insertColumns) . ') VALUES (' . implode(', ', $placeholders) . ')'
+            . ' ON CONFLICT (agent, conversation_id) DO UPDATE SET ' . implode(', ', $updates);
+
+        $params = [':agent' => $agent, ':conversation_id' => $conversationId, ':first_seen_at' => $now, ':last_seen_at' => $now];
+        foreach ($values as $column => $value) {
+            $params[':' . $column] = $value;
+        }
+
+        self::db()->prepare($sql)->execute($params);
+    }
+
+    /** False when the conversation has no row; nothing is created then. */
+    public static function mark_archived(string $agent, string $conversationId, string $reason, ?int $now = null): bool
+    {
+        self::require_key($agent, $conversationId);
+        if (trim($reason) === '') {
+            throw new \InvalidArgumentException('An archive reason is required');
+        }
+
+        $stmt = self::db()->prepare('UPDATE launch_ledger SET archived_at = :at, end_reason = :reason WHERE agent = :agent AND conversation_id = :id');
+        $stmt->execute([':at' => $now ?? time(), ':reason' => $reason, ':agent' => $agent, ':id' => $conversationId]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /** A resumed conversation is live again. False when it has no row. */
+    public static function clear_archived(string $agent, string $conversationId): bool
+    {
+        self::require_key($agent, $conversationId);
+        $stmt = self::db()->prepare('UPDATE launch_ledger SET archived_at = NULL, end_reason = NULL WHERE agent = :agent AND conversation_id = :id');
+        $stmt->execute([':agent' => $agent, ':id' => $conversationId]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /** @return array<string, mixed>|null */
+    public static function read(string $agent, string $conversationId): ?array
+    {
+        $stmt = self::db()->prepare('SELECT * FROM launch_ledger WHERE agent = ? AND conversation_id = ?');
+        $stmt->execute([$agent, $conversationId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) ? self::decode_row($row) : null;
+    }
+
+    /**
+     * Every agent's row for one conversation id.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function find(string $conversationId): array
+    {
+        $stmt = self::db()->prepare('SELECT * FROM launch_ledger WHERE conversation_id = ? ORDER BY agent');
+        $stmt->execute([$conversationId]);
+
+        return array_map(self::decode_row(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
+     * @param array<string, mixed> $filters agent, task_id, workdir, archived, since
+     * @return list<array<string, mixed>>
+     */
+    public static function list(array $filters = [], int $limit = 100): array
+    {
+        $unknown = array_diff(array_keys($filters), self::FILTERS);
+        if ($unknown !== []) {
+            throw new \InvalidArgumentException('Unknown ledger filter: ' . implode(', ', $unknown));
+        }
+
+        $where = [];
+        $params = [];
+        if (isset($filters['agent'])) {
+            $where[] = 'agent = :agent';
+            $params[':agent'] = (string)$filters['agent'];
+        }
+        if (isset($filters['task_id'])) {
+            $where[] = 'task_id = :task_id';
+            $params[':task_id'] = (int)$filters['task_id'];
+        }
+        if (isset($filters['workdir'])) {
+            $where[] = 'workdir = :workdir';
+            $params[':workdir'] = (string)$filters['workdir'];
+        }
+        if (isset($filters['archived'])) {
+            $where[] = $filters['archived'] ? 'archived_at IS NOT NULL' : 'archived_at IS NULL';
+        }
+        if (isset($filters['since'])) {
+            $where[] = 'last_seen_at >= :since';
+            $params[':since'] = (int)$filters['since'];
+        }
+
+        $limit = max(1, min(self::MAX_LIMIT, $limit));
+        $sql = 'SELECT * FROM launch_ledger' . ($where !== [] ? ' WHERE ' . implode(' AND ', $where) : '')
+            . ' ORDER BY last_seen_at DESC, conversation_id ASC LIMIT ' . $limit;
+        $stmt = self::db()->prepare($sql);
+        $stmt->execute($params);
+
+        return array_map(self::decode_row(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    private static function require_key(string $agent, string $conversationId): void
+    {
+        if ($agent === '' || $conversationId === '') {
+            throw new \InvalidArgumentException('A ledger row needs an agent and a conversation id');
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $fields
+     * @return array<string, int|string|null>
+     */
+    private static function encode_fields(array $fields): array
+    {
+        $values = [];
+        foreach ($fields as $key => $value) {
+            if (in_array($key, self::TEXT_FIELDS, true)) {
+                $values[$key] = $value === null ? null : (string)$value;
+            } elseif ($key === 'task_id') {
+                $values[$key] = $value === null ? null : (int)$value;
+            } elseif ($key === 'parent') {
+                $values[$key] = $value === null ? null : json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            } elseif ($key === 'tags') {
+                $values[$key] = $value === null ? null : json_encode(array_values(array_map('strval', (array)$value)), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+            } else {
+                throw new \InvalidArgumentException('Unknown ledger field: ' . $key);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function decode_row(array $row): array
+    {
+        foreach (['task_id', 'first_seen_at', 'last_seen_at', 'archived_at'] as $column) {
+            $row[$column] = $row[$column] !== null ? (int)$row[$column] : null;
+        }
+        $parent = is_string($row['parent']) ? json_decode($row['parent'], true) : null;
+        $row['parent'] = is_array($parent) ? $parent : null;
+        $tags = is_string($row['tags']) ? json_decode($row['tags'], true) : null;
+        $row['tags'] = is_array($tags) ? array_values(array_map('strval', $tags)) : [];
+
+        return $row;
+    }
+}

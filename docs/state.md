@@ -8,6 +8,7 @@ Conversations live in each agent's own transcript files. Sessioneer itself keeps
 | --- | --- | --- | --- |
 | `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_state`, `session_offers`, `quota_snapshots`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends`, `push_alerts`, `push_alert_attempts`, `push_alert_seed` |
 | `push.sqlite` | `host-agent/state/push.sqlite` (`PUSH_SQLITE_FILE` overrides) | persistent (a phone's push subscription must survive a reboot) | `push_subscriptions`, `push_session_state`, `push_quota_state`, `global_state`, `canned_messages`, `canned_seed` |
+| `ledger.sqlite` | `host-agent/state/ledger.sqlite` (`LEDGER_SQLITE_FILE` overrides) | persistent, rows never deleted | `launch_ledger` |
 
 Saved messages and their one-time preset seed marker live in the persistent push database, so edits and deletions survive reboot.
 
@@ -75,6 +76,12 @@ The three `push_alert*` tables belong to the needs-you and problem push pass (`P
 
 - `push_subscriptions`, `push_session_state` (each session's last `idle`/`working`/`blocked` state and since when, for the "finished" notification) and `push_quota_state` (which quota notifications already fired for each bucket).
 - `global_state` - a key/JSON store for single-blob state: `quota_live_state` (the default Claude account) and `quota_live_state:<profile>` (each extra Claude account), `antigravity_quota_live_state`, `away` (the current away: `since`, `until`, `note` and a `snapshot` of every listed session's name, conversation id and Inbox bucket at the start; absent while not away), `away_last` (the newest finished away: the same fields plus `back_at`; replaced by the next one), `push_check_status`, `push_quota_check_status`, `headless_sessions_sync`, `codex_headless_sessions_sync`, `opencode_models`, `claude_models_seen` (the newest raw model id read per Claude family, which labels the model dropdown), and `tui_layout_mismatch`.
+
+## `ledger.sqlite`
+
+**`launch_ledger`** - one row per agent and conversation id: session name, workdir, runtime, model, effort, Claude profile, Dibs task id, launcher and launcher id, parent session (JSON), title, tags (JSON list), the previous conversation id, transcript path, `first_seen_at`, `last_seen_at`, and `archived_at` with `end_reason` once the conversation ends.
+
+`LaunchLedgerStore` is its only writer. An upsert merges: a null field never clears a stored value. Ending a conversation sets `archived_at` and `end_reason`, and resuming it clears them. The store has no delete path, so a row outlives kill, archive, reap and a reboot. The tests keep this file under their throwaway `SIDECAR_DIR`; `tests/run.sh` refuses to run when `LEDGER_SQLITE_FILE` points anywhere else.
 
 ## Who writes the status
 

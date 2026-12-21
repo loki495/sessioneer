@@ -225,6 +225,43 @@ class SqliteDb
             SQL;
     }
 
+    /**
+     * The launch ledger: one row per agent and conversation, kept forever.
+     * Persistent on purpose (host-agent/state/, not the tmpfs sessions db),
+     * so an archived, reaped or rebooted-away session keeps its record.
+     */
+    public static function ledger_schema(): string
+    {
+        return <<<'SQL'
+            CREATE TABLE IF NOT EXISTS launch_ledger (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                session_name TEXT,
+                workdir TEXT,
+                runtime TEXT,
+                model TEXT,
+                effort TEXT,
+                profile TEXT,
+                task_id INTEGER,
+                launcher TEXT,
+                launcher_id TEXT,
+                parent TEXT,
+                title TEXT,
+                tags TEXT,
+                previous_conversation_id TEXT,
+                transcript_path TEXT,
+                first_seen_at INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL,
+                archived_at INTEGER,
+                end_reason TEXT,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            CREATE INDEX IF NOT EXISTS launch_ledger_last_seen ON launch_ledger (last_seen_at);
+            CREATE INDEX IF NOT EXISTS launch_ledger_task ON launch_ledger (task_id);
+            CREATE INDEX IF NOT EXISTS launch_ledger_conversation ON launch_ledger (conversation_id);
+            SQL;
+    }
+
     public static function push_schema(): string
     {
         return <<<'SQL'

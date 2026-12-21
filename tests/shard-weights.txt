@@ -245,3 +245,4 @@ test_session_flow_burn_service.php 1
 test_flow_cutoff_wake.php 1
 test_cutoff_wake_store.php 1
 test_flow_auto_wake_reset.php 1
+test_launch_ledger_store.php 1
