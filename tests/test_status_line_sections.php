@@ -137,4 +137,9 @@ inbox_group('sad paths: empty ## Waiting on', static function (): void {
     assert_equal(SL_PHRASES[4], StatusLine::extract("## Result\nx\n\n## Waiting on\n\n## Status\n" . SL_PHRASES[4] . "\n"), 'an empty section does not hide the status');
 });
 
+inbox_group('the status pattern matches only at the start of a line', static function (): void {
+    assert_equal(1, preg_match(StatusLine::pattern(), 'Waiting on Andres: pick one'), 'a status line matches');
+    assert_equal(0, preg_match(StatusLine::pattern(), 'The report says "Waiting on Andres: x" in prose'), 'prose that quotes a status phrase does not match');
+});
+
 test_exit();

@@ -323,7 +323,7 @@ A started row's button becomes a **Started** chip linking to the new session. Te
 On top of the usual card:
 
 - A project chip and color stripe. An unread card shows a dot before its bold title.
-- One state line: the recorded "now" when set, else the status line, else the usual preview.
+- One state line: the recorded "now" when set, else the status line, else the usual preview. A working session shows the preview (newest agent text) instead, because "now" and the status line are only rewritten when a turn ends and would be stale mid-turn.
 - Fact chips when the session recorded them: `task N` (a link that opens in a new tab when `TASK_URL_TEMPLATE` is set,
   with `{id}` replaced), the last commit's short SHA (its subject is the tooltip) and the last test result.
 - "Since you looked: " followed by the names that changed (goal, status line, now, decisions, commit, tests) when you

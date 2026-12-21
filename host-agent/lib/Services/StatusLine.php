@@ -19,7 +19,7 @@ final class StatusLine
     {
         $parts = array_merge(self::READY_EXACT, self::READY_PREFIXES, [self::WAITING_ANDRES, self::WAITING_OTHER]);
 
-        return '/' . implode('|', array_map(static fn (string $s): string => preg_quote($s, '/'), $parts)) . '/';
+        return '/^(?:' . implode('|', array_map(static fn (string $s): string => preg_quote($s, '/'), $parts)) . ')/';
     }
 
     /** The closing status of a final reply: the "## Status" body of the section format, else the old last-three-lines rule. */

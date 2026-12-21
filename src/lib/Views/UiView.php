@@ -670,7 +670,7 @@ class UiView extends View
             'color' => crc32($key) % 8,
             'unread' => !empty($inbox['unread']),
             'changes' => $changes,
-            'stateLine' => $now !== '' ? $now : ($state !== '' ? $state : null),
+            'stateLine' => self::status_of($s) === 'working' ? null : ($now !== '' ? $now : ($state !== '' ? $state : null)),
             'task' => $task,
             'dibs' => $dibs,
             'taskHref' => $task !== null && $taskUrl !== null ? str_replace('{id}', (string)$task, $taskUrl) : null,

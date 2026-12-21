@@ -95,7 +95,7 @@
     <?php elseif ($ib !== null && $ib['stateLine'] !== null): ?>
       <p class="ui-preview ui-state-line"><?= $this->e($ib['stateLine']) ?></p>
     <?php elseif ($preview !== ''): ?>
-      <p class="ui-preview"><span class="ui-muted"><?= $this->e($previewRole === 'user' ? 'You' : 'Agent') ?>:</span> <?= $this->e($preview) ?></p>
+      <p class="ui-preview<?= $status === 'working' ? ' ui-state-line' : '' ?>"><span class="ui-muted"><?= $this->e($previewRole === 'user' ? 'You' : 'Agent') ?>:</span> <?= $this->e($preview) ?></p>
     <?php endif ?>
 
     <?php if ($ib !== null): ?>
