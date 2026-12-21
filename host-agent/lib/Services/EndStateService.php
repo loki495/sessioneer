@@ -16,7 +16,7 @@ namespace HostAgent\Services;
  */
 final class EndStateService
 {
-    public const QUOTA_PATTERN = '/(?:usage|session|weekly|daily) limit|rate.?limit|quota|limit (?:reached|exceeded)|too many requests|\b429\b/i';
+    public const QUOTA_PATTERN = '/(?:usage|session|weekly|daily) limit|rate.?limit|quota|limit (?:reached|exceeded)|hit your (?:[\w-]+ )?limit|too many requests|\b429\b/i';
 
     /**
      * @param array<string, mixed> $row a `list` row (after the flow overlay, so `quota_exhausted` is present)

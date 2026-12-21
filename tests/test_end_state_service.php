@@ -37,6 +37,9 @@ assert_equal(1800000000, $quota['reset_at'], 'with the stored reset time');
 assert_equal('quota', $state($idle + ['last_turn_error' => 'Claude usage limit reached'])['state'], 'a usage-limit error is quota');
 assert_equal(null, $state($idle + ['last_turn_error' => 'Claude usage limit reached'])['reset_at'], 'with no reset time when none is stored');
 assert_equal('quota', $state($idle + ['last_turn_error' => '429 Too Many Requests'])['state'], 'a 429 is quota');
+assert_equal('quota', $state($idle + ['last_turn_error' => "You've hit your 5-hour limit · resets 1:40pm (America/Los_Angeles)"])['state'], 'a "hit your 5-hour limit" text is quota');
+assert_equal('quota', $state($idle + ['last_turn_error' => "You've hit your limit · resets 11am (America/Los_Angeles)"])['state'], 'a plain "hit your limit" text is quota');
+assert_equal('errored', $state($idle + ['last_turn_error' => 'Fable 5.2 requires usage credits. Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.'])['state'], 'a usage-credits error stays errored');
 
 echo "Errored\n";
 $errored = $state($idle + ['last_turn_error' => 'Process exited with code 1']);

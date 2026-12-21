@@ -24,25 +24,58 @@ final class AutoWake
     public static function ensure(string $session, ?int $now = null): array
     {
         $now ??= time();
-        $name = trim($session) === '' ? null : SessionControl::resolve($session);
+        $found = self::resolve_conversation($session);
 
-        if ($name === null) {
-            return ['ok' => false, 'message' => "Session {$session} not found"];
-        }
-
-        $conversation = (string)(SidecarStore::read_sidecar($name)['agent_session_id'] ?? '');
-
-        if ($conversation === '') {
-            return ['ok' => false, 'message' => "Session {$name} has no conversation yet, so there is nothing to wake"];
+        if (isset($found['error'])) {
+            return $found['error'];
         }
 
         $floor = Thresholds::fromFile(Config::session_flow_thresholds_path())->get('QUOTA_GO_MAX');
-        $reset = ResetSchedule::pressure_reset($name, $floor, $now);
+        $reset = ResetSchedule::pressure_reset($found['name'], $floor, $now);
 
         if ($reset === null) {
             return ['ok' => true, 'state' => 'none'];
         }
 
+        return self::queue_for_reset($found['name'], $found['conversation'], $reset, $now);
+    }
+
+    /**
+     * Same bookkeeping as ensure() for a reset the caller already knows, e.g. one read from a cutoff error.
+     *
+     * @return array{ok:bool, state?:string, message?:string, job?:int, at?:int, manual?:bool}
+     */
+    public static function ensure_for_reset(string $session, int $reset, ?int $now = null): array
+    {
+        $now ??= time();
+        $found = self::resolve_conversation($session);
+
+        return isset($found['error']) ? $found['error'] : self::queue_for_reset($found['name'], $found['conversation'], $reset, $now);
+    }
+
+    /**
+     * @return array{name:string, conversation:string}|array{error:array{ok:bool, message:string}}
+     */
+    private static function resolve_conversation(string $session): array
+    {
+        $name = trim($session) === '' ? null : SessionControl::resolve($session);
+
+        if ($name === null) {
+            return ['error' => ['ok' => false, 'message' => "Session {$session} not found"]];
+        }
+
+        $conversation = (string)(SidecarStore::read_sidecar($name)['agent_session_id'] ?? '');
+
+        if ($conversation === '') {
+            return ['error' => ['ok' => false, 'message' => "Session {$name} has no conversation yet, so there is nothing to wake"]];
+        }
+
+        return ['name' => $name, 'conversation' => $conversation];
+    }
+
+    /** @return array{ok:bool, state?:string, message?:string, job?:int, at?:int, manual?:bool} */
+    private static function queue_for_reset(string $name, string $conversation, int $reset, int $now): array
+    {
         $health = SessionWakeService::atd_health();
 
         if (!$health['ok']) {

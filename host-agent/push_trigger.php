@@ -51,6 +51,7 @@ use HostAgent\Services\InboxService;
 use HostAgent\Services\ParentNotifyService;
 use HostAgent\Services\PushDeliveryService;
 use HostAgent\Services\QuotaService;
+use HostAgent\SessionFlow\CutoffWake;
 
 $sessions = null;
 $annotated = false;
@@ -94,6 +95,20 @@ if (!$listingOk) {
         ParentNotifyService::tick($sessions, ParentNotifyService::live());
     } catch (\Throwable $e) {
         error_log('sessioneer-push-check: parent notice pass crashed - ' . $e->getMessage());
+    }
+}
+
+// Independent of push: a cutoff wake is queued for the session, not sent to a phone. A failed listing skips it for the
+// same reason as the parent notices.
+if (!$listingOk) {
+    error_log('sessioneer-push-check: cutoff wake pass skipped - the tmux listing failed');
+} elseif (CutoffWake::enabled()) {
+    try {
+        $sessions ??= sessioneer_sessions_for_push();
+
+        CutoffWake::tick($sessions, CutoffWake::live());
+    } catch (\Throwable $e) {
+        $crashed('cutoff wake', $e);
     }
 }
 
