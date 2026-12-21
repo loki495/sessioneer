@@ -1297,7 +1297,12 @@ if ($flowCommands !== []) {
         echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
     } elseif ($command === 'next') {
         foreach ($reply['sessions'] ?? [$reply + ['name' => null]] as $row) {
-            echo implode("\t", array_filter([$row['name'], $row['state'], $row['why'], is_array($row['receiver'] ?? null) ? $row['receiver']['key'] : ($row['receiver'] ?? null), $row['prompt_kind'] ?? null], static fn ($v): bool => $v !== null)), "\n";
+            $receiver = $row['receiver'] ?? null;
+            if (is_array($receiver)) {
+                $detail = implode(', ', array_filter([$receiver['model'] ?? null, $receiver['effort'] ?? null], static fn ($v): bool => is_string($v) && $v !== ''));
+                $receiver = $receiver['key'] . ($detail === '' ? '' : " ({$detail})");
+            }
+            echo implode("\t", array_filter([$row['name'], $row['state'], $row['why'], $receiver, $row['prompt_kind'] ?? null], static fn ($v): bool => $v !== null)), "\n";
         }
 
         if (!empty($reply['offer'])) {
