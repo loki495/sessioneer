@@ -133,8 +133,11 @@ final class FlowService
 
         $intent = is_string($request['intent'] ?? null) ? $request['intent'] : null;
         $facts = $session === '' ? null : $deps['facts']($session, []);
-        $decision = self::decide($facts, $intent, $deps, $now, $session);
-        $reply = ['ok' => true] + $decision + [
+        $planId = self::id($request, 'plan_id');
+        [$planBody, $planNote] = $planId === null ? [null, null] : self::planBody($planId, $deps);
+        $limit = $planBody === null ? null : self::agentLimit($planBody);
+        $decision = self::decide($facts, $intent, $deps, $now, $session, $limit);
+        $reply = ['ok' => true, 'auto_continue_agents' => $limit] + $decision + [
             'source' => $facts['source'] ?? null,
             'facts' => ['context_tokens' => $facts['context_tokens'] ?? null, 'idle_seconds' => $facts['idle_seconds'] ?? null],
         ];
@@ -142,9 +145,8 @@ final class FlowService
             $reply += ['prompt' => $prompt, 'prompt_kind' => $kind];
         }
 
-        $planId = self::id($request, 'plan_id');
         $reply += $planId !== null && self::id($request, 'handoff_id') === null
-            ? self::autoContinueSetting($planId, $deps)
+            ? self::autoContinueSetting($planBody, $planNote)
             : ['auto_continue' => null];
         $receiver = $decision['receiver'] ?? null;
         $startable = ($request['post'] ?? null) === true && ($request['no_gates'] ?? null) === true && ($reply['auto_continue'] ?? null) === true
@@ -153,6 +155,10 @@ final class FlowService
             $startable = false;
             $reply['auto_continue_note'] = 'The claims check (SESSIONEER_CLAIMS_CMD) is not configured, so the receiver was not started';
         }
+        if ($startable && ($receiver['auto_start'] ?? false) !== true) {
+            $startable = false;
+            $reply['auto_continue_note'] = ($receiver['tier'] ?? null) === null ? 'The receiver was not started: source tier unknown, ask Andres first' : 'The receiver was not started: frontier needs Andres';
+        }
         if ($startable) {
             $already = (string) (SidecarStore::read_sidecar($session)['rotated_to'] ?? '');
             if ($already !== '') {
@@ -160,7 +166,7 @@ final class FlowService
             }
             [$agent, $profile] = explode('/', $receiver['key'], 2) + [1 => ''];
             try {
-                $started = self::rotate(['session' => $session, 'plan_id' => $planId, 'agent' => $agent, 'profile' => $profile], $deps);
+                $started = self::rotate(['session' => $session, 'plan_id' => $planId, 'agent' => $agent, 'profile' => $profile, 'model' => $receiver['model'], 'effort' => $receiver['effort']], $deps);
             } catch (\Throwable $e) {
                 $started = ['ok' => false, 'message' => get_class($e) . ': ' . $e->getMessage()];
             }
@@ -183,34 +189,81 @@ final class FlowService
     }
 
     /**
-     * Reads the plan's `Auto-continue: on` line through SESSIONEER_PLAN_CMD; null (with a note) when it cannot be read.
+     * Reads the plan body through SESSIONEER_PLAN_CMD once; the body is null (with a note) when it cannot be read.
      *
      * @param array<string, mixed> $deps
-     * @return array<string, mixed>
+     * @return array{0: ?string, 1: ?string} body and note
      */
-    private static function autoContinueSetting(string $planId, array $deps): array
+    private static function planBody(string $planId, array $deps): array
     {
         $command = Config::sessioneer_config('SESSIONEER_PLAN_CMD', '');
         if ($command === '') {
-            return ['auto_continue' => null, 'auto_continue_note' => 'SESSIONEER_PLAN_CMD is not set, so the plan was not read'];
+            return [null, 'SESSIONEER_PLAN_CMD is not set, so the plan was not read'];
         }
         $result = $deps['runner']($command, $planId);
         $body = (string) ($result['stdout'] ?? '');
         if (($result['exit'] ?? 1) !== 0 || trim($body) === '') {
-            return ['auto_continue' => null, 'auto_continue_note' => 'The plan command (SESSIONEER_PLAN_CMD) failed or printed nothing'];
+            return [null, 'The plan command (SESSIONEER_PLAN_CMD) failed or printed nothing'];
         }
 
+        return [$body, null];
+    }
+
+    /**
+     * Reads the plan's `Auto-continue: on` line; null (with a note) when the plan could not be read.
+     *
+     * @return array<string, mixed>
+     */
+    private static function autoContinueSetting(?string $body, ?string $note): array
+    {
+        if ($body === null) {
+            return ['auto_continue' => null, 'auto_continue_note' => (string) $note];
+        }
         $values = [];
-        $fenced = false;
-        foreach (preg_split('/\r?\n/', $body) ?: [] as $line) {
-            if (str_starts_with(ltrim($line), '```')) {
-                $fenced = !$fenced;
-            } elseif (!$fenced && preg_match('/^\s*auto-continue\s*:(.*)$/i', $line, $m) === 1) {
+        foreach (self::unfencedLines($body) as $line) {
+            if (preg_match('/^\s*auto-continue\s*:(.*)$/i', $line, $m) === 1) {
                 $values[] = strtolower(trim($m[1]));
             }
         }
 
         return ['auto_continue' => $values !== [] && array_unique($values) === ['on']];
+    }
+
+    /**
+     * The agents the plan's `Auto-continue agents:` lines allow (several lines intersect); null when it has none.
+     *
+     * @return ?list<string>
+     */
+    private static function agentLimit(string $body): ?array
+    {
+        $limit = null;
+        foreach (self::unfencedLines($body) as $line) {
+            if (preg_match('/^\s*auto-continue\s+agents\s*:(.*)$/i', $line, $m) !== 1) {
+                continue;
+            }
+            $names = array_values(array_intersect(['claude', 'codex'], array_map(static fn (string $n): string => strtolower(trim($n)), explode(',', $m[1]))));
+            $limit = $limit === null ? $names : array_values(array_intersect($limit, $names));
+        }
+
+        return $limit;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function unfencedLines(string $body): array
+    {
+        $lines = [];
+        $fenced = false;
+        foreach (preg_split('/\r?\n/', $body) ?: [] as $line) {
+            if (str_starts_with(ltrim($line), '```')) {
+                $fenced = !$fenced;
+            } elseif (!$fenced) {
+                $lines[] = $line;
+            }
+        }
+
+        return $lines;
     }
 
     /**
@@ -279,7 +332,7 @@ final class FlowService
 
         try {
             $prompt = (is_string($request['stamp_prefix'] ?? null) ? $request['stamp_prefix'] . ' ' : '') . self::rotatePrompt($request, $session, $old);
-            $launch = self::receiverRequest($request, $old, $prompt, (string) (SessionStatusStore::read_status($session)['mode'] ?? ''));
+            $launch = self::receiverRequest($request, $old, $prompt, (string) (SessionStatusStore::read_status($session)['mode'] ?? ''), self::tierData($deps)['tiers']);
         } catch (\InvalidArgumentException $e) {
             return ['ok' => false, 'message' => $e->getMessage()];
         }
@@ -716,6 +769,7 @@ final class FlowService
                 return BurnRate::estimate(QuotaSnapshotStore::recent($account, $now - $t->get('BURN_HISTORY_SECONDS')), $reading, $t, $now, self::text($facts['source']['model'] ?? null), self::text($facts['source']['effort'] ?? null));
             },
             'receivers' => self::receivers(),
+            'tiers' => static fn (): array => ModelTiers::fromFile(Config::sessioneer_config('MODEL_ROUTING_FILE', Config::home_root() . '/dotfiles/ai/skills/orchestrator-worker/model-routing.md')),
             'thresholds' => Thresholds::fromFile(Config::session_flow_thresholds_path()),
             'sessions' => static fn (): array => array_column(SidecarStore::list_runtime_sidecars('headless'), 'session_name'),
             'launch' => static fn (array $request): array => \dispatch_action(['action' => 'launch'] + $request),
@@ -773,9 +827,10 @@ final class FlowService
      * @param array<string, mixed> $request
      * @param array<string, mixed> $old the source sidecar
      * @param string $mode the source's permission mode
+     * @param list<array{name: string, entries: list<array{agent: string, model: string, effort: ?string}>}> $tiers
      * @return array<string, mixed>
      */
-    private static function receiverRequest(array $request, array $old, string $prompt, string $mode): array
+    private static function receiverRequest(array $request, array $old, string $prompt, string $mode, array $tiers = []): array
     {
         $sourceAgent = (string) ($old['agent'] ?? 'claude');
         $agent = self::text($request['agent'] ?? null) ?? $sourceAgent;
@@ -785,7 +840,7 @@ final class FlowService
         $same = $agent === $sourceAgent;
         $model = self::text($request['model'] ?? null);
         $effort = self::text($request['effort'] ?? null);
-        if (!$same && ($model !== null || $effort !== null)) {
+        if (!$same && ($model !== null || $effort !== null) && ($model === null || !ModelTiers::hasEntry($tiers, $agent, $model))) {
             throw new \InvalidArgumentException('A cross-agent rotate cannot reuse the source model or effort; omit them');
         }
         if (!empty($old['no_tools'])) {
@@ -907,9 +962,10 @@ final class FlowService
     /**
      * @param ?array<string, mixed> $facts
      * @param array<string, mixed> $deps
+     * @param ?list<string> $agentLimit agents the plan allows as a receiver; null for no limit
      * @return array<string, mixed>
      */
-    private static function decide(?array $facts, ?string $intent, array $deps, int $now, string $session): array
+    private static function decide(?array $facts, ?string $intent, array $deps, int $now, string $session, ?array $agentLimit = null): array
     {
         $t = $deps['thresholds'];
         if ($facts === null) {
@@ -928,7 +984,7 @@ final class FlowService
             $mode = (string) (array_key_exists('_mode', $facts) ? $facts['_mode'] : (SessionStatusStore::read_status($session)['mode'] ?? ''));
             foreach ($deps['receivers'] as $key) {
                 [$agent] = explode('/', $key, 2);
-                if (!in_array($agent, ['claude', 'codex'], true) || !empty($old['no_tools']) || ($agent !== $facts['source']['agent'] && !ReceiverPicker::crossAgentSafe($old, ['mode' => $mode]))) {
+                if (!in_array($agent, $agentLimit ?? ['claude', 'codex'], true) || !in_array($agent, ['claude', 'codex'], true) || !empty($old['no_tools']) || ($agent !== $facts['source']['agent'] && !ReceiverPicker::crossAgentSafe($old, ['mode' => $mode]))) {
                     continue;
                 }
                 $reading = $key === $source ? null : $deps['quota']($key);
@@ -936,10 +992,21 @@ final class FlowService
                     $map[$key] = $reading;
                 }
             }
-            $decision = FlowDecider::decide($facts, $map, $t, $intent, $now);
+            $tierData = self::tierData($deps);
+            $decision = FlowDecider::decide($facts, $map, $t, $intent, $now, $tierData['tiers']);
+            $decision['warnings'] = array_merge($decision['warnings'], $tierData['warnings']);
         }
 
         return self::withWarnings($decision, $t);
+    }
+
+    /**
+     * @param array<string, mixed> $deps
+     * @return array{tiers: list<array{name: string, entries: list<array{agent: string, model: string, effort: ?string}>}>, warnings: list<string>}
+     */
+    private static function tierData(array $deps): array
+    {
+        return isset($deps['tiers']) && is_callable($deps['tiers']) ? $deps['tiers']() : ['tiers' => [], 'warnings' => []];
     }
 
     /**

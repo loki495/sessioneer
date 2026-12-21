@@ -68,9 +68,10 @@ final class FlowDecider
     /**
      * @param array<string, mixed> $facts
      * @param array<string, array{session_pct: ?int, week_pct: ?int}> $quotaMap
+     * @param list<array{name: string, entries: list<array{agent: string, model: string, effort: ?string}>}> $tiers
      * @return array<string, mixed>
      */
-    public static function decide(array $facts, array $quotaMap, Thresholds $t, ?string $intent, int $now): array
+    public static function decide(array $facts, array $quotaMap, Thresholds $t, ?string $intent, int $now, array $tiers = []): array
     {
         $warnings = [];
         if ($intent !== null && !in_array($intent, self::INTENTS, true)) {
@@ -135,11 +136,15 @@ final class FlowDecider
             $resetAt = is_int($burnReset) ? $burnReset : null;
         }
         $quotaWhy = $burnHigh && !$fixedHigh ? 'account-burn headroom is low' : "quota at $quota%";
-        $receiver = $quotaHigh ? self::receiver($quotaMap, $t->get('QUOTA_GO_MAX')) : null;
+        $source = is_array($facts['source'] ?? null) ? $facts['source'] : [];
+        $tier = $quotaHigh ? ModelTiers::sourceTier($tiers, (string) ($source['agent'] ?? ''), self::text($source['model'] ?? null), self::text($source['effort'] ?? null)) : null;
+        $receiver = !$quotaHigh ? null : ($tier === null
+            ? self::receiver($quotaMap, $t->get('QUOTA_GO_MAX'))
+            : self::sameTierReceiver($tiers, $tier, $quotaMap, $t->get('QUOTA_GO_MAX')));
         $closeCall = $quotaHigh && $resetAt !== null && $resetAt - $now < self::CLOSE_CALL_SECONDS;
 
         if ($quotaHigh && $receiver === null) {
-            return $result('PARK', "$quotaWhy and no receiver has room", 'quota', $closeCall, null, $resetAt);
+            return $result('PARK', $quotaWhy . ($tier === null ? ' and no receiver has room' : ' and no same-tier receiver has room'), 'quota', $closeCall, null, $resetAt);
         }
         if ($intent === 'wait' || ($facts['source']['status'] ?? null) === 'blocked') {
             return $result('WAIT', 'waiting on an answer or an external event');
@@ -170,20 +175,61 @@ final class FlowDecider
 
     /**
      * @param array<string, array{session_pct: ?int, week_pct: ?int}> $quotaMap
-     * @return array{key: string, agent: string, profile: string}|null
+     * @return array{key: string, agent: string, profile: string, model: null, effort: null, tier: null, auto_start: false}|null
      */
     private static function receiver(array $quotaMap, int $max): ?array
     {
         foreach ($quotaMap as $key => $pct) {
-            $s = $pct['session_pct'] ?? null;
-            $w = $pct['week_pct'] ?? null;
-            if (is_int($s) && is_int($w) && $s >= 0 && $w >= 0 && $s <= 100 && $w <= 100 && $s < $max && $w < $max) {
+            if (self::hasRoom($pct, $max)) {
                 [$agent, $profile] = explode('/', (string) $key, 2) + [1 => ''];
 
-                return ['key' => (string) $key, 'agent' => $agent, 'profile' => $profile];
+                return ['key' => (string) $key, 'agent' => $agent, 'profile' => $profile, 'model' => null, 'effort' => null, 'tier' => null, 'auto_start' => false];
             }
         }
 
         return null;
+    }
+
+    /**
+     * @param list<array{name: string, entries: list<array{agent: string, model: string, effort: ?string}>}> $tiers
+     * @param array<string, array{session_pct: ?int, week_pct: ?int}> $quotaMap
+     * @return array{key: string, agent: string, profile: string, model: string, effort: ?string, tier: string, auto_start: bool}|null
+     */
+    private static function sameTierReceiver(array $tiers, string $tier, array $quotaMap, int $max): ?array
+    {
+        foreach ($tiers as $candidate) {
+            if ($candidate['name'] !== $tier) {
+                continue;
+            }
+            foreach ($candidate['entries'] as $entry) {
+                if (!in_array($entry['agent'], ['claude', 'codex'], true)) {
+                    continue;
+                }
+                foreach ($quotaMap as $key => $pct) {
+                    [$agent, $profile] = explode('/', (string) $key, 2) + [1 => ''];
+                    if ($agent === $entry['agent'] && self::hasRoom($pct, $max)) {
+                        return ['key' => (string) $key, 'agent' => $agent, 'profile' => $profile, 'model' => $entry['model'], 'effort' => $entry['effort'], 'tier' => $tier, 'auto_start' => $tier !== 'frontier'];
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array{session_pct: ?int, week_pct: ?int} $pct
+     */
+    private static function hasRoom(array $pct, int $max): bool
+    {
+        $s = $pct['session_pct'] ?? null;
+        $w = $pct['week_pct'] ?? null;
+
+        return is_int($s) && is_int($w) && $s >= 0 && $w >= 0 && $s <= 100 && $w <= 100 && $s < $max && $w < $max;
+    }
+
+    private static function text(mixed $value): ?string
+    {
+        return is_string($value) && $value !== '' ? $value : null;
     }
 }
