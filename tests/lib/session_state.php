@@ -22,6 +22,7 @@ function state_env(string $label): string
         'CACHE_DIR' => $root . '/cache',
         'SESSIONS_SQLITE_FILE' => $root . '/sessions.sqlite',
         'PUSH_SQLITE_FILE' => $root . '/push.sqlite',
+        'LEDGER_SQLITE_FILE' => $root . '/ledger.sqlite',
         'TMUX_SOCKET' => $root . '/tmux/socket',
         'CLAUDE_HEADLESS_SOCKET' => $root . '/no-manager.sock',
         'CODEX_BRIDGE_SOCKET' => $root . '/no-codex.sock',

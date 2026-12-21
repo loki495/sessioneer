@@ -1464,7 +1464,7 @@ function sessioneer_headless_sync(): void
             continue;
         }
         if (!isset($liveIds[$row['session_name']])) {
-            SidecarStore::delete_sidecar($row['session_name']);
+            SidecarStore::delete_sidecar($row['session_name'], 'session gone');
             SessionStatusStore::delete_status($row['session_name']);
         }
     }
@@ -1607,7 +1607,7 @@ function sessioneer_codex_sync(): void
     foreach (SidecarStore::list_runtime_sidecars(RuntimeType::HEADLESS) as $row) {
         if (($row['agent'] ?? null) !== 'codex') continue;
         if (sessioneer_codex_sidecar_is_stale($row, $live, $now)) {
-            SidecarStore::delete_sidecar($row['session_name']);
+            SidecarStore::delete_sidecar($row['session_name'], 'session gone');
             SessionStatusStore::delete_status($row['session_name']);
         }
     }

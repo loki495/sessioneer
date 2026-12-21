@@ -156,6 +156,7 @@ class SidecarStore
      */
     public static function write_sidecar(string $sessionName, array $data): void
     {
+        $previous = self::ledger_identity($sessionName);
         $stmt = self::db()->prepare(
             'INSERT INTO sidecars (session_name, workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile)
              VALUES (:session_name, :workdir, :spawned_at, :agent_session_id, :spawned_by_app, :agent, :runtime, :title, :profile)
@@ -195,14 +196,16 @@ class SidecarStore
             $updateParent->execute([$data['spawned_by'] !== null ? json_encode($data['spawned_by']) : null, $sessionName]);
         }
         if (array_key_exists('task_id', $data)) {
-            self::set_task_id($sessionName, $data['task_id'] !== null ? (int)$data['task_id'] : null);
+            self::db()->prepare('UPDATE sidecars SET task_id = ? WHERE session_name = ?')->execute([$data['task_id'] !== null ? (int)$data['task_id'] : null, $sessionName]);
         }
+        self::mirror_to_ledger($sessionName, $previous);
     }
 
     /** @param list<string> $tags */
     public static function set_tags(string $sessionName, array $tags): void
     {
         self::db()->prepare('UPDATE sidecars SET tags = ? WHERE session_name = ?')->execute([json_encode($tags), $sessionName]);
+        self::mirror_to_ledger($sessionName);
     }
 
     /**
@@ -221,17 +224,20 @@ class SidecarStore
             $result = \HostAgent\Services\TagService::apply(self::decode_tags($row['tags']), $mode, $tags);
             $pdo->prepare('UPDATE sidecars SET tags = ? WHERE session_name = ?')->execute([json_encode($result), $sessionName]);
             $pdo->exec('COMMIT');
-            return $result;
         } catch (\Throwable $e) {
             $pdo->exec('ROLLBACK');
             throw $e;
         }
+        self::mirror_to_ledger($sessionName);
+
+        return $result;
     }
 
     public static function set_task_id(string $sessionName, ?int $taskId): void
     {
         $stmt = self::db()->prepare('UPDATE sidecars SET task_id = ? WHERE session_name = ?');
         $stmt->execute([$taskId, $sessionName]);
+        self::mirror_to_ledger($sessionName);
     }
 
     /** @return array<string, int|null> */
@@ -285,18 +291,21 @@ class SidecarStore
     public static function set_effort(string $sessionName, ?string $effort): void
     {
         self::db()->prepare('UPDATE sidecars SET effort = ? WHERE session_name = ?')->execute([$effort, $sessionName]);
+        self::mirror_to_ledger($sessionName);
     }
 
     /** The model a Claude process is (re)started with; null means the account's default. */
     public static function set_model(string $sessionName, ?string $model): void
     {
         self::db()->prepare('UPDATE sidecars SET model = ? WHERE session_name = ?')->execute([$model, $sessionName]);
+        self::mirror_to_ledger($sessionName);
     }
 
     /** Own columns for the same reason as no_tools: the headless sync that rewrites a sidecar keeps the rotation link. */
     public static function set_rotation(string $sessionName, ?string $from, ?string $to): void
     {
         self::db()->prepare('UPDATE sidecars SET rotated_from = COALESCE(?, rotated_from), rotated_to = COALESCE(?, rotated_to), rotation_closed_at = CASE WHEN ? IS NULL THEN rotation_closed_at END WHERE session_name = ?')->execute([$from, $to, $to, $sessionName]);
+        self::mirror_to_ledger($sessionName);
     }
 
     /** The session that was rotated from $name (its `rotated_from`), or null. */
@@ -331,8 +340,10 @@ class SidecarStore
     {
         $stmt = self::db()->prepare('UPDATE sidecars SET custom_title = :title WHERE session_name = :name');
         $stmt->execute([':title' => $title === '' ? null : $title, ':name' => $sessionName]);
+        $changed = $stmt->rowCount() > 0;
+        self::mirror_to_ledger($sessionName);
 
-        return $stmt->rowCount() > 0;
+        return $changed;
     }
 
     /**
@@ -377,8 +388,13 @@ class SidecarStore
         return $stmt->rowCount() > 0;
     }
 
-    public static function delete_sidecar(string $sessionName): void
+    /**
+     * The ledger row survives: it is mirrored first (so a conversation the
+     * ledger never saw is still recorded) and marked archived with $reason.
+     */
+    public static function delete_sidecar(string $sessionName, string $reason = 'removed'): void
     {
+        self::archive_in_ledger($sessionName, $reason);
         $db = self::db();
         $lookup = $db->prepare('SELECT agent_session_id FROM sidecars WHERE session_name = ?');
         $lookup->execute([$sessionName]);
@@ -410,6 +426,15 @@ class SidecarStore
     {
         $db = self::db();
         $placeholders = implode(',', array_fill(0, count($liveSessionNames), '?'));
+
+        $doomed = $liveSessionNames === []
+            ? "SELECT session_name FROM sidecars WHERE COALESCE(runtime, 'tmux') != 'headless'"
+            : "SELECT session_name FROM sidecars WHERE session_name NOT IN ({$placeholders}) AND COALESCE(runtime, 'tmux') != 'headless'";
+        $select = $db->prepare($doomed);
+        $select->execute($liveSessionNames);
+        foreach ($select->fetchAll(\PDO::FETCH_COLUMN) as $name) {
+            self::archive_in_ledger((string)$name, 'session gone');
+        }
 
         foreach (['sidecars', 'session_status', 'pending_tools'] as $table) {
             // Runtime metadata, not an agent-specific id prefix, is the
@@ -536,6 +561,102 @@ class SidecarStore
     public static function all_names(): array
     {
         return self::db()->query('SELECT session_name FROM sidecars')->fetchAll(\PDO::FETCH_COLUMN);
+    }
+
+    /** @return array{agent:string, conversation_id:string}|null The ledger key of the sidecar's conversation, or null while none is bound. */
+    private static function ledger_identity(string $sessionName): ?array
+    {
+        $stmt = self::db()->prepare('SELECT agent, agent_session_id FROM sidecars WHERE session_name = ?');
+        $stmt->execute([$sessionName]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+
+        return is_array($row) && is_string($row['agent_session_id']) && $row['agent_session_id'] !== ''
+            ? ['agent' => (string)($row['agent'] ?? 'claude'), 'conversation_id' => $row['agent_session_id']]
+            : null;
+    }
+
+    /**
+     * Copies the sidecar into the persistent launch ledger. A ledger failure
+     * must not break the sidecar write that triggered it, so it is logged and
+     * only rethrown in debug (rule 744).
+     *
+     * @param array{agent:string, conversation_id:string}|null $previous the conversation this session held before the write
+     */
+    private static function mirror_to_ledger(string $sessionName, ?array $previous = null): void
+    {
+        try {
+            self::mirror_row($sessionName, $previous);
+        } catch (\Throwable $e) {
+            self::report_ledger_failure($e);
+        }
+    }
+
+    private static function archive_in_ledger(string $sessionName, string $reason): void
+    {
+        try {
+            $identity = self::mirror_row($sessionName, null);
+            if ($identity !== null) {
+                LaunchLedgerStore::mark_archived($identity['agent'], $identity['conversation_id'], $reason);
+            }
+        } catch (\Throwable $e) {
+            self::report_ledger_failure($e);
+        }
+    }
+
+    private static function report_ledger_failure(\Throwable $e): void
+    {
+        error_log('Sessioneer could not update the launch ledger: ' . $e->getMessage());
+        if (Config::debug()) {
+            throw $e;
+        }
+    }
+
+    /**
+     * @param array{agent:string, conversation_id:string}|null $previous
+     * @return array{agent:string, conversation_id:string}|null
+     */
+    private static function mirror_row(string $sessionName, ?array $previous): ?array
+    {
+        $row = self::read_sidecar($sessionName);
+        $conversationId = $row['agent_session_id'] ?? null;
+        if ($row === null || !is_string($conversationId) || $conversationId === '') {
+            return null;
+        }
+
+        $agent = (string)($row['agent'] ?? 'claude');
+        $replaced = $previous !== null && $previous['agent'] === $agent && $previous['conversation_id'] !== $conversationId;
+        $fields = [
+            'session_name' => $sessionName,
+            'workdir' => $row['workdir'],
+            'runtime' => $row['runtime'],
+            'model' => $row['model'] ?? null,
+            'effort' => $row['effort'] ?? null,
+            'profile' => $row['profile'] ?? null,
+            'task_id' => $row['task_id'],
+            'tags' => $row['tags'],
+            'parent' => $row['spawned_by'] ?? null,
+            'title' => self::custom_title_of($sessionName) ?? $row['title'] ?? null,
+        ];
+        if ($replaced) {
+            $fields['previous_conversation_id'] = $previous['conversation_id'];
+        }
+
+        LaunchLedgerStore::upsert($agent, $conversationId, $fields);
+        LaunchLedgerStore::clear_archived($agent, $conversationId);
+        if ($replaced) {
+            LaunchLedgerStore::mark_archived($agent, $previous['conversation_id'], 'conversation replaced');
+        }
+
+        return ['agent' => $agent, 'conversation_id' => $conversationId];
+    }
+
+    private static function custom_title_of(string $sessionName): ?string
+    {
+        $stmt = self::db()->prepare('SELECT custom_title FROM sidecars WHERE session_name = ?');
+        $stmt->execute([$sessionName]);
+        $title = $stmt->fetchColumn();
+
+        return is_string($title) && $title !== '' ? $title : null;
     }
 
     /**

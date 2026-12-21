@@ -246,3 +246,10 @@ test_flow_cutoff_wake.php 1
 test_cutoff_wake_store.php 1
 test_flow_auto_wake_reset.php 1
 test_launch_ledger_store.php 1
+test_launch_ledger_sidecar.php 1
+test_launch_ledger_callers_tmux.php 5
+test_launch_ledger_callers_launchers.php 1
+test_launch_ledger_callers_sync.php 2
+test_launch_ledger_callers_quickprompt.php 1
+test_launch_ledger_callers_headless.php 1
+test_launch_ledger_callers_switch.php 3
