@@ -175,6 +175,15 @@ class SqliteDb
                 at INTEGER NOT NULL,
                 created_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS flow_cutoff_wakes (
+                agent_session_id TEXT PRIMARY KEY,
+                session_name TEXT,
+                cutoff_key TEXT,
+                outcome TEXT,
+                job INTEGER,
+                at INTEGER,
+                decided_at INTEGER
+            );
             CREATE TABLE IF NOT EXISTS session_seen (
                 conversation_id TEXT PRIMARY KEY,
                 seen_at INTEGER NOT NULL,
