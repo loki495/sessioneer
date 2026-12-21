@@ -552,6 +552,15 @@ class Config
     }
 
     /**
+     * The launch ledger (LaunchLedgerStore): persistent like push.sqlite, but
+     * its own file because its rows are never deleted.
+     */
+    public static function ledger_sqlite_path(): string
+    {
+        return self::sessioneer_config('LEDGER_SQLITE_FILE', self::sessioneer_repo_root() . '/host-agent/state/ledger.sqlite');
+    }
+
+    /**
      * OpenCode's own SQLite database - lives at ~/.local/share/opencode/opencode.db
      * by default (see `opencode debug paths`'s `data` entry), WAL mode
      * (PRAGMA journal_mode=wal, concurrent

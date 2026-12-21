@@ -178,6 +178,15 @@ if [ "${CACHE_DIR:-}" = "$REAL_CACHE_DIR" ] || [ -z "${CACHE_DIR:-}" ]; then
     exit 1
 fi
 
+REAL_LEDGER_SQLITE_FILE="$SCRIPT_DIR/../host-agent/state/ledger.sqlite"
+case "${LEDGER_SQLITE_FILE:-}" in
+    "$SIDECAR_DIR"/*) ;;
+    *)
+        echo "REFUSING TO RUN: LEDGER_SQLITE_FILE in tests/.env.testing must lie under SIDECAR_DIR (got '${LEDGER_SQLITE_FILE:-}', real ledger is $REAL_LEDGER_SQLITE_FILE). Aborting before any test writes it." >&2
+        exit 1
+        ;;
+esac
+
 # Explicit --cleanup only, deliberately NOT run automatically before every
 # normal test run: running it unconditionally killed a legitimate, currently-in-use scratch
 # verification server (a manual Playwright-verification harness, same
