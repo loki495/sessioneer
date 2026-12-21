@@ -116,6 +116,16 @@ class SqliteDb
     public static function sessions_schema(): string
     {
         return <<<'SQL'
+            CREATE TABLE IF NOT EXISTS quota_snapshots (
+                account TEXT NOT NULL,
+                captured_at INTEGER NOT NULL,
+                session_pct INTEGER,
+                week_pct INTEGER,
+                session_resets_at INTEGER,
+                week_resets_at INTEGER,
+                PRIMARY KEY (account, captured_at)
+            );
+            CREATE INDEX IF NOT EXISTS quota_snapshots_capture_idx ON quota_snapshots(captured_at);
             CREATE TABLE IF NOT EXISTS sidecars (
                 session_name TEXT PRIMARY KEY,
                 workdir TEXT,
