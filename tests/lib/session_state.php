@@ -23,6 +23,7 @@ function state_env(string $label): string
         'SESSIONS_SQLITE_FILE' => $root . '/sessions.sqlite',
         'PUSH_SQLITE_FILE' => $root . '/push.sqlite',
         'LEDGER_SQLITE_FILE' => $root . '/ledger.sqlite',
+        'HISTORY_SQLITE_FILE' => $root . '/history.sqlite',
         'TMUX_SOCKET' => $root . '/tmux/socket',
         'CLAUDE_HEADLESS_SOCKET' => $root . '/no-manager.sock',
         'CODEX_BRIDGE_SOCKET' => $root . '/no-codex.sock',

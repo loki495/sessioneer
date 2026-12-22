@@ -561,6 +561,35 @@ class Config
     }
 
     /**
+     * Imported transcript history (HostAgent\History): persistent, and a file
+     * of its own so retention can prune history without touching the ledger.
+     */
+    public static function history_sqlite_path(): string
+    {
+        return self::sessioneer_config('HISTORY_SQLITE_FILE', self::sessioneer_repo_root() . '/host-agent/state/history.sqlite');
+    }
+
+    /** Characters of a tool call or tool output kept in history; the rest is cut. */
+    public static function history_tool_output_max_chars(): int
+    {
+        return self::int_config_at_least('HISTORY_TOOL_OUTPUT_MAX_CHARS', 4000, 200);
+    }
+
+    /** New transcript bytes one import pass reads from one file before leaving the rest for the next pass. */
+    public static function history_import_max_bytes(): int
+    {
+        return self::int_config_at_least('HISTORY_IMPORT_MAX_BYTES', 8388608, 4096);
+    }
+
+    private static function int_config_at_least(string $key, int $default, int $minimum): int
+    {
+        $value = trim(self::sessioneer_config($key, (string)$default));
+        if (preg_match('/^\d+$/', $value) !== 1) return $default;
+        $int = (int)$value;
+        return $int >= $minimum ? $int : $default;
+    }
+
+    /**
      * OpenCode's own SQLite database - lives at ~/.local/share/opencode/opencode.db
      * by default (see `opencode debug paths`'s `data` entry), WAL mode
      * (PRAGMA journal_mode=wal, concurrent
