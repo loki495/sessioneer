@@ -312,6 +312,18 @@ class SqliteDb
                 value TEXT NOT NULL,
                 at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ledger_results (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                final_message TEXT,
+                commits TEXT NOT NULL,
+                prs TEXT NOT NULL,
+                tests TEXT NOT NULL,
+                dibs TEXT NOT NULL,
+                source_entries INTEGER NOT NULL,
+                extracted_at INTEGER NOT NULL,
+                PRIMARY KEY (agent, conversation_id)
+            );
             CREATE INDEX IF NOT EXISTS ledger_events_conversation ON ledger_events (agent, conversation_id, id);
             CREATE INDEX IF NOT EXISTS launch_ledger_last_seen ON launch_ledger (last_seen_at);
             CREATE INDEX IF NOT EXISTS launch_ledger_task ON launch_ledger (task_id);

@@ -159,6 +159,11 @@ each account's effective `cleanupPeriodDays` (managed settings, then the account
 than the margin. Project and local settings are not read. `install.sh` installs the
 timer without enabling it; see docs/state.md, "Transcript snapshots".
 
+The launch ledger also keeps what each conversation produced, taken from its imported
+history: the final reply, commits, pull request URLs, test outcomes and the Dibs
+comments, completions and releases it wrote. `sessioneer --ledger TARGET` prints them
+under `Results:`; see docs/state.md, `ledger_results`.
+
 ### Launch from the command line
 
 `bin/sessioneer` starts a headless Claude (or, with `--agent codex`, Codex, or

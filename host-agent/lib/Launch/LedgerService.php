@@ -115,6 +115,7 @@ class LedgerService
             'ok' => true,
             'row' => $row,
             'events' => LaunchLedgerStore::events((string)$row['agent'], (string)$row['conversation_id'], $eventsLimit),
+            'results' => LaunchLedgerStore::results((string)$row['agent'], (string)$row['conversation_id']),
         ];
     }
 
@@ -184,6 +185,7 @@ class LedgerService
             'tags' => $row['tags'],
             'ledger' => $row,
             'ledger_events' => LaunchLedgerStore::events((string)$row['agent'], (string)$row['conversation_id'], self::DEFAULT_EVENTS),
+            'ledger_results' => LaunchLedgerStore::results((string)$row['agent'], (string)$row['conversation_id']),
             'record' => [],
         ];
     }

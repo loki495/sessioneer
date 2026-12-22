@@ -70,6 +70,12 @@ final class HistoryImportJob
                         continue;
                     }
                     $summary['imported'] += $result['imported'];
+                    try {
+                        ResultsExtractor::refresh_if_needed((string)$row['agent'], (string)$row['conversation_id'], $result['imported']);
+                    } catch (\Throwable $e) {
+                        $summary['errors'][$key] = $e->getMessage();
+                        error_log(self::LOG_PREFIX . $key . ' results: ' . $e->getMessage());
+                    }
                     if ($result['more']) {
                         $withMore[$key] = true;
                         $next[] = $row;

@@ -365,32 +365,14 @@ class SessionStateService
     private static function tool_fields(string $id, array $calls, mixed $cwd): array
     {
         $fields = [];
+        $scan = self::scan_calls($calls);
 
-        foreach ($calls as $call) {
-            $segments = self::shell_segments($call['command']);
-            $onlyAnd = !array_filter($segments, static fn (array $segment): bool => trim($segment['masked']) === '' || ($segment['after'] !== '' && $segment['after'] !== '&&'));
-            foreach ($segments as $segment) {
-                if (preg_match(self::COMMIT_COMMAND, $segment['masked']) === 1) {
-                    if (preg_match_all(self::COMMIT_OUTPUT, $call['output'], $m, PREG_SET_ORDER) > 0) {
-                        $last = $m[count($m) - 1];
-                        $fields['last_commit'] = ['sha' => $last[1], 'subject' => trim($last[2])];
-                    } elseif ($call['ok'] !== false && preg_match_all(self::RTK_COMMIT_OUTPUT, $call['output'], $m) > 0) {
-                        $sha = $m[1][count($m[1]) - 1];
-                        if (($fields['last_commit']['sha'] ?? null) !== $sha) {
-                            $fields['last_commit'] = ['sha' => $sha, 'subject' => null];
-                        }
-                    }
-                }
+        if ($scan['commits'] !== []) {
+            $fields['last_commit'] = $scan['commits'][count($scan['commits']) - 1];
+        }
 
-                // Only the final simple command controls the observed status. A
-                // failed && chain may have stopped before it reached the test.
-                if ($call['ok'] !== null && (count($segments) === 1 || ($call['ok'] && $onlyAnd))
-                    && ($call['ok'] || count($segments) === 1)
-                    && preg_match(self::TEST_COMMAND, $segment['masked'], $m, PREG_OFFSET_CAPTURE) === 1) {
-                    $offset = $m['invocation'][1];
-                    $fields['last_test'] = ['command' => substr(trim(substr($segment['original'], $offset)), 0, self::MAX_COMMAND), 'ok' => $call['ok']];
-                }
-            }
+        if ($scan['tests'] !== []) {
+            $fields['last_test'] = $scan['tests'][count($scan['tests']) - 1];
         }
 
         if (isset($fields['last_commit']) && $fields['last_commit']['subject'] === null) {
@@ -400,6 +382,50 @@ class SessionStateService
         }
 
         return $fields;
+    }
+
+    /**
+     * Every commit and recognised test run in a list of finished shell calls,
+     * in call order. A commit's subject is null when only the sha was printed.
+     * A call of unknown outcome counts as a test run (ok null) only with
+     * $keepUnknown, and only when the test is the whole command.
+     *
+     * @param list<array{command: string, output: string, ok: ?bool}> $calls oldest first; ok is null when unknown
+     * @return array{commits: list<array{sha: string, subject: ?string}>, tests: list<array{command: string, ok: ?bool}>}
+     */
+    public static function scan_calls(array $calls, bool $keepUnknown = false): array
+    {
+        $commits = [];
+        $tests = [];
+
+        foreach ($calls as $call) {
+            $segments = self::shell_segments($call['command']);
+            $onlyAnd = !array_filter($segments, static fn (array $segment): bool => trim($segment['masked']) === '' || ($segment['after'] !== '' && $segment['after'] !== '&&'));
+            foreach ($segments as $segment) {
+                if (preg_match(self::COMMIT_COMMAND, $segment['masked']) === 1) {
+                    if (preg_match_all(self::COMMIT_OUTPUT, $call['output'], $m, PREG_SET_ORDER) > 0) {
+                        $last = $m[count($m) - 1];
+                        $commits[] = ['sha' => $last[1], 'subject' => trim($last[2])];
+                    } elseif ($call['ok'] !== false && preg_match_all(self::RTK_COMMIT_OUTPUT, $call['output'], $m) > 0) {
+                        $sha = $m[1][count($m[1]) - 1];
+                        if (($commits[count($commits) - 1]['sha'] ?? null) !== $sha) {
+                            $commits[] = ['sha' => $sha, 'subject' => null];
+                        }
+                    }
+                }
+
+                // Only the final simple command controls the observed status. A
+                // failed && chain may have stopped before it reached the test.
+                if (($call['ok'] !== null || ($keepUnknown && count($segments) === 1)) && (count($segments) === 1 || ($call['ok'] && $onlyAnd))
+                    && ($call['ok'] || count($segments) === 1)
+                    && preg_match(self::TEST_COMMAND, $segment['masked'], $m, PREG_OFFSET_CAPTURE) === 1) {
+                    $offset = $m['invocation'][1];
+                    $tests[] = ['command' => substr(trim(substr($segment['original'], $offset)), 0, self::MAX_COMMAND), 'ok' => $call['ok']];
+                }
+            }
+        }
+
+        return ['commits' => $commits, 'tests' => $tests];
     }
 
     /**
