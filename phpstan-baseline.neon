@@ -73,12 +73,6 @@ parameters:
 			path: host-agent/lib/Services/BareProcessService.php
 
 		-
-			message: '#^Method HostAgent\\Services\\HookService\:\:app_hooks_status\(\) has parameter \$settings with no value type specified in iterable type array\.$#'
-			identifier: missingType.iterableValue
-			count: 1
-			path: host-agent/lib/Services/HookService.php
-
-		-
 			message: '#^Call to function is_string\(\) with string will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 1

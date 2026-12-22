@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /**
  * Exercises HookService::check_session_hook()/HookService::install_session_hook() (the
- * ~/.claude/settings.json read-modify-write logic covering all five hooks
+ * ~/.claude/settings.json read-modify-write logic covering all seven hooks
  * this app installs) and the actual host-agent/hooks/session_start.php,
  * pre_tool_use.php, permission_request.php, user_prompt_submit.php, and
  * stop.php scripts Claude Code invokes - both against isolated fixture
@@ -108,7 +108,7 @@ try {
     file_put_contents($settingsPath, json_encode($onlySessionStart, JSON_PRETTY_PRINT));
 
     $partialCheck = HookService::check_session_hook();
-    assert_equal(false, $partialCheck['installed'], 'check_session_hook: installed=false when only one of the five hooks is present');
+    assert_equal(false, $partialCheck['installed'], 'check_session_hook: installed=false when only one of the seven hooks is present');
 
     HookService::install_session_hook();
     $decoded = json_decode((string)file_get_contents($settingsPath), true);
@@ -186,6 +186,100 @@ try {
     $installMalformed = HookService::install_session_hook();
     assert_equal(false, $installMalformed['ok'], 'install_session_hook: refuses to touch a malformed settings.json');
     assert_equal('{not valid json', file_get_contents($settingsPath), 'install_session_hook: leaves a malformed settings.json byte-for-byte untouched');
+
+    unlink($settingsPath);
+
+    // --- SessionEnd / PreCompact (history lifecycle markers) and the timeout carried by SessionEnd, PreCompact and Stop ---
+
+    $repoRoot = dirname(__DIR__);
+    $endCmd = 'php ' . $repoRoot . '/host-agent/hooks/session_end.php';
+    $compactCmd = 'php ' . $repoRoot . '/host-agent/hooks/pre_compact.php';
+    $entry = static fn (string $cmd, ?int $timeout = null): array => ['matcher' => '*', 'hooks' => [['type' => 'command', 'command' => $cmd] + ($timeout !== null ? ['timeout' => $timeout] : [])]];
+    $oldFive = static fn (): array => ['hooks' => [
+        'SessionStart' => [$entry(Config::session_start_hook_command())],
+        'PreToolUse' => [$entry(Config::pre_tool_use_hook_command())],
+        'PermissionRequest' => [$entry(Config::permission_request_hook_command())],
+        'UserPromptSubmit' => [$entry(Config::user_prompt_submit_hook_command())],
+        'Stop' => [$entry(Config::stop_hook_command())],
+    ]];
+
+    assert_equal(true, method_exists(Config::class, 'session_end_hook_command') && Config::session_end_hook_command() === $endCmd, 'session_end_hook_command: php <repo>/host-agent/hooks/session_end.php');
+    assert_equal(true, method_exists(Config::class, 'pre_compact_hook_command') && Config::pre_compact_hook_command() === $compactCmd, 'pre_compact_hook_command: php <repo>/host-agent/hooks/pre_compact.php');
+    assert_true(is_file($repoRoot . '/host-agent/hooks/session_end.php') && is_file($repoRoot . '/host-agent/hooks/pre_compact.php'), 'the SessionEnd and PreCompact hook scripts exist');
+
+    $unrelated = static fn (string $event): array => ['hooks' => [$event => [['matcher' => '*', 'hooks' => [['type' => 'command', 'command' => 'something-unrelated.sh']]]]]];
+    $ours = static fn (string $event, string $cmd, string $matcher = '*'): array => ['hooks' => [$event => [['matcher' => $matcher, 'hooks' => [['type' => 'command', 'command' => $cmd]]]]]];
+    foreach ([['session_end_hook_present', 'SessionEnd', $endCmd, $compactCmd], ['pre_compact_hook_present', 'PreCompact', $compactCmd, $endCmd]] as [$method, $event, $cmd, $otherCmd]) {
+        $present = static fn (array $settings): mixed => method_exists(HookService::class, $method) ? HookService::$method($settings) : '<missing>';
+        assert_equal(false, $present([]), "{$method}: false on empty settings");
+        assert_equal(false, $present($unrelated($event)), "{$method}: false for an unrelated {$event} hook");
+        assert_equal(true, $present($ours($event, $cmd)), "{$method}: true when our command is present");
+        assert_equal(true, $present($ours($event, $cmd, 'Bash')), "{$method}: true under any matcher");
+        assert_equal(false, $present($ours($event, $otherCmd)), "{$method}: the sibling hook's command does not count");
+        assert_equal(false, $present($ours($event === 'SessionEnd' ? 'PreCompact' : 'SessionEnd', $cmd)), "{$method}: our command under the wrong event does not count");
+    }
+
+    $status = HookService::app_hooks_status([]);
+    $events = array_map(static fn (array $h): string => $h['event'], $status);
+    sort($events);
+    assert_equal(['PermissionRequest', 'PreCompact', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit'], $events, 'app_hooks_status: seven entries, now including SessionEnd and PreCompact');
+    $byEvent = array_column($status, null, 'event');
+    assert_equal($endCmd, $byEvent['SessionEnd']['command'] ?? null, 'app_hooks_status: SessionEnd command');
+    assert_equal($compactCmd, $byEvent['PreCompact']['command'] ?? null, 'app_hooks_status: PreCompact command');
+    assert_equal([false], array_values(array_unique(array_column($status, 'present'))), 'app_hooks_status: nothing present in empty settings');
+    $statusFive = array_column(HookService::app_hooks_status($oldFive()), 'present', 'event');
+    assert_equal(['SessionStart' => true, 'PreToolUse' => true, 'PermissionRequest' => true, 'UserPromptSubmit' => true, 'Stop' => true, 'SessionEnd' => false, 'PreCompact' => false], $statusFive, 'app_hooks_status: the five old hooks present, the two new ones missing');
+
+    // fresh install
+    assert_equal(true, HookService::install_session_hook()['installed'], 'install_session_hook: installs on a fresh machine');
+    $decoded = json_decode((string)file_get_contents($settingsPath), true);
+    foreach (['SessionEnd', 'PreCompact'] as $event) {
+        assert_equal(1, count($decoded['hooks'][$event] ?? []), "install_session_hook: one {$event} entry");
+        assert_equal('*', $decoded['hooks'][$event][0]['matcher'] ?? null, "install_session_hook: {$event} matcher is *");
+    }
+    foreach (['SessionEnd' => $endCmd, 'PreCompact' => $compactCmd, 'Stop' => Config::stop_hook_command()] as $event => $cmd) {
+        assert_equal(['type' => 'command', 'command' => $cmd, 'timeout' => 10], $decoded['hooks'][$event][0]['hooks'][0] ?? null, "install_session_hook: {$event} carries timeout 10 next to type and command");
+    }
+    foreach (['SessionStart', 'PreToolUse', 'PermissionRequest', 'UserPromptSubmit'] as $event) {
+        assert_equal(false, array_key_exists('timeout', $decoded['hooks'][$event][0]['hooks'][0] ?? ['timeout' => 1]), "install_session_hook: {$event} has no timeout key");
+    }
+    assert_equal(true, HookService::check_session_hook()['installed'], 'check_session_hook: installed after a full install');
+
+    // idempotent
+    $before = (string)file_get_contents($settingsPath);
+    HookService::install_session_hook();
+    assert_equal($before, (string)file_get_contents($settingsPath), 'install_session_hook: a second call changes nothing');
+
+    // the five old hooks only: the check fails and install adds just the two new ones, leaving the old entries untouched
+    file_put_contents($settingsPath, json_encode($oldFive(), JSON_PRETTY_PRINT));
+    assert_equal(false, HookService::check_session_hook()['installed'], 'check_session_hook: installed=false while SessionEnd and PreCompact are missing');
+    HookService::install_session_hook();
+    $decoded = json_decode((string)file_get_contents($settingsPath), true);
+    assert_equal($oldFive()['hooks'], array_diff_key($decoded['hooks'] ?? [], ['SessionEnd' => 1, 'PreCompact' => 1]), 'install_session_hook: the five pre-existing entries are untouched (our old Stop entry gets no timeout added)');
+    assert_equal(['type' => 'command', 'command' => $endCmd, 'timeout' => 10], $decoded['hooks']['SessionEnd'][0]['hooks'][0] ?? null, 'install_session_hook: adds SessionEnd with timeout 10');
+    assert_equal(['type' => 'command', 'command' => $compactCmd, 'timeout' => 10], $decoded['hooks']['PreCompact'][0]['hooks'][0] ?? null, 'install_session_hook: adds PreCompact with timeout 10');
+    assert_equal(true, HookService::check_session_hook()['installed'], 'check_session_hook: installed once both are added');
+
+    // either new hook missing alone fails the check, and install adds only that one
+    foreach (['SessionEnd', 'PreCompact'] as $missingEvent) {
+        $settings = $oldFive();
+        $settings['hooks']['SessionEnd'] = [$entry($endCmd, 10)];
+        $settings['hooks']['PreCompact'] = [$entry($compactCmd, 10)];
+        unset($settings['hooks'][$missingEvent]);
+        file_put_contents($settingsPath, json_encode($settings, JSON_PRETTY_PRINT));
+        assert_equal(false, HookService::check_session_hook()['installed'], "check_session_hook: installed=false while only {$missingEvent} is missing");
+        HookService::install_session_hook();
+        $decoded = json_decode((string)file_get_contents($settingsPath), true);
+        assert_equal([1, 1], [count($decoded['hooks']['SessionEnd'] ?? []), count($decoded['hooks']['PreCompact'] ?? [])], "install_session_hook: tops up {$missingEvent} without duplicating the other");
+        assert_equal(true, HookService::check_session_hook()['installed'], "check_session_hook: installed after topping up {$missingEvent}");
+    }
+
+    // a user's own SessionEnd hook is kept, ours is appended after it
+    file_put_contents($settingsPath, json_encode(['hooks' => ['SessionEnd' => [['matcher' => '*', 'hooks' => [['type' => 'command', 'command' => 'notify-send bye', 'timeout' => 3]]]]]], JSON_PRETTY_PRINT));
+    HookService::install_session_hook();
+    $decoded = json_decode((string)file_get_contents($settingsPath), true);
+    assert_equal(['type' => 'command', 'command' => 'notify-send bye', 'timeout' => 3], $decoded['hooks']['SessionEnd'][0]['hooks'][0] ?? null, 'install_session_hook: a user SessionEnd hook is untouched');
+    assert_equal($endCmd, $decoded['hooks']['SessionEnd'][1]['hooks'][0]['command'] ?? null, 'install_session_hook: our SessionEnd entry is appended after it');
 
     unlink($settingsPath);
 

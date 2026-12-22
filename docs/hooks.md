@@ -47,9 +47,19 @@ All three are now fed by hook sequence:
 
 Together, these three hooks own the full `blocked` / `working` / `idle` state machine without any pane scraping. If Claude Code's rendered state glyph ever changes, nothing breaks — Sessioneer uses the hooks, not the glyphs.
 
+## Stop / SessionEnd / PreCompact: History Lifecycle Markers
+
+Transcript history is captured by tailing transcripts in the background ([state](state.md#historysqlite)), not by per-event hooks. Three hooks only mark moments when an immediate import and a transcript snapshot are worth having: `Stop` (a turn ended), `SessionEnd` (the session is closing) and `PreCompact` (detail is about to be summarized away).
+
+- `host-agent/hooks/session_end.php` and `host-agent/hooks/pre_compact.php` do nothing else; `host-agent/hooks/stop.php` does it last, after its status and session-record writes.
+- Each calls `HostAgent\History\LifecycleMarker::trigger()`: for a payload `session_id` that is a UUID, in a session carrying `SESSIONEER_SELF` or `SESSIONEER_SESSION_NAME`, it runs `systemctl --user start --no-block sessioneer-history-hook@<conversation id>.service` (`SYSTEMCTL_BIN` overrides the binary) and waits at most 2 seconds, killing it after that. It never throws: a failure is logged with the prefix `sessioneer-history-hook: ` and the hook still writes nothing to stdout and exits 0.
+- The work runs in that unit, not in the hook, for two reasons. The hook runs in Claude's environment, which lacks `host-agent/.env` (the history and snapshot paths); the unit loads it. And the unit runs outside the session's process tree, so the session exiting after `SessionEnd` cannot cut the import short. A start of an instance already running is a no-op.
+- The unit runs `host-agent/history_hook_import.php <conversation id>` (`LifecycleMarker::run()`): it finds the transcript in any configured Claude account, imports it round after round until done or `HISTORY_IMPORT_BUDGET_SECONDS` has passed, then snapshots it (`TranscriptSnapshots::snapshot()`). A failing import still gets its snapshot and the reverse; with `SESSIONEER_DEBUG=1` the run then fails.
+- `install.sh` installs `sessioneer-history-hook@.service` but never starts or enables it. Until the unit is installed, `systemctl start` fails and the hooks do nothing beyond logging that.
+
 ## Hook Installation and Scope
 
-The dashboard's **Install hooks** action merges Sessioneer's five entries into each configured Claude account's `settings.json` (`~/.claude/settings.json` for the default account), leaving every other entry alone and refusing to overwrite malformed JSON. The health box shows, per account, which of the five are present.
+The dashboard's **Install hooks** action merges Sessioneer's seven entries into each configured Claude account's `settings.json` (`~/.claude/settings.json` for the default account), leaving every other entry alone and refusing to overwrite malformed JSON. The `Stop`, `SessionEnd` and `PreCompact` entries it adds carry `"timeout": 10`; an entry already present is never rewritten, so a `Stop` entry installed earlier keeps no timeout. The health box shows, per account, which of the seven are present.
 
 Status writes require `SESSIONEER_SESSION_NAME`; the separate Stop session record requires `SESSIONEER_SELF`, which tracked tmux and headless sessions carry. A plain `claude` session started by hand without either variable is a no-op.
 

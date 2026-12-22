@@ -771,6 +771,31 @@ class Config
     }
 
     /**
+     * Same convention as session_start_hook_command(), for the SessionEnd
+     * lifecycle marker (host-agent/hooks/session_end.php, see
+     * HostAgent\History\LifecycleMarker).
+     */
+    public static function session_end_hook_command(): string
+    {
+        return 'php ' . self::sessioneer_repo_root() . '/host-agent/hooks/session_end.php';
+    }
+
+    /**
+     * Same convention as session_start_hook_command(), for the PreCompact
+     * lifecycle marker (host-agent/hooks/pre_compact.php).
+     */
+    public static function pre_compact_hook_command(): string
+    {
+        return 'php ' . self::sessioneer_repo_root() . '/host-agent/hooks/pre_compact.php';
+    }
+
+    /** The systemctl the lifecycle hooks start their import unit with; the tests point it at a fake. */
+    public static function systemctl_bin(): string
+    {
+        return self::sessioneer_config('SYSTEMCTL_BIN', 'systemctl');
+    }
+
+    /**
      * Antigravity's real hooks config file: the
      * SHARED global location (confirmed via the CLI's own embedded
      * changelog: a past bug wrote to the wrong, non-shared path and was

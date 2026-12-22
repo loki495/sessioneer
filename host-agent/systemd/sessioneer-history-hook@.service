@@ -1,0 +1,9 @@
+[Unit]
+Description=Sessioneer history import and transcript snapshot of one Claude conversation (%i), started by its lifecycle hooks
+
+[Service]
+Type=oneshot
+# Optional (leading "-" = don't fail if missing). See host-agent/.env.example.
+EnvironmentFile=-@REPO_ROOT@/host-agent/.env
+ExecStart=@PHP_BIN@ @REPO_ROOT@/host-agent/history_hook_import.php %i
+TimeoutStartSec=300
