@@ -927,3 +927,29 @@ assert_true(is_array($res3) && ($res3['imported'] ?? -1) === 0, 'import_all acce
 if ($errors !== []) {
     chmod($errors[0], 0600);
 }
+
+echo "6b: secrets in pretty-printed JSON output, escaped JSON in a string input and a structured env list\n";
+new_root('redaction-6b');
+$R6 = uuid(61);
+$r6path = place($R6, (string) file_get_contents(__DIR__ . '/fixtures/claude_history_redaction_6b.jsonl'));
+$r6 = imp($r6path);
+assert_true(!isset($r6['<error>']) && ($r6['imported'] ?? 0) >= 3, 'the redaction fixture imports');
+$r6secrets = ['Zq7mW2xR8v', 'Hj4nB6tY1u', 'Wp3kL9sD2f'];
+$r6entries = rows($R6);
+assert_true(count($r6entries) >= 3, 'the redaction fixture produced entries');
+$r6all = '';
+foreach ($r6entries as $e) {
+    $r6all .= (string) ($e['text'] ?? '') . "\n" . (string) ($e['tool_input'] ?? '') . "\n";
+}
+$r6pdo = db();
+$r6kinds = array_map(static fn (array $e): mixed => $e['kind'] ?? null, $r6entries);
+assert_true(in_array('tool_output', $r6kinds, true) && in_array('tool_call', $r6kinds, true), 'the fixture yields tool_call and tool_output entries');
+$r6fts = $r6pdo->prepare('SELECT COUNT(*) FROM history_fts WHERE history_fts MATCH ?');
+foreach ($r6secrets as $secret) {
+    assert_true(!str_contains($r6all, $secret), "6b '{$secret}' is in no entry text or tool input");
+    assert_true(!str_contains(db_bytes(), $secret), "6b '{$secret}' is not in the database file");
+    $r6fts->execute([$secret]);
+    assert_equal(0, (int) $r6fts->fetchColumn(), "6b FTS has no match for '{$secret}'");
+}
+assert_true(str_contains($r6all, '[redacted]'), '6b a redaction marker is stored');
+assert_true(str_contains($r6all, 'LOG_LEVEL') && str_contains($r6all, 'debug'), '6b an ordinary env entry keeps its value');
