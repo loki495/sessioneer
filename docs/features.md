@@ -149,6 +149,16 @@ The push-check timer lists headless Claude sessions through the same code path
 as the dashboard, so a headless session waiting on a prompt notifies with the
 prompt itself.
 
+Claude Code deletes its own transcripts once they are older than
+`cleanupPeriodDays` (default 30). The daily `sessioneer-history-snapshot` timer
+copies every transcript within `HISTORY_SNAPSHOT_MARGIN_DAYS` (default 7) of that
+age into `HISTORY_SNAPSHOT_DIR`, one owner-only copy per content hash, and drops a
+copy once a newer one of the same conversation contains it. The health box shows
+each account's effective `cleanupPeriodDays` (managed settings, then the account's
+`settings.json`, else 30) and turns red for an invalid value or a period no longer
+than the margin. Project and local settings are not read. `install.sh` installs the
+timer without enabling it; see docs/state.md, "Transcript snapshots".
+
 ### Launch from the command line
 
 `bin/sessioneer` starts a headless Claude (or, with `--agent codex`, Codex, or

@@ -156,6 +156,17 @@ echo "History import timer units installed but NOT enabled - to start importing"
 echo "transcripts into history.sqlite, run:"
 echo "  systemctl --user enable --now sessioneer-history-import.timer"
 
+# History snapshots: copies Claude transcripts nearing cleanupPeriodDays once a day.
+# Installed but never enabled here, same as the import timer (docs/state.md).
+render_unit sessioneer-history-snapshot.service
+cp "$SCRIPT_DIR/systemd/sessioneer-history-snapshot.timer" "$UNIT_DIR/sessioneer-history-snapshot.timer"
+systemctl --user daemon-reload
+
+echo
+echo "History snapshot timer units installed but NOT enabled - to copy Claude"
+echo "transcripts before cleanupPeriodDays deletes them, run:"
+echo "  systemctl --user enable --now sessioneer-history-snapshot.timer"
+
 # OpenCode headless server: unlike the two timers above, this one IS
 # enabled/started here - it's a live long-running daemon with no
 # un-configured no-op state (a missing OPENCODE_BIN either fails the

@@ -109,6 +109,16 @@ The file is kept owner-only (0600) on every open and uses `secure_delete`, so pr
 
 The tests keep this file under their throwaway `SIDECAR_DIR`; `tests/run.sh` refuses to run when `HISTORY_SQLITE_FILE` points anywhere else.
 
+## Transcript snapshots
+
+Byte-for-byte copies of Claude Code transcripts, taken before the CLI's own `cleanupPeriodDays` cleanup can delete them. They live beside `history.sqlite` in `host-agent/state/snapshots` (`HISTORY_SNAPSHOT_DIR` overrides), laid out as `<agent>/<conversation id>/<sha256>.jsonl`: directories 0700, files 0600, each named after the sha256 of exactly the bytes it holds. `HostAgent\History\TranscriptSnapshots::snapshot()` reads the transcript once, writing a temp file in the conversation directory and renaming it into place; a copy whose hash already exists is not written again. After a new copy, every older copy of the same conversation whose bytes are an exact prefix of it is deleted, since it holds nothing the new one lacks; a copy of a rewritten or truncated transcript is not a prefix and stays. `list()` returns a conversation's copies, newest first.
+
+**Daily sweep.** `host-agent/history_snapshot_sweep.php` (`TranscriptSnapshotSweep::run()`), run by `sessioneer-history-snapshot.timer` (`OnCalendar=daily`, `Persistent=true`), scans `<config dir>/projects/*/<uuid>.jsonl` of every account from `Config::claude_profiles_to_scan()`, once per real file. A transcript whose modification time is at least `cleanupPeriodDays - HISTORY_SNAPSHOT_MARGIN_DAYS` days old (margin default 7; floored at 0) is copied. The CLI does not document how it measures age or when its cleanup runs, which is what the margin is for. Until retention exists every transcript counts as not yet eligible for cleanup. A failing file is logged as `sessioneer-history-snapshot: <path>: <message>` and the others continue (with `SESSIONEER_DEBUG=1` the run then fails). The script writes one stderr summary line when it made a copy or something failed. `install.sh` installs the timer and service but does not enable them: `systemctl --user enable --now sessioneer-history-snapshot.timer` turns the sweep on.
+
+**Effective `cleanupPeriodDays`.** `ClaudeCleanupPolicy::effective()` reads `CLAUDE_MANAGED_SETTINGS_FILE` (default `/etc/claude-code/managed-settings.json`), then the account's `settings.json`; the first whole number of at least 1 wins, otherwise 30. A value the CLI rejects (0, negative, a string, a fraction) does not count and is listed; a missing or unparseable file is ignored. Project and local settings are per project and not read, so a project that sets a shorter period is not covered. The health box shows the result per account ("Transcript cleanup (cleanupPeriodDays)"), red when a value is invalid or the period is no longer than the margin.
+
+The tests keep the snapshot directory under their throwaway `SIDECAR_DIR` and point `CLAUDE_MANAGED_SETTINGS_FILE` at a path that does not exist; `tests/run.sh` refuses to run when `HISTORY_SNAPSHOT_DIR` points anywhere else.
+
 ## Who writes the status
 
 - **Claude in tmux, Antigravity, Codex hooks:** the agent's hooks (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `Stop`) fire immediately and update `session_status`; see [hooks](hooks.md).

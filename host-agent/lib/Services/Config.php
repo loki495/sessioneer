@@ -587,6 +587,30 @@ class Config
         return self::int_config_at_least('HISTORY_IMPORT_BUDGET_SECONDS', 45, 1);
     }
 
+    /**
+     * Persistent copies of transcripts taken before the agent's own cleanup can delete them
+     * (HostAgent\History\TranscriptSnapshots); kept beside history.sqlite.
+     */
+    public static function history_snapshot_dir(): string
+    {
+        return self::sessioneer_config('HISTORY_SNAPSHOT_DIR', self::sessioneer_repo_root() . '/host-agent/state/snapshots');
+    }
+
+    /**
+     * Days before Claude's cleanupPeriodDays that the daily sweep starts copying a transcript.
+     * The CLI does not document how it measures age or when its cleanup runs, hence the margin.
+     */
+    public static function history_snapshot_margin_days(): int
+    {
+        return self::int_config_at_least('HISTORY_SNAPSHOT_MARGIN_DAYS', 7, 0);
+    }
+
+    /** Claude Code's managed settings file (Linux location); it outranks every other settings file. */
+    public static function claude_managed_settings_path(): string
+    {
+        return self::sessioneer_config('CLAUDE_MANAGED_SETTINGS_FILE', '/etc/claude-code/managed-settings.json');
+    }
+
     private static function int_config_at_least(string $key, int $default, int $minimum): int
     {
         $value = trim(self::sessioneer_config($key, (string)$default));
