@@ -95,6 +95,7 @@ final class QuickPromptService
                         'spawned_by_app' => true, 'agent' => 'codex', 'runtime' => 'headless',
                     ]);
                 }
+                SidecarStore::set_launcher($id, 'quick prompt', $key);
                 QuickPromptStore::track($id, $settings);
             }
             // Save the reference before sending: an ambiguous socket failure

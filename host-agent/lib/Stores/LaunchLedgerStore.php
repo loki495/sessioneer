@@ -20,7 +20,7 @@ class LaunchLedgerStore
         'launcher', 'launcher_id', 'title', 'previous_conversation_id', 'transcript_path',
     ];
 
-    private const FILTERS = ['agent', 'task_id', 'workdir', 'archived', 'since'];
+    private const FILTERS =['agent', 'task_id', 'workdir', 'archived', 'since'];
 
     private const MAX_LIMIT = 1000;
 
@@ -33,7 +33,9 @@ class LaunchLedgerStore
      * Inserts the row or merges into it. A null field never clears a stored
      * value: callers mirror partial writes (a sidecar written before its
      * conversation id or model is known) and must not erase what an earlier
-     * write recorded.
+     * write recorded. launcher and launcher_id are first-wins as a pair: a later
+     * resume by someone else must not rewrite who launched the conversation, and
+     * a launcher_id is only taken together with the launcher it belongs to.
      *
      * @param array<string, mixed> $fields
      */
@@ -46,7 +48,14 @@ class LaunchLedgerStore
         $columns = array_keys($values);
         $insertColumns = array_merge(['agent', 'conversation_id'], $columns, ['first_seen_at', 'last_seen_at']);
         $placeholders = array_map(static fn (string $c): string => ':' . $c, $insertColumns);
-        $updates = array_map(static fn (string $c): string => "{$c} = COALESCE(excluded.{$c}, {$c})", $columns);
+        $updates = array_map(
+            static fn (string $c): string => match ($c) {
+                'launcher' => 'launcher = COALESCE(launcher, excluded.launcher)',
+                'launcher_id' => 'launcher_id = CASE WHEN launcher IS NULL THEN excluded.launcher_id ELSE launcher_id END',
+                default => "{$c} = COALESCE(excluded.{$c}, {$c})",
+            },
+            $columns,
+        );
         $updates[] = 'last_seen_at = excluded.last_seen_at';
 
         $sql = 'INSERT INTO launch_ledger (' . implode(', ', $insertColumns) . ') VALUES (' . implode(', ', $placeholders) . ')'

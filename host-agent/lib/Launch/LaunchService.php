@@ -61,6 +61,9 @@ class LaunchService
             if (($reply['action'] ?? null) === 'created' && $parent !== null) {
                 SidecarStore::remember_parent($reply['name'], $parent);
             }
+            if (($reply['ok'] ?? false) === true && in_array($reply['action'] ?? null, ['created', 'resumed'], true)) {
+                self::record_launcher($reply['name'], $request, $parent);
+            }
         }
         $title = is_string($request['set_name'] ?? null) ? trim($request['set_name']) : '';
 
@@ -79,6 +82,40 @@ class LaunchService
         $reply['message'] = trim((string)($reply['message'] ?? '') . ' ' . $named['message']);
 
         return $reply;
+    }
+
+    /**
+     * What a launch path may claim as its launcher kind. 'mcp' is claimed only
+     * by McpRunService; the host's `launch` action discards it from a socket
+     * client.
+     */
+    public const LAUNCHER_KINDS = ['cli', 'session', 'mcp', 'dashboard', 'quick prompt', 'adopt', 'resume packet', 'rotation'];
+
+    public const LAUNCHER_ID_PATTERN = '/\A[A-Za-z0-9._:-]{1,128}\z/';
+
+    /**
+     * Stamps the launched session with who launched it: the kind a path claims,
+     * else 'session' when a tracked session called, else 'cli'. A failure here
+     * never fails the launch.
+     *
+     * @param array<string, mixed> $request
+     * @param array{agent:string, profile:?string, agent_session_id:string, name:string}|null $parent
+     */
+    private static function record_launcher(string $name, array $request, ?array $parent): void
+    {
+        $claimed = $request['launcher'] ?? null;
+        $kind = is_string($claimed) && in_array($claimed, self::LAUNCHER_KINDS, true) ? $claimed : ($parent !== null ? 'session' : 'cli');
+        $given = $request['launcher_id'] ?? null;
+        $id = is_string($given) && preg_match(self::LAUNCHER_ID_PATTERN, $given) === 1 ? $given : ($parent['agent_session_id'] ?? null);
+
+        try {
+            SidecarStore::set_launcher($name, $kind, $id);
+        } catch (\Throwable $e) {
+            error_log('Sessioneer could not record the launcher: ' . $e->getMessage());
+            if (Config::debug()) {
+                throw $e;
+            }
+        }
     }
 
     /**

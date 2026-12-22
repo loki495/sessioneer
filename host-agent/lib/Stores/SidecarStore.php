@@ -58,6 +58,8 @@ class SidecarStore
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'tags', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'model', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'task_id', 'INTEGER');
+        SqliteDb::add_column_if_missing($pdo, 'sidecars', 'launcher', 'TEXT');
+        SqliteDb::add_column_if_missing($pdo, 'sidecars', 'launcher_id', 'TEXT');
         $pdo->exec('CREATE TABLE IF NOT EXISTS launch_ancestry (agent TEXT NOT NULL, conversation_id TEXT NOT NULL, parent TEXT NOT NULL, PRIMARY KEY (agent, conversation_id))');
 
         return $pdo;
@@ -76,11 +78,11 @@ class SidecarStore
     }
 
     /**
-     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, starred:bool, pinned:bool}|null
+     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, launcher:?string, launcher_id:?string, starred:bool, pinned:bool}|null
      */
     public static function read_sidecar(string $sessionName): ?array
     {
-        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model, starred, pinned, task_id FROM sidecars WHERE session_name = ?');
+        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model, starred, pinned, task_id, launcher, launcher_id FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -132,6 +134,8 @@ class SidecarStore
                 'tags' => self::decode_tags($row['tags']),
                 'model' => $row['model'],
                 'task_id' => $row['task_id'] !== null ? (int)$row['task_id'] : null,
+                'launcher' => $row['launcher'],
+                'launcher_id' => $row['launcher_id'],
                 'starred' => $row['starred'] !== null,
                 // Its own column, like starred: a pinned session is left alone by every
                 // automatic reaper (the 12h idle cleanup and the rotation reaper).
@@ -237,6 +241,17 @@ class SidecarStore
     {
         $stmt = self::db()->prepare('UPDATE sidecars SET task_id = ? WHERE session_name = ?');
         $stmt->execute([$taskId, $sessionName]);
+        self::mirror_to_ledger($sessionName);
+    }
+
+    /**
+     * Records who launched the session. Own columns, first launcher wins, so a
+     * resume or a sidecar rewrite never replaces the original launcher.
+     */
+    public static function set_launcher(string $sessionName, string $kind, ?string $id): void
+    {
+        $stmt = self::db()->prepare('UPDATE sidecars SET launcher = ?, launcher_id = ? WHERE session_name = ? AND launcher IS NULL');
+        $stmt->execute([$kind, $id, $sessionName]);
         self::mirror_to_ledger($sessionName);
     }
 
@@ -633,6 +648,8 @@ class SidecarStore
             'effort' => $row['effort'] ?? null,
             'profile' => $row['profile'] ?? null,
             'task_id' => $row['task_id'],
+            'launcher' => $row['launcher'] ?? null,
+            'launcher_id' => $row['launcher_id'] ?? null,
             'tags' => $row['tags'],
             'parent' => $row['spawned_by'] ?? null,
             'title' => self::custom_title_of($sessionName) ?? $row['title'] ?? null,

@@ -78,6 +78,8 @@ final class McpRunService
             'profile' => $args['profile'] ?? null,
             'set_name' => $args['title'] ?? null,
             'task_id' => $args['task_id'] ?? null,
+            'launcher' => 'mcp',
+            'launcher_id' => $client,
         ]));
     }
 
@@ -134,6 +136,8 @@ final class McpRunService
             'effort' => $args['effort'] ?? null,
             'profile' => $args['profile'] ?? null,
             'workdir' => $workdir,
+            'launcher' => 'mcp',
+            'launcher_id' => $client,
         ]));
     }
 

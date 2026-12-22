@@ -253,3 +253,9 @@ test_launch_ledger_callers_sync.php 2
 test_launch_ledger_callers_quickprompt.php 1
 test_launch_ledger_callers_headless.php 1
 test_launch_ledger_callers_switch.php 3
+test_launch_ledger_provenance.php 2
+test_launch_ledger_provenance_store.php 1
+test_launch_ledger_provenance_dashboard.php 2
+test_launch_ledger_provenance_mcp.php 1
+test_launch_ledger_provenance_callers.php 1
+test_launch_ledger_provenance_plans.php 1
