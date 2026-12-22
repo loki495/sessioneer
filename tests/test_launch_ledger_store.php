@@ -52,7 +52,7 @@ LaunchLedgerStore::upsert('claude', 'conv-1', [
 ], 100);
 $row = LaunchLedgerStore::read('claude', 'conv-1');
 assert_true(is_array($row), 'an inserted row reads back');
-$columns = ['agent', 'conversation_id', 'session_name', 'workdir', 'runtime', 'model', 'effort', 'profile', 'task_id', 'launcher', 'launcher_id', 'parent', 'title', 'tags', 'previous_conversation_id', 'transcript_path', 'first_seen_at', 'last_seen_at', 'archived_at', 'end_reason'];
+$columns = ['agent', 'conversation_id', 'session_name', 'workdir', 'runtime', 'model', 'effort', 'profile', 'task_id', 'launcher', 'launcher_id', 'parent', 'title', 'tags', 'previous_conversation_id', 'transcript_path', 'first_seen_at', 'last_seen_at', 'archived_at', 'end_reason', 'end_state'];
 $keys = array_keys($row ?? []);
 sort($keys);
 $expected = $columns;
@@ -78,6 +78,7 @@ assert_equal(100, $row['first_seen_at'], 'first_seen_at is now on insert');
 assert_equal(100, $row['last_seen_at'], 'last_seen_at is now on insert');
 assert_equal(null, $row['archived_at'], 'archived_at starts null');
 assert_equal(null, $row['end_reason'], 'end_reason starts null');
+assert_true(array_key_exists('end_state', $row) && $row['end_state'] === null, 'end_state starts null');
 
 echo "Defaults\n";
 LaunchLedgerStore::upsert('claude', 'conv-min', [], 150);
