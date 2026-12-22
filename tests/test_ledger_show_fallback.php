@@ -158,4 +158,10 @@ foreach (replies([]) as $via => $reply) {
     assert_equal([false, 'Needs a session name or conversation id'], [$reply['ok'] ?? null, $reply['message'] ?? null], "{$via}: a missing target keeps its refusal");
 }
 
+echo "The MCP connector never reads the ledger\n";
+$viaMcp = \HostAgent\Mcp\McpReadService::handle(['tool' => 'get_session', 'args' => ['target' => 'cccccccc-3333-4333-8333-cccccccccccc']]);
+assert_equal([false, 'Session not found'], [$viaMcp['ok'] ?? null, $viaMcp['message'] ?? null], 'get_session refuses a conversation only the ledger knows, by id');
+$viaMcp = \HostAgent\Mcp\McpReadService::handle(['tool' => 'get_session', 'args' => ['target' => 'claude-headless-1700000003']]);
+assert_equal([false, 'Session not found'], [$viaMcp['ok'] ?? null, $viaMcp['message'] ?? null], 'and by its old session name');
+
 test_exit();

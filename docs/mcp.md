@@ -25,7 +25,7 @@ an underscore before the suffix.
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `list_sessions` | `filter` (one of `working`, `blocked_permission`, `blocked_question`, `quota`, `errored`, `finished`, `unknown`), `since` (unix time) | Tracked sessions with their end state |
-| `get_session` | `target` (session name or conversation id, required), `history` (0 to 50 messages) | One tracked session: a fixed set of fields (`McpSessionView`) and its recent transcript. A terminal process that has no tracked session is never returned. In the transcript only message and plan text are kept; a tool call, tool result, image or unknown block is reduced to its `kind` |
+| `get_session` | `target` (session name or conversation id, required), `history` (0 to 50 messages) | One tracked session: a fixed set of fields (`McpSessionView`) and its recent transcript. A terminal process that has no tracked session is never returned, and neither is an archived conversation that only the launch ledger knows. In the transcript only message and plan text are kept; a tool call, tool result, image or unknown block is reduced to its `kind` |
 | `digest` | `since` (unix time) | Recent activity across sessions |
 | `quota_resets` | none | When each account quota next resets |
 | `list_ai_docs` | none | The tracked AI workflow docs (`path`, `bytes`) under `MCP_AI_DOCS_ROOT` |

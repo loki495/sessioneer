@@ -33,6 +33,11 @@ final class McpSessionView
             return null;
         }
 
+        // An archived conversation answered from the launch ledger is not a tracked session; the connector never reads the ledger.
+        if (isset($shown['ledger'])) {
+            return null;
+        }
+
         $view = array_intersect_key($shown, array_flip(self::KEYS));
 
         if (is_array($view['history'] ?? null)) {

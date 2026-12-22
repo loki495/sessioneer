@@ -57,6 +57,10 @@ assert_equal(null, McpSessionView::shape($bare), 'a bare terminal process is ref
 assert_equal(null, McpSessionView::shape(['ok' => true, 'name' => 'x', 'bare' => 1]), 'a truthy bare marker is refused');
 assert_equal(false, McpSessionView::shape($tracked + ['bare' => false]) === null, 'bare=false is a tracked session');
 
+echo "Ledger fallback\n";
+$archived = ['ok' => true, 'name' => 'cc-old', 'archived' => true, 'status' => 'archived', 'agent' => 'claude', 'agent_session_id' => 'conv-old', 'workdir' => '/home/user/private', 'ledger' => ['conversation_id' => 'conv-old'], 'ledger_events' => [], 'record' => []];
+assert_equal(null, McpSessionView::shape($archived), 'an archived conversation answered from the ledger is refused');
+
 echo "History\n";
 $history = [
     ['line' => 1, 'role' => 'user', 'timestamp' => '2026-12-20T07:00:00Z', 'blocks' => [['kind' => 'text', 'text' => 'please run the tests']]],
