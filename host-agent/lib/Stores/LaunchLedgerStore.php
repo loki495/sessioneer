@@ -11,7 +11,7 @@ use HostAgent\Services\Config;
  * plan or task a conversation served, where it ran and how it ended. Unlike
  * the sidecar it outlives kill, archive, reap, prune and a host reboot, so
  * this class deliberately has no way to delete a row: an ending only marks
- * the row archived.
+ * the row archived. Extracted results (ledger_results) are replaced, never deleted.
  */
 class LaunchLedgerStore
 {
@@ -72,6 +72,57 @@ class LaunchLedgerStore
             static fn (array $row): array => ['id' => (int)$row['id'], 'agent' => (string)$row['agent'], 'conversation_id' => (string)$row['conversation_id'], 'kind' => (string)$row['kind'], 'value' => (string)$row['value'], 'at' => (int)$row['at']],
             $stmt->fetchAll(\PDO::FETCH_ASSOC),
         );
+    }
+
+    /**
+     * Replaces what the conversation's history shows it produced. False, with
+     * nothing written, when the conversation has no ledger row.
+     *
+     * @param array<string, mixed> $results final_message, commits, prs, tests, dibs, source_entries
+     */
+    public static function write_results(string $agent, string $conversationId, array $results, ?int $now = null): bool
+    {
+        self::require_key($agent, $conversationId);
+        if (self::read($agent, $conversationId) === null) {
+            return false;
+        }
+
+        $json = static fn (string $key): string => json_encode(array_values((array)($results[$key] ?? [])), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        $final = $results['final_message'] ?? null;
+        self::db()->prepare('INSERT INTO ledger_results (agent, conversation_id, final_message, commits, prs, tests, dibs, source_entries, extracted_at)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            . ' ON CONFLICT (agent, conversation_id) DO UPDATE SET final_message = excluded.final_message, commits = excluded.commits, prs = excluded.prs,'
+            . ' tests = excluded.tests, dibs = excluded.dibs, source_entries = excluded.source_entries, extracted_at = excluded.extracted_at')
+            ->execute([$agent, $conversationId, is_string($final) ? $final : null, $json('commits'), $json('prs'), $json('tests'), $json('dibs'), (int)($results['source_entries'] ?? 0), $now ?? time()]);
+
+        return true;
+    }
+
+    /** @return array{final_message: ?string, commits: list<array<string, mixed>>, prs: list<string>, tests: list<array<string, mixed>>, dibs: list<array<string, mixed>>, source_entries: int, extracted_at: int}|null */
+    public static function results(string $agent, string $conversationId): ?array
+    {
+        $stmt = self::db()->prepare('SELECT * FROM ledger_results WHERE agent = ? AND conversation_id = ?');
+        $stmt->execute([$agent, $conversationId]);
+        $row = $stmt->fetch(\PDO::FETCH_ASSOC);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        $list = static function (mixed $json): array {
+            $decoded = is_string($json) ? json_decode($json, true) : null;
+
+            return is_array($decoded) ? array_values($decoded) : [];
+        };
+
+        return [
+            'final_message' => $row['final_message'] === null ? null : (string)$row['final_message'],
+            'commits' => $list($row['commits']),
+            'prs' => $list($row['prs']),
+            'tests' => $list($row['tests']),
+            'dibs' => $list($row['dibs']),
+            'source_entries' => (int)$row['source_entries'],
+            'extracted_at' => (int)$row['extracted_at'],
+        ];
     }
 
     public static function set_end_state(string $agent, string $conversationId, string $endState): bool

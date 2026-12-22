@@ -274,3 +274,8 @@ test_ledger_show_fallback.php 1
 test_flow_auto_wake.php 21
 test_mcp_write_oauth.php 1
 test_mcp_write_service.php 19
+test_ledger_results_cli.php 3
+test_ledger_results_extractor.php 3
+test_ledger_results_store.php 3
+test_ledger_results_wiring.php 3
+test_session_state_scan_calls.php 3

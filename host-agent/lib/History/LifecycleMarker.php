@@ -120,6 +120,16 @@ final class LifecycleMarker
         }
 
         try {
+            // A failed import means the history is unreadable, so a second error would only repeat it.
+            if ($result['errors'] === []) {
+                ResultsExtractor::refresh_if_needed('claude', $conversationId, $result['imported']);
+            }
+        } catch (\Throwable $e) {
+            $result['errors'][] = 'results: ' . $e->getMessage();
+            error_log(self::LOG_PREFIX . $conversationId . ' results: ' . $e->getMessage());
+        }
+
+        try {
             $result['snapshot'] = TranscriptSnapshots::snapshot('claude', $conversationId, $path)['path'];
         } catch (\Throwable $e) {
             $result['errors'][] = 'snapshot: ' . $e->getMessage();

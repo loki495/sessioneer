@@ -336,12 +336,13 @@ function plain_text(string $value): string
 }
 
 /**
- * The plain-text ledger row and its recorded state lines.
+ * The plain-text ledger row, its recorded state lines and its extracted results.
  *
  * @param array<string, mixed> $row
  * @param list<array<string, mixed>> $events
+ * @param array<string, mixed>|null $results
  */
-function ledger_detail_text(array $row, array $events): string
+function ledger_detail_text(array $row, array $events, ?array $results = null): string
 {
     $time = static fn (mixed $at): string => $at === null ? '-' : date('Y-m-d H:i:s', (int)$at);
     $or = static fn (mixed $v): string => (string)$v !== '' ? plain_text((string)$v) : '-';
@@ -362,6 +363,24 @@ function ledger_detail_text(array $row, array $events): string
     foreach ($events as $event) {
         $out .= $time($event['at'] ?? null) . "\t" . plain_text((string)($event['kind'] ?? '')) . "\t" . plain_text((string)($event['value'] ?? '')) . "\n";
     }
+
+    if ($results === null) {
+        return $out . "Results: -\n";
+    }
+
+    $out .= "Results:\n";
+    $final = plain_text((string)($results['final_message'] ?? ''));
+    $out .= 'Final: ' . ($final !== '' ? mb_substr($final, 0, 500) : '-') . "\n";
+    $lines = static function (string $label, array $items) use (&$out): void {
+        $out .= $label . ($items === [] ? " -\n" : "\n");
+        foreach ($items as $item) {
+            $out .= $item . "\n";
+        }
+    };
+    $lines('Commits:', array_map(static fn (array $c): string => plain_text(trim((string)($c['sha'] ?? '') . ' ' . (string)($c['subject'] ?? ''))), (array)($results['commits'] ?? [])));
+    $lines('PRs:', array_map(static fn (mixed $u): string => plain_text((string)$u), (array)($results['prs'] ?? [])));
+    $lines('Tests:', array_map(static fn (array $t): string => (($t['ok'] ?? null) === null ? '?' : ($t['ok'] ? 'ok' : 'FAIL')) . ' ' . plain_text((string)($t['command'] ?? '')), (array)($results['tests'] ?? [])));
+    $lines('Dibs:', array_map(static fn (array $d): string => plain_text((string)($d['action'] ?? '')) . ' #' . (int)($d['issue_id'] ?? 0), (array)($results['dibs'] ?? [])));
 
     return $out;
 }
@@ -867,7 +886,7 @@ if (isset($opts['ledger'])) {
     } elseif (!$ok) {
         fwrite(STDERR, 'sessioneer: ' . plain_text((string)($reply['message'] ?? 'ledger read failed')) . "\n");
     } elseif ($target !== '') {
-        echo ledger_detail_text($reply['row'] ?? [], $reply['events'] ?? []);
+        echo ledger_detail_text($reply['row'] ?? [], $reply['events'] ?? [], $reply['results'] ?? null);
     } else {
         foreach ($reply['rows'] ?? [] as $row) {
             echo implode("\t", array_map(plain_text(...), [
@@ -1864,7 +1883,7 @@ if (isset($opts['json'])) {
     echo show_text($reply);
     if (!empty($reply['tags'])) echo 'tags: ', implode(', ', $reply['tags']), "\n";
     if (isset($reply['task_id'])) echo 'task: ', $reply['task_id'], "\n";
-    if (isset($reply['ledger'])) echo ledger_detail_text($reply['ledger'], $reply['ledger_events'] ?? []);
+    if (isset($reply['ledger'])) echo ledger_detail_text($reply['ledger'], $reply['ledger_events'] ?? [], $reply['ledger_results'] ?? null);
 } elseif ($ok && $bare) {
     foreach ($reply['bare'] ?? [] as $b) {
         echo implode("\t", [(string)$b['pid'], (string)($b['resolved_agent_session_id'] ?? '-'), (string)($b['cwd'] ?? '-'), (string)($b['resolved_title'] ?? '-')]), "\n";
