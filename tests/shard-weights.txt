@@ -261,3 +261,9 @@ test_launch_ledger_provenance_dashboard.php 2
 test_launch_ledger_provenance_mcp.php 1
 test_launch_ledger_provenance_callers.php 1
 test_launch_ledger_provenance_plans.php 1
+test_cli_ledger.php 2
+test_ledger_read_service.php 2
+test_ledger_show_fallback.php 1
+test_flow_auto_wake.php 21
+test_mcp_write_oauth.php 1
+test_mcp_write_service.php 19

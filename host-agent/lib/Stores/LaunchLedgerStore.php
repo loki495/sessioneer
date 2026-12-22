@@ -171,6 +171,24 @@ class LaunchLedgerStore
     }
 
     /**
+     * Every row recorded under a session name, newest first: a name can serve
+     * several conversations as the conversation id is replaced.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function find_by_session_name(string $sessionName): array
+    {
+        if ($sessionName === '') {
+            return [];
+        }
+
+        $stmt = self::db()->prepare('SELECT * FROM launch_ledger WHERE session_name = ? ORDER BY last_seen_at DESC, conversation_id ASC');
+        $stmt->execute([$sessionName]);
+
+        return array_map(self::decode_row(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
+    }
+
+    /**
      * @param array<string, mixed> $filters agent, task_id, workdir, archived, since
      * @return list<array<string, mixed>>
      */

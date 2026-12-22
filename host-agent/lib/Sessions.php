@@ -134,7 +134,7 @@ function dispatch_action(array $request): array
         $key = $action === 'launch_peers' ? 'peers' : 'sessions';
         $result = sessioneer_with_tags($result, $key, is_array($request['tag_filter'] ?? null) ? $request['tag_filter'] : []);
     }
-    if ($action === 'session_detail' || $action === 'launch_show') {
+    if ($action === 'session_detail' || ($action === 'launch_show' && !isset($result['ledger']))) {
         $name = $action === 'session_detail' ? (string)($request['session'] ?? '') : (string)($result['name'] ?? '');
         $result['tags'] = SidecarStore::read_sidecar($name)['tags'] ?? [];
         $result['task_id'] = SidecarStore::read_sidecar($name)['task_id'] ?? null;
@@ -882,6 +882,12 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'launch_show':
             return SessionControl::show($request);
+
+        case 'ledger_list':
+            return \HostAgent\Launch\LedgerService::list($request);
+
+        case 'ledger_show':
+            return \HostAgent\Launch\LedgerService::show($request);
 
         case 'launch_answer':
             return SessionControl::answer($request);
