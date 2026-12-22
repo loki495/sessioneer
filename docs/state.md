@@ -111,6 +111,8 @@ The file is kept owner-only (0600) on every open and uses `secure_delete`, so pr
 
 The tests keep this file under their throwaway `SIDECAR_DIR`; `tests/run.sh` refuses to run when `HISTORY_SQLITE_FILE` points anywhere else.
 
+**Searching it.** `HistorySearchService` (`history_search`, `sessioneer --history-search`, the `/history-search` page) reads `history_entries` only, with the `history_fts` index when it exists and a LIKE test on every term always; it joins the ledger row for `workdir`, `task_id`, title and archived state ([socket](socket.md#history-search-action)).
+
 ## Transcript snapshots
 
 Byte-for-byte copies of Claude Code transcripts, taken before the CLI's own `cleanupPeriodDays` cleanup can delete them. They live beside `history.sqlite` in `host-agent/state/snapshots` (`HISTORY_SNAPSHOT_DIR` overrides), laid out as `<agent>/<conversation id>/<sha256>.jsonl`: directories 0700, files 0600, each named after the sha256 of exactly the bytes it holds. `HostAgent\History\TranscriptSnapshots::snapshot()` reads the transcript once, writing a temp file in the conversation directory and renaming it into place; a copy whose hash already exists is not written again. After a new copy, every older copy of the same conversation whose bytes are an exact prefix of it is deleted, since it holds nothing the new one lacks; a copy of a rewritten or truncated transcript is not a prefix and stays. `list()` returns a conversation's copies, newest first.

@@ -21,6 +21,7 @@ details sheet.
 | Templates | `src/partials/ui/` |
 | Design tokens and the dashboard's styling | `public/css/ui.css` (hand-written, no build step) |
 | Session page styling | `public/css/ui-session.css` (uses the same tokens) |
+| History search page (`/history-search`) | `UiController::historySearch()`; `UiView::history_search_page()`; `src/partials/ui/history-search.php` |
 | Project status page (`/project-status`, `/project-status-data`, `/project-timeline`) | `UiController::projectStatus()`, `projectStatusData()`, `projectTimeline()`; `UiView::project_status_page()`, `project_status_html()`, `project_timeline_html()`; `src/partials/ui/project-status*.php`, `project-card.php`, `project-timeline.php`; `public/css/ui-project-status.css`; `public/js/ui-project-status.js` (plain ES5) |
 | Dashboard behaviour (tabs, filters, polling, actions) | `public/js/ui.js` (plain ES5) |
 | Session-flow band (rotation and wait decisions) | `public/js/ui-flow.js` (plain ES5, mounts on `[data-flow-host]`) |
@@ -756,6 +757,10 @@ service worker like any other page, so the last copy is available offline. Tests
 (the page, its states, escaping and both JSON endpoints against a fake host agent) and
 `tests/test_ui_project_status_browser.php` (the layout at 390, 1100 and 1600px, the timeline, Refresh, polling and the
 embed variant in Chrome; set `PS_SCREENSHOT_DIR` to a directory to write a screenshot per width).
+
+## History search page (`/history-search`)
+
+`UiController::historySearch()`, `UiView::history_search_page()` and `src/partials/ui/history-search.php`. A GET form with text, agent, folder, task and two dates (From, To); a blank text shows the form only and makes no host call. With text it sends one `history_search` request ([socket](socket.md#history-search-action)): From is the start of that day in UTC and To the end of its day in UTC, task a whole number of 1 or more, empty fields are left out. A bad task, a bad date or text over 200 characters shows a message and sends nothing. Results are rendered on the server with every field escaped: title (else session name, else conversation id), agent, role, time, folder, task and snippet. A row links to `/archived-session?agent_session_id=<id>` when the ledger marks it archived and to `/session?agent_session_id=<id>` otherwise; a truncated reply says more matches exist, and a host refusal or an unreachable agent shows "History search failed: ..." instead of an empty result. `embed=1` is kept through a hidden field and the row links. The Archived panel on the dashboard links here ("Search history"). Tests: `tests/test_ui_history_search.php` (fake host agent `tests/fixtures/history_search_ui_agent.php`); there is no browser test. The MCP connector does not expose it.
 
 ## Offline reading
 

@@ -294,6 +294,54 @@ class UiController extends Controller
         echo json_encode($out);
     }
 
+    /** The History search page: a GET form, one host `history_search` call when a query is given, results rendered on the server. */
+    public function historySearch(): void
+    {
+        AuthService::start_app_session();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-cache');
+
+        $field = static fn (string $key): string => is_string($_GET[$key] ?? null) ? trim($_GET[$key]) : '';
+        $form = ['q' => $field('q'), 'agent' => $field('agent'), 'workdir' => $field('workdir'), 'task' => $field('task'), 'since' => $field('since'), 'until' => $field('until')];
+        $request = ['action' => 'history_search', 'q' => $form['q']];
+        $error = null;
+
+        foreach (['agent', 'workdir'] as $key) {
+            if ($form[$key] !== '') {
+                $request[$key] = $form[$key];
+            }
+        }
+        if ($form['task'] !== '') {
+            if (preg_match('/\A[1-9][0-9]{0,9}\z/', $form['task']) === 1) {
+                $request['task_id'] = (int)$form['task'];
+            } else {
+                $error = 'Task must be a whole number of 1 or more.';
+            }
+        }
+        foreach (['since' => 0, 'until' => 86399] as $key => $offset) {
+            if ($form[$key] === '') {
+                continue;
+            }
+            $day = preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $form[$key], $m) === 1 && checkdate((int)$m[2], (int)$m[3], (int)$m[1])
+                ? gmmktime(0, 0, 0, (int)$m[2], (int)$m[3], (int)$m[1]) : false;
+            if ($day === false) {
+                $error = ucfirst($key) . ' must be a date as YYYY-MM-DD.';
+            } else {
+                $request[$key] = $day + $offset;
+            }
+        }
+        if (mb_strlen($form['q']) > 200) {
+            $error = 'The query is limited to 200 characters.';
+        }
+
+        $result = null;
+        if ($form['q'] !== '' && $error === null) {
+            $result = AgentClient::agent_call($request);
+        }
+
+        echo UiView::history_search_page(['form' => $form, 'result' => $result, 'error' => $error, 'embed' => ($_GET['embed'] ?? '') === '1']);
+    }
+
     /** The Project status page: one card per project plus the cross-project stale list, from the host agent's cached page. */
     public function projectStatus(): void
     {

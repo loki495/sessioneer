@@ -279,3 +279,6 @@ test_ledger_results_extractor.php 3
 test_ledger_results_store.php 3
 test_ledger_results_wiring.php 3
 test_session_state_scan_calls.php 3
+test_cli_history_search.php 3
+test_history_search_service.php 3
+test_ui_history_search.php 3

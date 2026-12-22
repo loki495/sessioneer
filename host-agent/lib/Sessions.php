@@ -886,6 +886,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'ledger_list':
             return \HostAgent\Launch\LedgerService::list($request);
 
+        case 'history_search':
+            return \HostAgent\History\HistorySearchService::search($request);
+
         case 'ledger_show':
             return \HostAgent\Launch\LedgerService::show($request);
 

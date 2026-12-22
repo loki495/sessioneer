@@ -400,6 +400,19 @@ class UiView extends View
 
     private const COUNT_LABELS = ['done' => 'Done', 'in_progress' => 'In progress', 'planned' => 'Planned', 'bugs' => 'Bugs', 'requests' => 'Requests'];
 
+    /** @param array<string, mixed> $data form (the submitted fields), result (the host agent's history_search reply or null), error and embed */
+    public static function history_search_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : null;
+
+        return self::render('ui/history-search', [
+            'form' => is_array($data['form'] ?? null) ? $data['form'] : [],
+            'embed' => !empty($data['embed']),
+            'error' => is_string($data['error'] ?? null) ? $data['error'] : null,
+            'result' => $result,
+        ]);
+    }
+
     /** @param array<string, mixed> $data result (the host agent's project_status reply) and embed */
     public static function project_status_page(array $data): string
     {
