@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace HostAgent\Services;
 
+use HostAgent\History\ClaudeCleanupPolicy;
+use HostAgent\History\TranscriptSnapshotSweep;
 use HostAgent\Runtimes\CodexBridgeClient;
 use HostAgent\Stores\GlobalStateStore;
 
@@ -286,6 +288,10 @@ class PushHealthService
                     'detail' => $settingsOk ? 'used by tmux and hand-started sessions' : $settingsMessage,
                 ];
             }
+
+            $cleanup = TranscriptSnapshotSweep::cleanup_check($profile, ClaudeCleanupPolicy::effective($profile), Config::history_snapshot_margin_days());
+            $cleanup['section'] = $section;
+            $checks[] = $cleanup;
         }
 
         $tmuxSocketDir = dirname(Config::tmux_socket());

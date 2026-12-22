@@ -1,0 +1,11 @@
+[Unit]
+Description=Snapshot Claude transcripts before their own cleanup can delete them, once a day
+
+[Timer]
+OnCalendar=daily
+# A day missed while the machine was off runs at the next boot.
+Persistent=true
+Unit=sessioneer-history-snapshot.service
+
+[Install]
+WantedBy=timers.target
