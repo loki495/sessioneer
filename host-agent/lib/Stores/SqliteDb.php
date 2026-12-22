@@ -230,6 +230,53 @@ class SqliteDb
      * Persistent on purpose (host-agent/state/, not the tmpfs sessions db),
      * so an archived, reaped or rebooted-away session keeps its record.
      */
+    /**
+     * Imported transcript history. source_key is the transcript line's own
+     * uuid when it has one, so a rewritten file with the same lines imports
+     * no duplicates; the FTS5 index lives in HistoryStore because it is
+     * optional.
+     */
+    public static function history_schema(): string
+    {
+        return <<<'SQL'
+            CREATE TABLE IF NOT EXISTS history_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                position INTEGER NOT NULL,
+                generation INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                tool_name TEXT,
+                tool_use_id TEXT,
+                at INTEGER,
+                text TEXT NOT NULL,
+                full_chars INTEGER NOT NULL,
+                trimmed INTEGER NOT NULL,
+                imported_at INTEGER NOT NULL,
+                UNIQUE (agent, conversation_id, source_key, seq)
+            );
+            CREATE INDEX IF NOT EXISTS history_entries_conversation ON history_entries (agent, conversation_id, id);
+            CREATE TABLE IF NOT EXISTS history_cursors (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                profile TEXT,
+                inode INTEGER NOT NULL,
+                offset INTEGER NOT NULL,
+                line INTEGER NOT NULL,
+                generation INTEGER NOT NULL,
+                size INTEGER NOT NULL,
+                mtime INTEGER NOT NULL,
+                tail_hash TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            SQL;
+    }
+
     public static function ledger_schema(): string
     {
         return <<<'SQL'

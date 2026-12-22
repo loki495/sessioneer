@@ -187,6 +187,15 @@ case "${LEDGER_SQLITE_FILE:-}" in
         ;;
 esac
 
+REAL_HISTORY_SQLITE_FILE="$SCRIPT_DIR/../host-agent/state/history.sqlite"
+case "${HISTORY_SQLITE_FILE:-}" in
+    "$SIDECAR_DIR"/*) ;;
+    *)
+        echo "REFUSING TO RUN: HISTORY_SQLITE_FILE in tests/.env.testing must lie under SIDECAR_DIR (got '${HISTORY_SQLITE_FILE:-}', real history is $REAL_HISTORY_SQLITE_FILE). Aborting before any test writes it." >&2
+        exit 1
+        ;;
+esac
+
 # Explicit --cleanup only, deliberately NOT run automatically before every
 # normal test run: running it unconditionally killed a legitimate, currently-in-use scratch
 # verification server (a manual Playwright-verification harness, same
