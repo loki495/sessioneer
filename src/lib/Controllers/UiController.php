@@ -386,6 +386,35 @@ class UiController extends Controller
         echo UiView::history_search_page(['form' => $form, 'result' => $result, 'error' => $error, 'embed' => ($_GET['embed'] ?? '') === '1']);
     }
 
+    /** The Loose ends page: one host `loose_ends` call, grouped by case and rendered on the server. */
+    public function looseEnds(): void
+    {
+        AuthService::start_app_session();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-cache');
+
+        $given = $_GET['days'] ?? null;
+        $days = is_string($given) ? trim($given) : '';
+        $request = ['action' => 'loose_ends'];
+        $error = null;
+        if ($given !== null && !is_string($given)) {
+            $error = 'Days must be a whole number from 1 to 365.';
+        } elseif ($days !== '') {
+            if (preg_match('/\A[0-9]{1,3}\z/', $days) === 1 && (int)$days >= 1 && (int)$days <= 365) {
+                $request['days'] = (int)$days;
+            } else {
+                $error = 'Days must be a whole number from 1 to 365.';
+            }
+        }
+
+        echo UiView::loose_ends_page([
+            'days' => $days,
+            'result' => $error === null ? AgentClient::agent_call($request) : null,
+            'error' => $error,
+            'embed' => ($_GET['embed'] ?? '') === '1',
+        ]);
+    }
+
     /** The Project status page: one card per project plus the cross-project stale list, from the host agent's cached page. */
     public function projectStatus(): void
     {

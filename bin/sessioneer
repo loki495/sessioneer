@@ -60,6 +60,7 @@ function usage(): string
       Waiting on others: sessioneer --waiting-on SESSION[,SESSION] | none [--session TARGET] [--json]
       Replace a session: sessioneer --replaces SOURCE [--session RECEIVER] [--json]
       Dropped work:      sessioneer --dropped [--json]
+      Loose ends:        sessioneer --loose-ends [--days N] [--json]
       Search history:    sessioneer --history-search QUERY [--agent A] [--workdir DIR] [--task N] [--since TIME] [--until TIME] [--limit N] [--json]
       Session ledger:    sessioneer --ledger [TARGET | --task N --workdir DIR --since TIME --agent A --archived|--live] [--json]
       Resume a step:     sessioneer --resume-packet ID [--json]  |  sessioneer --resume-packet ID --launch [--model M] [--effort E] [--profile P] [--mode MODE] [--workdir DIR]
@@ -512,7 +513,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -621,6 +622,74 @@ $prompt = implode(' ', $positional);
 
 if ($prompt === '-') {
     $prompt = (string)stream_get_contents(STDIN);
+}
+
+if (isset($opts['days']) && !isset($opts['loose-ends'])) {
+    fail('--days only applies to --loose-ends');
+}
+
+if (isset($opts['loose-ends'])) {
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, ['loose-ends', 'json', 'days'], true)) {
+            fail("--{$given} does not apply to --loose-ends");
+        }
+
+        if (is_array($opts[$given])) {
+            fail("--{$given} given more than once");
+        }
+    }
+
+    trim($prompt) === '' || fail('--loose-ends takes no prompt');
+    $request = ['action' => 'loose_ends'];
+
+    if (isset($opts['days'])) {
+        $daysText = is_string($opts['days']) ? $opts['days'] : '';
+        preg_match('/\A[0-9]{1,3}\z/', $daysText) === 1 && (int)$daysText >= 1 && (int)$daysText <= 365 || fail('--days must be a number from 1 to 365');
+        $request['days'] = (int)$daysText;
+    }
+
+    $reply = AgentClient::agent_call($request);
+    $ok = ($reply['ok'] ?? false) === true;
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif (!$ok) {
+        fwrite(STDERR, 'sessioneer: ' . plain_text((string)($reply['message'] ?? 'loose ends failed')) . "\n");
+    } else {
+        foreach ($reply['items'] ?? [] as $item) {
+            $subject = $item['conversation_id'] ?? null;
+            $archived = $item['archived'] ?? null;
+            $label = (string)($item['title'] ?? '') !== '' ? (string)$item['title'] : (string)($item['session_name'] ?? '');
+            echo implode("\t", array_map(plain_text(...), [
+                (string)$item['case'],
+                is_string($subject) ? $subject : 'plan ' . (string)($item['plan_id'] ?? '-'),
+                (string)($item['agent'] ?? '-'),
+                $archived === null ? '-' : ($archived ? 'archived' : 'live'),
+                (string)($item['task_id'] ?? '-'),
+                $label !== '' ? $label : '-',
+                (string)($item['detail'] ?? ''),
+            ])), "\n";
+        }
+
+        if (($reply['items'] ?? []) === []) {
+            echo "No loose ends.\n";
+        }
+    }
+
+    if ($ok && !isset($opts['json'])) {
+        $notes = [
+            'off' => 'Dibs is not configured (SESSIONEER_STEP_CMD), so unfinished-plan and handoff checks were skipped',
+            'failed' => 'some Dibs reads failed, so unfinished-plan and handoff checks may be incomplete',
+        ];
+        if (isset($notes[$reply['dibs'] ?? ''])) {
+            fwrite(STDERR, 'sessioneer: ' . $notes[$reply['dibs']] . "\n");
+        }
+        if (($reply['wakes'] ?? null) === 'failed') {
+            fwrite(STDERR, "sessioneer: the wake queue could not be read, so waiting sessions were not checked\n");
+        }
+    }
+
+    exit($ok ? 0 : 1);
 }
 
 if (isset($opts['history-search'])) {
