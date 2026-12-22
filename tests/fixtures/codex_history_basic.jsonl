@@ -1,0 +1,25 @@
+{"timestamp":"2026-09-10T01:19:11.000Z","type":"session_meta","payload":{"id":"00000000-0000-7000-8000-000000000001","timestamp":"2026-09-10T01:19:11.000Z","cwd":"/home/user/proj","originator":"codex_cli_rs","cli_version":"0.0.0","instructions":"fixture instructions must not import"}}
+{"timestamp":"2026-09-10T01:19:12.000Z","type":"turn_context","payload":{"cwd":"/home/user/proj","approval_policy":"on-request","model":"fixture-model","summary":"turn context must not import"}}
+{"timestamp":"2026-09-10T01:19:13.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1","model_context_window":258400}}
+{"timestamp":"2026-09-10T01:19:14.000Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"developer message must not import"}]}}
+{"timestamp":"2026-09-10T01:19:15.500Z","type":"response_item","payload":{"type":"message","id":"msg-user-1","role":"user","content":[{"type":"input_text","text":"Please deploy with sk-ant-api03-ABCDEF1234567890abcdef now"}]}}
+{"timestamp":"2026-09-10T01:19:16.000Z","type":"event_msg","payload":{"type":"user_message","message":"event user duplicate must not import","images":[]}}
+{"timestamp":"2026-09-10T01:19:17.000Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"hidden reasoning"}],"encrypted_content":"opaque"}}
+{"timestamp":"2026-09-10T01:19:18.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"deploy --env prod\",\"api_key\":\"s3cr3tvalue\",\"token\":\"sk-ant-api03-ARGSECRET99\"}","call_id":"call_a"}}
+{"timestamp":"2026-09-10T01:19:19.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_a","output":"API_KEY=supersecretvalue123\n-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----\ndone"}}
+{"timestamp":"2026-09-10T01:19:20.000Z","type":"response_item","payload":{"type":"function_call","id":"fc_b","name":"shell","arguments":"ls -la","call_id":"call_b"}}
+{"timestamp":"2026-09-10T01:19:21.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_b","output":[{"type":"input_text","text":"line one"},{"type":"input_text","text":"line two"}]}}
+{"timestamp":"2026-09-10T01:19:22.000Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_c","name":"apply_patch","input":"*** Begin Patch\n*** Add File: x.txt\n+hello\n*** End Patch"}}
+{"timestamp":"2026-09-10T01:19:23.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_c","output":"Done: password=hunter2pass"}}
+{"timestamp":"2026-09-10T01:19:24.000Z","type":"event_msg","payload":{"type":"agent_message","message":"event agent duplicate must not import"}}
+{"timestamp":"2026-09-10T01:19:25.000Z","type":"response_item","payload":{"type":"message","id":"msg-asst-1","role":"assistant","content":[{"type":"output_text","text":"Deployed. The token ghp_abcdefghij1234567890 is in use"},{"type":"output_text","text":"second block"}]}}
+{"timestamp":"2026-09-10T01:19:26.000Z","type":"world_state","payload":{"cwd":"/home/user/proj","note":"world state must not import"}}
+{"timestamp":"2026-09-10T01:19:27.000Z","type":"token_usage_record","payload":{"input_tokens":10,"output_tokens":5,"note":"usage record must not import"}}
+{"timestamp":"2026-09-10T01:19:28.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":10}}}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":"second prompt"}}
+{"timestamp":"2026-09-10T01:19:30.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":""}]}}
+{"timestamp":"2026-09-10T01:19:31.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":""}]}}
+{"timestamp":"2026-09-10T01:19:32.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"cut off
+
+{"timestamp":"2026-09-10T01:19:34.000Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call_d","name":"apply_patch","input":"run it\ncurl -H 'Authorization: Bearer abc.def.ghi'"}}
+{"timestamp":"2026-09-10T01:19:35.000Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_d","output":[{"type":"input_text","text":"first part"},{"type":"input_text","text":"ghp_abcdefghij second"}]}}
