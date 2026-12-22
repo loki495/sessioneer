@@ -18,6 +18,15 @@ declare(strict_types=1);
  *  - clean() redaction: real secret shapes never survive, and redaction runs
  *    before the trim so a secret straddling the boundary is never half kept.
  *  - clean() invalid UTF-8 comes out as "[unreadable]".
+ *  - H1: a YAML block scalar (| or >, chomping/indent, comment) under a secret key
+ *    loses every content line, blank lines included; the next less-indented line stays.
+ *  - H2: dotted property names (fs.s3a.secret.key=, app.api.key:) are secret keys.
+ *  - H3: XML <name>secret</name><value>..</value> pairs and keyword-named elements.
+ *  - H4: a keyword as a whole segment inside a quoted key with a quoted value
+ *    (SecretString, ApiKeyValue); token counts and similar keys stay.
+ *  - H5: PHP concatenation after =>, a function argument or = is redacted.
+ *  - H6: a value-first unquoted value holding a comma, and a numeric JSON value.
+ *  - H7: 58000-character adversarial inputs for H1 to H6 finish under 2 s, unwiped.
  *
  * Only pure functions and env; no database, no tmux, no network.
  */
@@ -1108,3 +1117,367 @@ foreach ($n13Timed as $label => [$timed, $words]) {
         }
     }
 }
+
+$S = 'Zq7mW2xR8v';
+$bH = chr(92);
+$nl = static fn (string $s): string => str_replace("\n", '\\n', $s);
+
+echo "H1: YAML block scalars\n";
+$h1 = [
+    'literal block, two lines' => ["password: |\n  {$S}\n  more2{$S}\nnext: ok", [$S], ['next: ok', 'password:']],
+    'folded strip block' => ["password: >-\n  {$S}\nother: keep", [$S], ['other: keep']],
+    'indicator with a comment' => ["password: |  # the db pass\n  {$S}\nnext: ok", [$S], ['next: ok']],
+    'blank line inside the block' => ["db:\n  password: |\n    {$S}\n\n    S2line\n  user: app", [$S, 'S2line'], ['user: app', 'db:']],
+    'keep chomping' => ["password: >+\n  {$S}\nnext: ok", [$S], ['next: ok']],
+    'indent digit' => ["password: |2\n  {$S}\nnext: ok", [$S], ['next: ok']],
+    'name/value, name first' => ["- name: DB_PASSWORD\n  value: |\n    {$S}\n  other: keep", [$S], ['name: DB_PASSWORD', 'other: keep']],
+    'name/value, value first' => ["- value: |\n    {$S}\n  name: DB_PASSWORD", [$S], ['name: DB_PASSWORD']],
+    // TranscriptRedactor's keyword rule takes `[redacted]\nnext:` as one value (an escaped \n is not whitespace), so only ` ok"}` of the next line stays.
+    'escaped newlines in a JSON string' => ['{"content":"password: |' . $bH . 'n  ' . $S . $bH . 'nnext: ok"}', [$S], ['content', ' ok"}']],
+    'escaped newlines, name/value' => ['{"content":"- name: DB_PASSWORD' . $bH . 'n  value: |' . $bH . 'n    ' . $S . $bH . 'n  other: keep"}', [$S], ['name: DB_PASSWORD', 'other: keep']],
+];
+foreach ($h1 as $label => [$in, $secrets, $keep]) {
+    n12_redacted("H1 {$label} `" . $nl($in) . '`', $in, $secrets, $keep);
+}
+assert_true(str_contains($h1['escaped newlines in a JSON string'][0], $bH . 'n') && !str_contains($h1['escaped newlines in a JSON string'][0], "\n"), 'H1 precondition: the escaped form holds a literal backslash-n and no raw newline');
+check_unchanged('H1 an ordinary block scalar `log_format: |\n  %h %l\nlevel: info`', "log_format: |\n  %h %l\nlevel: info");
+$pipe = 'password: | grep x';
+$pipeOut = hredact($pipe);
+assert_true(is_string($pipeOut), "H1 `{$pipe}` does not crash");
+assert_true(str_contains((string) $pipeOut, '[redacted]'), "H1 `{$pipe}` is still redacted by the plain key rule");
+assert_equal($pipeOut, hredact((string) $pipeOut), "H1 redact is idempotent for `{$pipe}`");
+
+echo "H2: dotted property names\n";
+$h2 = [
+    "fs.s3a.secret.key={$S}" => 'fs.s3a.secret.key',
+    "fs.s3a.secret.key: {$S}" => 'fs.s3a.secret.key',
+    "app.api.key = {$S}" => 'app.api.key',
+];
+foreach ($h2 as $in => $name) {
+    n12_redacted("H2 `{$in}`", (string) $in, [$S], [$name]);
+}
+foreach (['app.log.level=debug', 'spring.main.banner-mode=off'] as $plain) {
+    check_unchanged("H2 `{$plain}`", $plain);
+}
+
+echo "H3: XML name/value pairs and keyword elements\n";
+$h3 = [
+    'name/value pair' => ["<name>fs.s3a.secret.key</name><value>{$S}</value>", [$S], ['<name>fs.s3a.secret.key</name>', '</value>']],
+    'Hadoop property, pretty' => ["<property>\n  <name>fs.s3a.secret.key</name>\n  <value>{$S}</value>\n</property>", [$S], ['<name>fs.s3a.secret.key</name>', '</property>']],
+    'value with a space' => ['<name>db.password</name><value>Zq7m W2xR8v</value>', ['Zq7m', 'W2xR8v'], ['<name>db.password</name>']],
+    'password element' => ["<password>{$S}</password>", [$S], ['</password>']],
+    'dotted element' => ["<db.password>{$S}</db.password>", [$S], ['</db.password>']],
+    'camelCase element' => ["<secretKey>{$S}</secretKey>", [$S], ['</secretKey>']],
+];
+foreach ($h3 as $label => [$in, $secrets, $keep]) {
+    n12_redacted("H3 {$label} `" . $nl($in) . '`', $in, $secrets, $keep);
+}
+foreach (['<name>log.level</name><value>debug</value>', '<compass>north</compass>', 'replace <token> with your value'] as $plain) {
+    check_unchanged("H3 `{$plain}`", $plain);
+}
+
+echo "H4: a keyword segment inside a quoted key\n";
+$h4 = [
+    '{"SecretString":"' . $S . '"}' => 'SecretString',
+    '{"clientSecretValue": "' . $S . '"}' => 'clientSecretValue',
+    '{"DB_PASSWORD_FILE_CONTENT":"' . $S . '"}' => 'DB_PASSWORD_FILE_CONTENT',
+    "['ApiKeyValue' => '{$S}']" => 'ApiKeyValue',
+    qf('{§SecretString§:§' . $S . '§}', 1) => 'SecretString',
+];
+assert_true(str_contains(qf('{§SecretString§:§x§}', 1), $bH . '"SecretString' . $bH . '"'), 'H4 precondition: the escaped form holds backslash-quote');
+foreach ($h4 as $in => $name) {
+    n12_redacted("H4 `{$in}`", (string) $in, [$S], [$name]);
+}
+foreach (['{"input_tokens": 1234, "output_tokens": 56}', '{"max_tokens":"4096"}', '{"tokenizer":"bpe"}', '{"passed":"5"}', '{"tokenCount": 12}', '{"bypassCache": true}', 'tests passed: 5'] as $plain) {
+    check_unchanged("H4 `{$plain}`", $plain);
+}
+
+echo "H5: PHP concatenation in a secret value\n";
+$h5 = [
+    "'password' => \$x . '{$S}'",
+    "'password' => 'pre' . '{$S}',",
+    "define('DB_PASSWORD', \$a . '{$S}');",
+    "\$password = \$x . '{$S}';",
+];
+foreach ($h5 as $in) {
+    n12_redacted("H5 `{$in}`", $in, [$S]);
+}
+
+echo "H6: value-first values holding a comma\n";
+n12_redacted('H6 `' . $nl("- value: ab,cd{$S}\n  name: DB_PASSWORD") . '`', "- value: ab,cd{$S}\n  name: DB_PASSWORD", ['ab', 'cd' . $S], ['name: DB_PASSWORD']);
+n12_redacted('H6 `{"value":123,"name":"DB_PASSWORD"}`', '{"value":123,"name":"DB_PASSWORD"}', ['123'], ['"name"', 'DB_PASSWORD']);
+
+echo "H7: performance on the new shapes\n";
+$h7 = [
+    'a) password: | then indented lines' => ['password: |' . "\n" . n12_fill("  line\n", 58000 - 12), 'password'],
+    'b)  value: | repeated' => [n12_fill(" value: |\n"), 'value'],
+    'c) <name>secret</name><value>x repeated' => [n12_fill('<name>secret</name><value>x'), 'name'],
+    'd) "aSecretB": repeated' => [n12_fill('"aSecretB":'), 'aSecretB'],
+    "e) 'password' => \$x .  repeated" => [n12_fill("'password' => \$x . "), 'password'],
+    'f) value: then a, repeated' => ['value: ' . n12_fill('a,', 58000 - 7), 'value'],
+    'g) name/value block scalar repeated' => [n12_fill("- name: DB_PASSWORD\n  value: |\n    x\n"), 'name'],
+    'h) <password>x repeated' => [n12_fill('<password>x'), 'password'],
+    'i) escaped block indicator then 58000 a, no closing quote' => ['{"content":"password: |' . $bH . 'n  ' . str_repeat('a', 58000), 'content'],
+    'j) escaped block scalar repeated' => [n12_fill('password: |' . $bH . 'n  x' . $bH . 'n'), 'password'],
+];
+foreach ($h7 as $label => [$timed, $word]) {
+    assert_true(strlen($timed) >= 58000, "H7 precondition: {$label} has at least 58000 characters");
+    $calls = [
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ];
+    foreach ($calls as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null, "H7 {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H7 %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $res = json_decode($stdout, true);
+        assert_true(is_array($res) && ($res['wiped'] ?? true) === false, "H7 {$label} via {$via}: the result is not just [redacted]");
+        assert_true(is_array($res) && str_contains((string) ($res['text'] ?? ''), $word), "H7 {$label} via {$via}: '{$word}' survives in the first 400 characters");
+    }
+}
+
+echo "H8: gutters, XML siblings and attributes, value-first commas, PHP newline concat, mid-key words\n";
+$ar = "\u{2192}";
+$bT = $bH . 't';
+$gut = static fn (string $s): string => str_replace(["\n", "\t"], [$bH . 'n', $bT], $s);
+$h8 = [
+    'F1 arrow gutter raw' => ["     3{$ar}  password: |\n     4{$ar}    {$S}\n     5{$ar}  user: app", [$S], ['user: app']],
+    'F1 tab gutter raw' => ["     1\tpassword: |\n     2\t  {$S}\n     3\tuser: app", [$S], ['user: app']],
+    'F1 arrow gutter escaped' => ['{"content":"' . $gut("     3{$ar}  password: |\n     4{$ar}    {$S}\n     5{$ar}  user: app") . '"}', [$S], ['user: app']],
+    'F1 tab gutter escaped' => ['{"content":"' . $gut("     1\tpassword: |\n     2\t  {$S}\n     3\tuser: app") . '"}', [$S], ['user: app']],
+    'F1 gutter name/value pair' => ["     1{$ar}  - name: DB_PASSWORD\n     2{$ar}    value: |\n     3{$ar}      {$S}\n     4{$ar}    other: keep", [$S], ['name: DB_PASSWORD', 'other: keep']],
+    'F1 tab gutter name/value pair' => ["     1\t- name: DB_PASSWORD\n     2\t  value: |\n     3\t    {$S}\n     4\t  other: keep", [$S], ['name: DB_PASSWORD', 'other: keep']],
+    'F2 sibling element' => ["<property>\n  <name>fs.s3a.secret.key</name>\n  <description>x</description>\n  <value>{$S}</value>\n</property>", [$S], ['<description>x</description>', '<name>fs.s3a.secret.key</name>']],
+    'F2 three siblings' => ["<name>fs.s3a.secret.key</name><description>a</description><final>true</final><source>b</source><value>{$S}</value>", [$S], ['<description>a</description>', '<source>b</source>']],
+    'F2 sibling, escaped newlines' => ['{"content":"' . $gut("<property>\n  <name>fs.s3a.secret.key</name>\n  <description>x</description>\n  <value>{$S}</value>\n</property>") . '"}', [$S], ['<description>x</description>']],
+    'F3 value-first, comma then more' => ["- value: ab,cd={$S}\n  name: DB_PASSWORD", [$S], ['name: DB_PASSWORD']],
+    'F4 PHP concat across a newline, array' => ["'password' => \$x\n    . '{$S}',", [$S], []],
+    'F4 PHP concat across a newline, define' => ["define('DB_PASSWORD', \$a\n  . '{$S}');", [$S], []],
+    'F5 attribute element' => ["<password type=\"plain\">{$S}</password>", [$S], ['</password>']],
+    'F5 dotted attribute element' => ["<db.password encrypted=\"false\">{$S}</db.password>", [$S], ['</db.password>']],
+    'F6 SecretString' => ['{"SecretString":"' . $S . '"}', [$S], ['SecretString']],
+    'F6 clientSecretValue' => ['{"clientSecretValue":"' . $S . '"}', [$S], ['clientSecretValue']],
+];
+foreach ($h8 as $label => [$in, $secrets, $keep]) {
+    n12_redacted("H8 {$label} `" . $nl(str_replace("\t", '\\t', $in)) . '`', $in, $secrets, $keep);
+}
+assert_true(!str_contains($h8['F1 arrow gutter escaped'][0], "\n") && str_contains($h8['F1 arrow gutter escaped'][0], $bH . 'n'), 'H8 precondition: the escaped gutter form has literal backslash-n and no raw newline');
+assert_true(!str_contains($h8['F1 tab gutter escaped'][0], "\t") && str_contains($h8['F1 tab gutter escaped'][0], $bT), 'H8 precondition: the escaped tab form has literal backslash-t and no raw tab');
+$h8Kept = [
+    'F2 plain name/description/value' => ['<name>log.level</name><description>d</description><value>debug</value>', ['debug', '<description>d</description>']],
+    'F5 passwordless' => ['<passwordless mode="x">hello</passwordless>', ['hello', '<passwordless mode="x">']],
+    'F6 token_type' => ['{"token_type":"bearer"}', ['bearer']],
+    'F6 secretName' => ['{"secretName":"prod-db"}', ['prod-db']],
+    'F6 secretArn' => ['{"secretArn":"arn:aws:x"}', ['arn:aws:x']],
+    'F6 PasswordPolicy' => ['{"PasswordPolicy":"strict"}', ['strict']],
+    'F6 camel SecretId' => ['{"SecretId":"prod-db"}', ['prod-db']],
+];
+foreach ($h8Kept as $label => [$in, $keep]) {
+    n12_kept("H8 {$label} `{$in}`", $in, $keep);
+}
+
+n12_redacted('H8 secret_id (a Vault credential) stays redacted', '{"secret_id":"6a174c20-f6de-a53c-74d2-6018fcceff64"}', ['6a174c20-f6de-a53c-74d2-6018fcceff64'], []);
+n12_redacted('H8 api_key_id stays redacted', '{"api_key_id":"Zq7mW2xR8v"}', ['Zq7mW2xR8v'], []);
+
+foreach (["password: x\n. Next sentence" => "\n. Next sentence", "password: foo\n.env is ignored" => "\n.env is ignored", "api_key = abc\n.gitignore lists" => "\n.gitignore lists"] as $in => $tail) {
+    assert_true(str_contains(HistoryText::redact($in), $tail), 'H8 a dot line after a value is kept: ' . json_encode($in));
+}
+
+foreach (["\$password = \"firstHalf\" .\n    \"Zq7mW2xR8v\";", "'password' => \$x\n.\n'Zq7mW2xR8v',"] as $in) {
+    n12_redacted('H8 concat with a newline after the dot ' . json_encode($in), $in, ['Zq7mW2xR8v'], []);
+}
+
+echo "H8: performance\n";
+$h8t = [
+    'arrow gutter lines repeated' => [n12_fill("     3{$ar}  password: |\n     4{$ar}    x\n"), 'password'],
+    'tab gutter lines repeated' => [n12_fill("     1\tpassword: |\n     2\t  x\n"), 'password'],
+    'escaped gutter lines repeated' => [n12_fill('     3' . $ar . '  password: |' . $bH . 'n     4' . $ar . '    x' . $bH . 'n'), 'password'],
+    'gutter name/value repeated' => [n12_fill("     1{$ar}  - name: DB_PASSWORD\n     2{$ar}    value: |\n     3{$ar}      x\n"), 'name'],
+    '<name>secret</name><description> repeated' => [n12_fill('<name>secret</name><description>'), 'name'],
+];
+foreach ($h8t as $label => [$timed, $word]) {
+    assert_true(strlen($timed) >= 58000, "H8 precondition: {$label} has at least 58000 characters");
+    $calls = [
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ];
+    foreach ($calls as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null, "H8 {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H8 %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $res = json_decode($stdout, true);
+        assert_true(is_array($res) && ($res['wiped'] ?? true) === false, "H8 {$label} via {$via}: the result is not just [redacted]");
+        assert_true(is_array($res) && str_contains((string) ($res['text'] ?? ''), $word), "H8 {$label} via {$via}: '{$word}' survives in the first 400 characters");
+    }
+}
+
+echo "H9: escaped consecutive block scalars, diff prefixes, node properties, dotted key words\n";
+$S2 = 'Zq7mW2xR8w';
+$e = static fn (string $s): string => '{"content":"' . str_replace("\n", $bH . 'n', $s) . '"}';
+$h9 = [
+    'G1 raw two pairs (guard)' => ["- name: DB_PASSWORD\n  value: |\n    {$S}\n- name: API_TOKEN\n  value: |\n    {$S2}\n", [$S, $S2], ['name: DB_PASSWORD', '- name: API_TOKEN']],
+    'G1 escaped two pairs' => ['{"c":"' . $nl("- name: DB_PASSWORD\n  value: |\n    {$S}\n- name: API_TOKEN\n  value: |\n    {$S2}\n") . '"}', [$S, $S2], ['name: DB_PASSWORD', '- name: API_TOKEN']],
+    'G1 escaped three pairs' => ['{"c":"' . $nl("- name: DB_PASSWORD\n  value: |\n    {$S}\n- name: API_TOKEN\n  value: |\n    {$S2}\n- name: AUTH_SECRET\n  value: |\n    {$S}\n") . '"}', [$S, $S2], ['name: DB_PASSWORD', '- name: API_TOKEN', '- name: AUTH_SECRET']],
+    'G2 plus prefix' => ["+password: |\n+  {$S}\n+user: app\n", [$S], ['+user: app']],
+    'G2 minus prefix' => ["-password: |\n-  {$S}\n-user: app\n", [$S], ['-user: app']],
+    'G2 context prefix' => [" password: |\n   {$S}\n user: app\n", [$S], ['user: app']],
+    'G2 plus escaped' => [$e("+password: |\n+  {$S}\n+user: app\n"), [$S], ['app']],
+    'G2 minus escaped' => [$e("-password: |\n-  {$S}\n-user: app\n"), [$S], ['app']],
+    'G2 context escaped' => [$e(" password: |\n   {$S}\n user: app\n"), [$S], ['user: app']],
+    'G3 !!str' => ["password: !!str |\n  {$S}\nuser: app\n", [$S], ['user: app']],
+    'G3 anchor' => ["password: &a |\n  {$S}\nuser: app\n", [$S], ['user: app']],
+    'G3 tag anchor folded strip' => ["password: !!str &a >-\n  {$S}\nuser: app\n", [$S], ['user: app']],
+    'G3 name/value pair' => ["- name: DB_PASSWORD\n  value: !!str |\n    {$S}\n  other: keep\n", [$S], ['name: DB_PASSWORD', 'other: keep']],
+    'G3 !!str escaped' => [$e("password: !!str |\n  {$S}\nuser: app\n"), [$S], ['app']],
+    'G3 anchor escaped' => [$e("password: &a |\n  {$S}\nuser: app\n"), [$S], ['app']],
+    'G3 tag anchor folded strip escaped' => [$e("password: !!str &a >-\n  {$S}\nuser: app\n"), [$S], ['app']],
+    'G3 name/value pair escaped' => [$e("- name: DB_PASSWORD\n  value: !!str |\n    {$S}\n  other: keep\n"), [$S], ['name: DB_PASSWORD', 'other: keep']],
+    'G4 json app.api.key' => ['{"name":"app.api.key","value":"' . $S . '"}', [$S], ['app.api.key']],
+    'G4 json aws.access.key' => ['{"name":"aws.access.key","value":"' . $S . '"}', [$S], ['aws.access.key']],
+    'G4 xml app.api.key' => ["<name>app.api.key</name><value>{$S}</value>", [$S], ['<name>app.api.key</name>']],
+];
+foreach ($h9 as $label => [$in, $secrets, $keep]) {
+    n12_redacted("H9 {$label} `" . $nl($in) . '`', $in, $secrets, $keep);
+}
+foreach ([
+    'name/value app.api.key' => [['name' => 'app.api.key', 'value' => $S]],
+    'api.key' => [['api.key' => $S]],
+    'access.key' => [['access.key' => $S]],
+] as $label => [$input]) {
+    assert_true(!str_contains(json_encode(HistoryText::redact_input($input)), $S), "H9 redact_input: '{$S}' is gone for {$label}");
+}
+$h9k = HistoryText::redact_input(['name' => 'app.log.level', 'value' => 'debug']);
+assert_true(str_contains(json_encode($h9k), 'debug'), 'H9 redact_input: app.log.level keeps debug');
+assert_equal(['key' => 'x'], HistoryText::redact_input(['key' => 'x']), 'H9 redact_input: a plain key is unaffected');
+
+echo "H9: performance\n";
+$h9t = [
+    'node properties without indicator' => [n12_fill('password: !!str &a '), 'password'],
+    'plus prefixed block scalar repeated' => [n12_fill("+password: |\n+  x\n"), 'password'],
+    'escaped name/value block scalars repeated' => [n12_fill('- name: DB_PASSWORD' . $bH . 'n  value: |' . $bH . 'n    x' . $bH . 'n'), 'name'],
+];
+foreach ($h9t as $label => [$timed, $word]) {
+    assert_true(strlen($timed) >= 58000, "H9 precondition: {$label} has at least 58000 characters");
+    $calls = [
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ];
+    foreach ($calls as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null, "H9 {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H9 %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $res = json_decode($stdout, true);
+        assert_true(is_array($res) && ($res['wiped'] ?? true) === false, "H9 {$label} via {$via}: the result is not just [redacted]");
+        assert_true(is_array($res) && str_contains((string) ($res['text'] ?? ''), $word), "H9 {$label} via {$via}: '{$word}' survives in the first 400 characters");
+    }
+}
+
+echo "H10: per-line diff prefixes\n";
+$OLD = 'Zq7mW2xR8o';
+$h10 = [
+    'a context header, -/+ body' => [" password: |\n-  {$OLD}\n+  {$S}\n user: app\n", [$OLD, $S], ['user: app']],
+    'b plus header, context body' => ["+password: |\n   {$S}\n+user: app\n", [$S], ['+user: app']],
+    'b minus header, context body' => ["-password: |\n   {$S}\n-user: app\n", [$S], ['-user: app']],
+    'c full unified hunk' => ["@@ -1,3 +1,3 @@\n db:\n-  password: |\n-    {$OLD}\n+  password: |\n+    {$S}\n   user: app\n", [$OLD, $S], ['user: app']],
+    'a context header, -/+ body escaped' => [$e(" password: |\n-  {$OLD}\n+  {$S}\n user: app\n"), [$OLD, $S], []],
+    'b plus header, context body escaped' => [$e("+password: |\n   {$S}\n+user: app\n"), [$S], []],
+    'b minus header, context body escaped' => [$e("-password: |\n   {$S}\n-user: app\n"), [$S], []],
+    'c full unified hunk escaped' => [$e("@@ -1,3 +1,3 @@\n db:\n-  password: |\n-    {$OLD}\n+  password: |\n+    {$S}\n   user: app\n"), [$OLD, $S], []],
+    'd plain guard' => ["password: |\n  {$S}\nuser: app\n", [$S], ['user: app']],
+    'd number gutter guard' => ["     3{$ar}  password: |\n     4{$ar}    {$S}\n     5{$ar}  user: app", [$S], ['user: app']],
+    'd list item guard' => ["- value: |\n    {$S}\n  name: DB_PASSWORD", [$S], ['name: DB_PASSWORD']],
+];
+foreach ($h10 as $label => [$in, $secrets, $keep]) {
+    n12_redacted("H10 {$label} `" . $nl($in) . '`', $in, $secrets, $keep);
+}
+
+echo "H10: performance\n";
+$timed = n12_fill(" password: |\n-  x\n+  x\n");
+assert_true(strlen($timed) >= 58000, 'H10 precondition: the mixed-prefix input has at least 58000 characters');
+foreach ([
+    'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+    'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+] as $via => $call) {
+    [$secs, $stdout] = n12_child($timed, $call);
+    assert_true($secs !== null, "H10 mixed prefixes via {$via}: finished without error inside the 20 s cap");
+    assert_true($secs !== null && $secs < 2.0, sprintf('H10 mixed prefixes via %s: took %s s (limit 2.0 s)', $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+    $res = json_decode($stdout, true);
+    assert_true(is_array($res) && ($res['wiped'] ?? true) === false, "H10 mixed prefixes via {$via}: the result is not just [redacted]");
+    assert_true(is_array($res) && str_contains((string) ($res['text'] ?? ''), 'password'), "H10 mixed prefixes via {$via}: 'password' survives in the first 400 characters");
+}
+
+echo "H11: passphrase keyword and long XML values\n";
+$h11 = [
+    'P passphrase=' => ["passphrase={$S}", [$S], []],
+    'P PASSPHRASE:' => ["PASSPHRASE: {$S}", [$S], []],
+    'P export SSH_PASSPHRASE' => ["export SSH_PASSPHRASE={$S}", [$S], []],
+    'P PHP array' => ["'passphrase' => '{$S}'", [$S], []],
+    'P define' => ["define('DB_PASSPHRASE', '{$S}');", [$S], []],
+    'P JSON' => ['{"passphrase":"' . $S . '"}', [$S], ['"passphrase"']],
+    'P YAML' => ["passphrase: {$S}\nuser: app\n", [$S], ['user: app']],
+    'P XML' => ["<passphrase>{$S}</passphrase>", [$S], ['</passphrase>']],
+];
+foreach ($h11 as $label => [$in, $secrets, $keep]) {
+    n12_redacted("H11 {$label} `" . $nl($in) . '`', $in, $secrets, $keep);
+}
+foreach (['tests passed: 5' => ['tests passed: 5'], 'enter a passphrase to continue' => ['enter a passphrase to continue']] as $in => $keep) {
+    n12_kept("H11 prose `{$in}`", $in, $keep);
+}
+foreach ([2001, 5000, 10000] as $len) {
+    $val = $S . substr(str_repeat('lorem ipsum dolor ', intdiv($len, 18) + 1), 0, $len) . $S;
+    $x11 = [
+        "X {$len} password" => ["<password>{$val}</password>", []],
+        "X {$len} name/value" => ["<name>fs.s3a.secret.key</name><value>{$val}</value>", ['<name>fs.s3a.secret.key</name>']],
+        "X {$len} password CDATA" => ["<password><![CDATA[{$val}]]></password>", []],
+        "X {$len} name/value CDATA" => ["<name>secret</name><value><![CDATA[{$val}]]></value>", ['<name>secret</name>']],
+    ];
+    foreach ($x11 as $label => [$in, $keep]) {
+        n12_redacted("H11 {$label}", $in, [$S], $keep);
+    }
+}
+
+echo "H11: performance\n";
+$h11t = [
+    'unclosed password CDATA repeated' => [n12_fill('<password><![CDATA['), 'password'],
+    'password with long text between repeated' => [n12_fill('<password>' . str_repeat('lorem ipsum ', 200)), 'password'],
+    'name/value CDATA repeated' => [n12_fill('<name>secret</name><value><![CDATA['), 'name'],
+];
+foreach ($h11t as $label => [$timed, $word]) {
+    assert_true(strlen($timed) >= 58000, "H11 precondition: {$label} has at least 58000 characters");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null, "H11 {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H11 %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $res = json_decode($stdout, true);
+        assert_true(is_array($res) && ($res['wiped'] ?? true) === false, "H11 {$label} via {$via}: the result is not just [redacted]");
+        assert_true(is_array($res) && str_contains((string) ($res['text'] ?? ''), $word), "H11 {$label} via {$via}: '{$word}' survives in the first 400 characters");
+    }
+}
+
+$bigStart = hrtime(true);
+HistoryText::redact(n12_fill('<password><![CDATA[a]b]', 232000));
+$bigSecs = (hrtime(true) - $bigStart) / 1e9;
+assert_true($bigSecs < 1.5, sprintf('H11 unclosed CDATA repeated to 232000 characters through redact(): took %.3f s (limit 1.5 s; an unbounded scan took 1.8 s)', $bigSecs));
+
+foreach ([
+    'two CDATA sections' => ['<password><![CDATA[x]]><![CDATA[Zq7mW2xR8v]]></password>', '<password>'],
+    'a closer inside the body' => ['<password><![CDATA[a]]>Zq7mW2xR8v]]></password>', '<password>'],
+    'CDATA then text' => ['<password><![CDATA[x]]>Zq7mW2xR8v</password>', '<password>'],
+    'name/value two CDATA sections' => ['<name>secret</name><value><![CDATA[x]]><![CDATA[Zq7mW2xR8v]]></value>', '<name>secret</name>'],
+] as $label => [$in, $keep]) {
+    n12_redacted("H11 {$label}", $in, ['Zq7mW2xR8v'], [$keep]);
+}
+
+$ansiE = "\x1b[33m";
+$ansiR = "\x1b[0m";
+foreach ([
+    'ANSI coloured key' => ["{$ansiE}password:{$ansiR} |\n  Zq7mW2xR8v\nuser: app\n", 'user: app'],
+    'ANSI coloured diff' => ["{$ansiE}+password: |{$ansiR}\n+  Zq7mW2xR8v\n+user: app\n", '+user: app'],
+] as $label => [$in, $keep]) {
+    n12_redacted("H12 {$label}", $in, ['Zq7mW2xR8v'], [$keep]);
+}
+
+test_exit();
