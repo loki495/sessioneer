@@ -496,7 +496,10 @@ deliberately narrow.
   model never appears as a chat choice. The endpoint is `OLLAMA_URL`
   (default `http://127.0.0.1:11434`), not the Quick Prompt router on 11435:
   that unit keeps one small classification model loaded and would evict it on
-  every turn.
+  every turn. `host-agent/install.sh` installs `sessioneer-ollama-chat.service`
+  for a loopback `OLLAMA_URL`; `tests/ollama_session_classify_baseline_live.php`
+  scores a model's classification of the tracked sessions against Sessioneer's
+  own status data.
 - **No quota row and no archive.** A local model has no usage window, and a
   killed session's transcript file stays on disk: there is no agent-side store
   to discover the conversation back from.
