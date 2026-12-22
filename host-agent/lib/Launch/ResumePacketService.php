@@ -61,7 +61,7 @@ class ResumePacketService
             return ['ok' => true, 'packet' => $packet];
         }
 
-        $launchRequest = ['action' => 'launch', 'agent' => 'claude', 'prompt' => $packet, 'workdir' => $workdir, 'task_id' => (int)$stepId];
+        $launchRequest = ['action' => 'launch', 'agent' => 'claude', 'prompt' => $packet, 'workdir' => $workdir, 'task_id' => (int)$stepId, 'launcher' => 'resume packet'];
 
         foreach (self::LAUNCH_KEYS as $key) {
             if (isset($request[$key])) {

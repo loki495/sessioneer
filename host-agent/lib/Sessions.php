@@ -79,9 +79,15 @@ function dispatch_action(array $request): array
         } catch (\InvalidArgumentException $e) {
             return ['ok' => false, 'error' => $e->getMessage(), 'message' => $e->getMessage()];
         }
+        if (($request['launcher'] ?? null) === 'mcp') {
+            unset($request['launcher'], $request['launcher_id']);
+        }
         $result = sessioneer_dispatch_action($request);
         if (($result['ok'] ?? false) && is_string($result['name'] ?? null)) {
             $name = $result['name'];
+            if ($action === 'create') {
+                sessioneer_record_dashboard_launch($name);
+            }
             try {
                 $result['tags'] = $tags === []
                     ? (SidecarStore::read_sidecar($name)['tags'] ?? [])
@@ -119,6 +125,10 @@ function dispatch_action(array $request): array
     }
 
     $result = sessioneer_dispatch_action($request);
+
+    if ($action === 'resume' && ($result['ok'] ?? false) === true && is_string($result['name'] ?? null)) {
+        sessioneer_record_dashboard_launch($result['name']);
+    }
 
     if (in_array($action, ['list', 'launch_list', 'launch_peers', 'launch_spawned'], true)) {
         $key = $action === 'launch_peers' ? 'peers' : 'sessions';
@@ -480,6 +490,19 @@ function sessioneer_with_custom_titles(array $result, string $detailSession = ''
     }
 
     return $result;
+}
+
+/** Stamps a session the dashboard created or resumed; a ledger failure never fails the launch. */
+function sessioneer_record_dashboard_launch(string $name): void
+{
+    try {
+        SidecarStore::set_launcher($name, 'dashboard', null);
+    } catch (\Throwable $e) {
+        error_log('Sessioneer could not record the launcher: ' . $e->getMessage());
+        if (Config::debug()) {
+            throw $e;
+        }
+    }
 }
 
 /**
@@ -970,6 +993,7 @@ function sessioneer_dispatch_action(array $request): array
                 'agent_session_id' => $resumeId,
                 'workdir' => $resumeWorkdir,
                 'profile' => $resumeProfile,
+                'launcher' => 'dashboard',
             ], static fn ($v): bool => $v !== null && $v !== ''));
 
         case 'switch_runtime':

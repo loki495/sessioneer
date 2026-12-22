@@ -870,6 +870,8 @@ final class FlowService
             'starting_mode' => ReceiverPicker::startingMode($agent, $mode),
             'allowed_tools' => $same ? ($old['allowed_tools'] ?? null) : null,
             'disallowed_tools' => $same ? ($old['disallowed_tools'] ?? null) : null,
+            'launcher' => 'rotation',
+            'launcher_id' => $old['agent_session_id'] ?? null,
         ]);
     }
 

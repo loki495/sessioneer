@@ -119,7 +119,7 @@ class AdoptService
             return ['ok' => true, 'dry_run' => true, 'prompt' => $prompt, 'board' => $board];
         }
 
-        $launchRequest = ['action' => 'launch', 'agent' => 'claude', 'prompt' => $prompt, 'workdir' => $workdir, 'task_id' => (int)$planId];
+        $launchRequest = ['action' => 'launch', 'agent' => 'claude', 'prompt' => $prompt, 'workdir' => $workdir, 'task_id' => (int)$planId, 'launcher' => 'adopt'];
 
         foreach (self::LAUNCH_KEYS as $key) {
             if (isset($request[$key])) {
