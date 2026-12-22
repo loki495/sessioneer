@@ -112,6 +112,7 @@
     </div>
     </details>
     <a class="ui-btn ui-btn-quiet ui-block" href="/history-search">Search history</a>
+    <a class="ui-btn ui-btn-quiet ui-block" href="/loose-ends">Loose ends</a>
     <div id="ui-archived" class="ui-stack"><p class="ui-muted ui-center">Loading&hellip;</p></div>
     <button type="button" class="ui-btn ui-btn-quiet ui-block" id="ui-archived-more" hidden>Show more</button>
   </section>

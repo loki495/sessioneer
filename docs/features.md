@@ -164,6 +164,13 @@ history: the final reply, commits, pull request URLs, test outcomes and the Dibs
 comments, completions and releases it wrote. `sessioneer --ledger TARGET` prints them
 under `Results:`; see docs/state.md, `ledger_results`.
 
+`sessioneer --loose-ends` and the dashboard's Loose ends page list work that stopped
+without a next owner, from the ledger joined with Dibs and the wake queue: an archived
+conversation that never reported done while its plan has open steps, a conversation never
+bound to a task or plan, "Waiting on other work" with nothing scheduled to wake it, a
+plan whose newest handoff nobody picked up, and "Continue in a different session" with
+nothing launched. See docs/cli.md, "Loose ends".
+
 ### Launch from the command line
 
 `bin/sessioneer` starts a headless Claude (or, with `--agent codex`, Codex, or

@@ -894,6 +894,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'retention_pin':
             return \HostAgent\History\RetentionService::mutate((string)$request['action'], $request);
 
+        case 'loose_ends':
+            return \HostAgent\Ledger\LooseEndsService::list($request);
+
         case 'history_search':
             return \HostAgent\History\HistorySearchService::search($request);
 

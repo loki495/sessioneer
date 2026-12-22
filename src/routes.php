@@ -62,6 +62,7 @@ $router->get('/wakes', [UiController::class, 'wakes']);
 $router->get('/history-retention', [UiController::class, 'historyRetention']);
 $router->post('/history-retention', [UiController::class, 'historyRetentionPost']);
 $router->get('/history-search', [UiController::class, 'historySearch']);
+$router->get('/loose-ends', [UiController::class, 'looseEnds']);
 $router->get('/project-status', [UiController::class, 'projectStatus']);
 $router->get('/project-status-data', [UiController::class, 'projectStatusData']);
 $router->get('/project-timeline', [UiController::class, 'projectTimeline']);

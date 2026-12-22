@@ -296,6 +296,45 @@ class LaunchLedgerStore
         return array_map(self::decode_row(...), $stmt->fetchAll(\PDO::FETCH_ASSOC));
     }
 
+    /**
+     * Every row, uncapped, for read-time joins that must see the whole ledger
+     * (successors and helpers of a conversation can lie outside any window).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function all(): array
+    {
+        $rows = self::db()->query('SELECT * FROM launch_ledger ORDER BY last_seen_at DESC, agent ASC, conversation_id ASC')->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(self::decode_row(...), $rows);
+    }
+
+    /**
+     * Per conversation: the newest `task` event value, the newest `state` value
+     * and time, and the time of the state before it (null when absent).
+     *
+     * @return array<string, array{task: ?string, state: ?string, state_at: ?int, previous_state_at: ?int}> keyed "agent\0conversation_id"
+     */
+    public static function event_summary(): array
+    {
+        $rows = self::db()->query("SELECT agent, conversation_id, kind, value, at FROM ledger_events WHERE kind IN ('task', 'state') ORDER BY id DESC")->fetchAll(\PDO::FETCH_ASSOC);
+        $out = [];
+        foreach ($rows as $row) {
+            $key = $row['agent'] . "\0" . $row['conversation_id'];
+            $out[$key] ??= ['task' => null, 'state' => null, 'state_at' => null, 'previous_state_at' => null];
+            if ($row['kind'] === 'task') {
+                $out[$key]['task'] ??= (string)$row['value'];
+            } elseif ($out[$key]['state'] === null) {
+                $out[$key]['state'] = (string)$row['value'];
+                $out[$key]['state_at'] = (int)$row['at'];
+            } elseif ($out[$key]['previous_state_at'] === null) {
+                $out[$key]['previous_state_at'] = (int)$row['at'];
+            }
+        }
+
+        return $out;
+    }
+
     private static function require_key(string $agent, string $conversationId): void
     {
         if ($agent === '' || $conversationId === '') {

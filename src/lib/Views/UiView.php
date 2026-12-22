@@ -423,6 +423,35 @@ class UiView extends View
         ]);
     }
 
+    public const LOOSE_END_GROUPS = [
+        'unfinished_on_open_plan' => 'Unfinished on an open plan',
+        'no_task' => 'No task or plan',
+        'waiting_without_wake' => 'Waiting with nothing to wake it',
+        'handoff_not_started' => 'Handoff not picked up',
+        'continue_without_launch' => 'Continue elsewhere, never launched',
+    ];
+
+    /** @param array<string, mixed> $data days (the submitted field), result (the host agent's loose_ends reply or null), error and embed */
+    public static function loose_ends_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : null;
+        $groups = array_fill_keys(array_keys(self::LOOSE_END_GROUPS), []);
+        foreach (($result['ok'] ?? false) === true && is_array($result['items'] ?? null) ? $result['items'] : [] as $item) {
+            if (is_array($item) && isset($groups[$item['case'] ?? ''])) {
+                $groups[$item['case']][] = $item;
+            }
+        }
+
+        return self::render('ui/loose-ends', [
+            'days' => is_string($data['days'] ?? null) ? $data['days'] : '',
+            'embed' => !empty($data['embed']),
+            'error' => is_string($data['error'] ?? null) ? $data['error'] : null,
+            'result' => $result,
+            'groups' => $groups,
+            'labels' => self::LOOSE_END_GROUPS,
+        ]);
+    }
+
     /** @param array<string, mixed> $data result (the host agent's project_status reply) and embed */
     public static function project_status_page(array $data): string
     {
