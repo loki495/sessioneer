@@ -407,7 +407,7 @@ Composer PSR-4 autoloaded from the one root `composer.json` — `public/`,
 (mirroring the host's own repo-root layout) so the same autoloader works
 in both places.
 
-### Five Claude Code hooks this app installs into `~/.claude/settings.json`
+### Seven Claude Code hooks this app installs into `~/.claude/settings.json`
 
 - **SessionStart** (`host-agent/hooks/session_start.php`) — Claude Code
   rotates to a new transcript-file UUID on `/clear`/`/compact`/`--resume`/
@@ -456,6 +456,16 @@ in both places.
   `TmuxService::tmux_session_panes()`'s old `working` key) was deleted
   outright, not left around unused — see CONTRIBUTING.md for the full
   reasoning. All three are pure-observe, same as PreToolUse.
+
+- **SessionEnd** (`host-agent/hooks/session_end.php`), **PreCompact**
+  (`host-agent/hooks/pre_compact.php`) and, last, **Stop** are history
+  lifecycle markers only: no import work runs in the hook itself.
+  `HostAgent\History\LifecycleMarker::trigger()` starts
+  `sessioneer-history-hook@<conversation id>.service` with a 2 s bounded,
+  never-throwing `systemctl --user start --no-block`, and that unit (which
+  loads `host-agent/.env`, unlike the hook's Claude environment) imports the
+  conversation and snapshots its transcript. Installed entries carry
+  `"timeout": 10`. See docs/hooks.md.
 
 Status writes require `SESSIONEER_SESSION_NAME`; the separate Stop session
 record requires `SESSIONEER_SELF`, which tracked tmux and headless sessions

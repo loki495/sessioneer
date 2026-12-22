@@ -167,6 +167,12 @@ echo "History snapshot timer units installed but NOT enabled - to copy Claude"
 echo "transcripts before cleanupPeriodDays deletes them, run:"
 echo "  systemctl --user enable --now sessioneer-history-snapshot.timer"
 
+# History lifecycle hook unit: the Stop, SessionEnd and PreCompact hooks start one instance per
+# conversation (sessioneer-history-hook@<conversation id>.service). Installed here, never
+# started or enabled: until both this unit and the hooks are installed the hooks do nothing.
+render_unit sessioneer-history-hook@.service
+systemctl --user daemon-reload
+
 # OpenCode headless server: unlike the two timers above, this one IS
 # enabled/started here - it's a live long-running daemon with no
 # un-configured no-op state (a missing OPENCODE_BIN either fails the

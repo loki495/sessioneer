@@ -18,7 +18,9 @@ declare(strict_types=1);
  * convention as every other hook this app installs.
  *
  * It also records session_state (SessionStateService) for any session with
- * SESSIONEER_SELF.
+ * SESSIONEER_SELF, and last, as a lifecycle marker, asks for this
+ * conversation's history import and transcript snapshot
+ * (HostAgent\History\LifecycleMarker; never throws, bounded wait).
  *
  * SESSIONEER_SESSION_NAME gate for the status write: same as the other hooks - a plain claude session
  * started by hand is a deliberate no-op.
@@ -26,6 +28,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/../lib/Sessions.php';
 
+use HostAgent\History\LifecycleMarker;
 use HostAgent\Services\PermissionMode;
 use HostAgent\Services\SessionStateService;
 use HostAgent\Stores\SessionStatusStore;
@@ -61,3 +64,5 @@ if ($sessionName !== false && $sessionName !== '') {
 if ((string)getenv('SESSIONEER_SELF') !== '') {
     SessionStateService::record_claude_stop($payload);
 }
+
+LifecycleMarker::trigger($payload);

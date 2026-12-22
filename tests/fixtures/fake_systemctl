@@ -1,0 +1,29 @@
+#!/bin/sh
+# Stand-in for the real `systemctl` (see tests/.env.testing's SYSTEMCTL_BIN), so no test ever starts,
+# stops or queries a real systemd unit. Controlled by environment variables, all optional:
+#   FAKE_SYSTEMCTL_LOG    file that gets one line per call: the argv joined by single spaces.
+#   FAKE_SYSTEMCTL_STDIN  file that receives whatever the call reads from stdin (a hook must not
+#                         pass its own stdin on).
+#   FAKE_SYSTEMCTL_NOISE  when set, the call prints a line to stdout and to stderr (a hook must
+#                         not let either reach its own output).
+#   FAKE_SYSTEMCTL_SLEEP  seconds to sleep before exiting; "<LOG>.done" is written only if the
+#                         sleep finished, so a killed call leaves no such file.
+#   FAKE_SYSTEMCTL_EXIT   exit code (default 0).
+if [ -n "${FAKE_SYSTEMCTL_LOG:-}" ]; then
+    echo "$*" >> "$FAKE_SYSTEMCTL_LOG"
+fi
+if [ -n "${FAKE_SYSTEMCTL_STDIN:-}" ]; then
+    cat > "$FAKE_SYSTEMCTL_STDIN"
+fi
+if [ -n "${FAKE_SYSTEMCTL_NOISE:-}" ]; then
+    echo "FAKE-SYSTEMCTL-STDOUT-NOISE"
+    echo "FAKE-SYSTEMCTL-STDERR-NOISE" >&2
+fi
+if [ -n "${FAKE_SYSTEMCTL_SLEEP:-}" ]; then
+    # Detached from the caller's pipes so a killed call cannot leave an orphan holding them open.
+    sleep "$FAKE_SYSTEMCTL_SLEEP" > /dev/null 2>&1 < /dev/null
+    if [ -n "${FAKE_SYSTEMCTL_LOG:-}" ]; then
+        echo done > "$FAKE_SYSTEMCTL_LOG.done"
+    fi
+fi
+exit "${FAKE_SYSTEMCTL_EXIT:-0}"

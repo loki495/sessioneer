@@ -275,10 +275,12 @@ For detailed agent version compatibility and known quirks, see [`docs/agent-comp
 ### Claude Code
 
 New Claude sessions run headless by default (below); the tmux runtime
-(`cc-*` sessions) is the alternative. In tmux, five hooks in
+(`cc-*` sessions) is the alternative. In tmux, hooks in
 `~/.claude/settings.json` (`SessionStart`, `PreToolUse`,
 `PermissionRequest`, `UserPromptSubmit`, and `Stop`) maintain transcript
-identity, flow state, permission details, mode, and the last response. The
+identity, flow state, permission details, mode, and the last response;
+`Stop`, `SessionEnd` and `PreCompact` also ask for an immediate history
+import and transcript snapshot ([`docs/hooks.md`](docs/hooks.md)). The
 installer merges only Sessioneer's entries and refuses to overwrite malformed
 JSON. The health check treats `$HOME`, `${HOME}` and a leading `~` as the home
 directory, so a settings file kept in a dotfiles repo with portable paths still
