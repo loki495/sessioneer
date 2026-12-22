@@ -145,6 +145,17 @@ else
     echo "  systemctl --user enable --now sessioneer-flow-reap.timer"
 fi
 
+# History import: imports the ledger's conversations into history.sqlite once a minute.
+# Installed but never enabled here: turning it on is a deliberate step (docs/state.md).
+render_unit sessioneer-history-import.service
+cp "$SCRIPT_DIR/systemd/sessioneer-history-import.timer" "$UNIT_DIR/sessioneer-history-import.timer"
+systemctl --user daemon-reload
+
+echo
+echo "History import timer units installed but NOT enabled - to start importing"
+echo "transcripts into history.sqlite, run:"
+echo "  systemctl --user enable --now sessioneer-history-import.timer"
+
 # OpenCode headless server: unlike the two timers above, this one IS
 # enabled/started here - it's a live long-running daemon with no
 # un-configured no-op state (a missing OPENCODE_BIN either fails the
