@@ -20,6 +20,7 @@ test_cli_flow_auto_continue.php 1
 test_cli_flow_rotate.php 3
 test_cli_flow_removed.php 3
 test_history_import_claude.php 5
+test_history_import_codex.php 4
 test_history_text.php 1
 test_peer_synthetic_send.php 68
 test_session_flow_auto_continue.php 1
