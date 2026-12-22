@@ -843,3 +843,15 @@ A dashboard card shows its title row, its chips, the flow band, the fact chips (
 status line, preview and "since you looked" lines sit under a **Details** chip and start collapsed. The
 open state is kept per session name in memory (`state.cardOpen`) and re-applied after every poll, so a refresh
 does not close a card you opened.
+
+## History retention page
+
+History search links to **Retention** (`/history-retention`). Archived conversations
+with imported history or snapshots appear under **Needs approval**, **Eligible**,
+**Waiting**, **Dibs unreadable** or **Kept**. Waiting shows the eligibility date.
+**Approve cleanup** and **Revoke approval** manage consent for open or unbound work;
+**Keep** pins a conversation durably and **Unkeep** clears that pin. Kept sessions
+are never cleaned. **Recently cleaned** shows cleanup reasons and removed counts.
+A banner explains when Dibs is off or unreadable. All preference forms require the
+session CSRF token and same origin; each response refreshes the list. The page
+preserves embedded mode. Saving approval does not run cleanup immediately.

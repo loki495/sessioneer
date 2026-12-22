@@ -886,6 +886,14 @@ function sessioneer_dispatch_action(array $request): array
         case 'ledger_list':
             return \HostAgent\Launch\LedgerService::list($request);
 
+        case 'retention_list':
+            return \HostAgent\History\RetentionService::list();
+
+        case 'retention_approve':
+        case 'retention_revoke':
+        case 'retention_pin':
+            return \HostAgent\History\RetentionService::mutate((string)$request['action'], $request);
+
         case 'history_search':
             return \HostAgent\History\HistorySearchService::search($request);
 

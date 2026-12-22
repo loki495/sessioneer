@@ -724,3 +724,12 @@ Session details recommend rotation or takeover based on the live source, claims 
 ## Remote MCP server
 
 An optional MCP server at `POST /mcp` (stateless Streamable HTTP, JSON-RPC) offers twelve read tools: `list_sessions`, `get_session`, `digest`, `quota_resets`, `list_ai_docs`, `get_ai_doc`, `get_cli_usage`, `get_usage`, `get_next`, `list_wakes`, `list_dropped` and `list_peers`. They report each session's end state (finished, working, waiting on a permission or question, quota, errored) without a model call, and every reply is redacted on the host. With `MCP_WRITE_ENABLED=1` and a token approved with the write box ticked (`sessions:write`), ten write tools join them: `launch_session`, `resume_session`, `kill_session`, `schedule_wake`, `cancel_wake`, `schedule_reset`, `rotate_session` and `offer_rotation` (prompts stamped as the connector, workdirs limited to `MCP_LAUNCH_ROOTS`, a stop never forced) beside `send_message` delivers a peer message stamped as the MCP connector, and `answer_prompt` answers a blocked prompt, permission requests included, after re-checking the option label against a fresh read and binding the answer to the prompt you read (`expected_request_id` for a headless session, `expected_fingerprint` from `get_session`'s `prompt_fingerprint` for a tmux one). `send_message` is refused for a tmux session waiting on a prompt, and both tools refuse control characters and blank values. The host agent also needs `MCP_WRITE_ENABLED=1`. Writes are rate limited (`MCP_WRITE_RATE_LIMIT`) and audited without their text. Access needs an opaque bearer token from the built-in OAuth 2.1 server (dynamic client registration limited to allowlisted redirect URIs, PKCE S256, a passphrase-gated approval page with a global lockout, rotating refresh tokens with reuse revocation). It is off unless `MCP_ENABLED=1`. See [mcp.md](mcp.md).
+
+### History retention
+
+Archived imported history and snapshots can be cleaned after a bound task has been
+closed for 30 days with no open parent. The period is configurable. Open or unbound
+work needs dashboard approval; durable Keep pins always prevent cleanup. Dibs lookup
+failures refuse the whole pass. Cursors, original transcripts, ledger records,
+events and extracted results survive. The daily cleanup timer is installed disabled;
+the entry script supports a dry run. See [storage and retention](state.md#history-retention).

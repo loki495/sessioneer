@@ -304,6 +304,15 @@ class SqliteDb
                 end_state TEXT,
                 PRIMARY KEY (agent, conversation_id)
             );
+            CREATE TABLE IF NOT EXISTS retention_approvals (
+                agent TEXT NOT NULL, conversation_id TEXT NOT NULL, approved_at INTEGER NOT NULL,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            CREATE TABLE IF NOT EXISTS retention_cleanups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL, conversation_id TEXT NOT NULL,
+                reason TEXT NOT NULL, entries_removed INTEGER NOT NULL, snapshots_removed INTEGER NOT NULL, cleaned_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS retention_cleanups_conversation ON retention_cleanups (agent, conversation_id);
             CREATE TABLE IF NOT EXISTS ledger_events (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 agent TEXT NOT NULL,

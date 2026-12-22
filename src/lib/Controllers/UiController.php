@@ -294,6 +294,50 @@ class UiController extends Controller
         echo json_encode($out);
     }
 
+    public function historyRetention(): void
+    {
+        $this->renderRetention();
+    }
+
+    public function historyRetentionPost(): void
+    {
+        AuthService::start_app_session();
+        if (!AuthService::same_origin_or_no_origin()) {
+            http_response_code(403);
+            echo 'Rejected: cross-origin request.';
+            return;
+        }
+        AuthService::require_csrf();
+        AuthService::close_app_session();
+        $op = is_string($_POST['op'] ?? null) ? $_POST['op'] : '';
+        $request = match ($op) {
+            'approve' => ['action' => 'retention_approve'],
+            'revoke' => ['action' => 'retention_revoke'],
+            'keep' => ['action' => 'retention_pin', 'pinned' => true],
+            'unkeep' => ['action' => 'retention_pin', 'pinned' => false],
+            default => null,
+        };
+        $banner = $request === null ? ['ok' => false, 'message' => 'Unknown retention operation'] : AgentClient::agent_call($request + [
+            'agent' => is_string($_POST['agent'] ?? null) ? $_POST['agent'] : '',
+            'conversation_id' => is_string($_POST['conversation_id'] ?? null) ? $_POST['conversation_id'] : '',
+        ]);
+        $this->renderRetention($banner);
+    }
+
+    /** @param array<string, mixed>|null $banner */
+    private function renderRetention(?array $banner = null): void
+    {
+        AuthService::start_app_session();
+        $token = AuthService::csrf_token();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-store');
+        echo UiView::history_retention_page([
+            'result' => AgentClient::agent_call(['action' => 'retention_list']),
+            'banner' => $banner, 'csrfToken' => $token,
+            'embed' => ($_GET['embed'] ?? $_POST['embed'] ?? '') === '1',
+        ]);
+    }
+
     /** The History search page: a GET form, one host `history_search` call when a query is given, results rendered on the server. */
     public function historySearch(): void
     {

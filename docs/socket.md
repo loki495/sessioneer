@@ -59,3 +59,24 @@ The assembled page is cached in the `project_status_cache` table of `sessions.sq
 `project_timeline` takes `project` (a mapped project key) and returns `{ok: true, project, days, degraded}`: seven UTC day buckets, today last, each `{date, completions, commits, sessions}` merging Dibs tasks closed that day, commits across the project's repos and worktrees (de-duplicated by SHA), and sessions whose last status change fell on it. `degraded` maps a source (`completions`, `commits`, `sessions`) to its failure message; that source's lists stay empty. An unknown, empty or non-string `project` returns `{ok: false, message: "Unknown project"}`.
 
 Tests: `tests/test_project_status_service.php` and `tests/test_project_status_actions.php`.
+
+## History retention actions
+
+- `retention_list`: returns `{ok, days, dibs, conversations, cleaned}`. `dibs` is
+  `ok`, `off` or `failed`. Conversations carry agent, conversation_id, session_name,
+  title, workdir, task_id, archived_at, last_seen_at, pinned, status, eligible_at,
+  task_state, parent_state, valid approved_at (else null), entries and snapshots.
+  Status is `pinned`, `eligible`, `waiting`, `needs_approval` or `unknown`; cleaned
+  contains the newest 50 tombstones with reason, counts and timestamp.
+- `retention_approve`: `{agent, conversation_id}`; revalidates current task state,
+  archive, pin and history; returns `{ok: true, approved_at}`.
+- `retention_revoke`: same identity; returns `{ok: true, revoked}`.
+- `retention_pin`: same identity plus a real boolean `pinned`; returns `{ok: true, pinned}`.
+
+Writes reject invalid identities or missing ledger rows with `{ok: false, message}`.
+Agent names match `[a-z][a-z0-9_-]{0,31}`; conversation ids match
+`[A-Za-z0-9_-]{1,128}`. Approval requires `needs_approval`; pins prevent approval.
+Every list/request reads current Dibs state, deduplicating task reads in that request.
+The normal socket timeout is 30 seconds; at about 0.3 seconds per distinct task,
+roughly 100 tasks fit, fewer with a slower configured command. Large lists may time
+out; no cleanup is performed by listing. No MCP tool exposes these actions.

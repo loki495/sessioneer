@@ -399,8 +399,17 @@ class SidecarStore
     {
         $stmt = self::db()->prepare('UPDATE sidecars SET pinned = :p WHERE session_name = :name');
         $stmt->execute([':p' => $pinned ? 1 : null, ':name' => $sessionName]);
-
-        return $stmt->rowCount() > 0;
+        if ($stmt->rowCount() === 0) return false;
+        try {
+            $row = self::read_sidecar($sessionName);
+            if (!empty($row['agent_session_id'])) {
+                LaunchLedgerStore::set_pinned((string)($row['agent'] ?? 'claude'), $row['agent_session_id'], $pinned);
+                if ($pinned) \HostAgent\History\RetentionStore::revoke((string)($row['agent'] ?? 'claude'), $row['agent_session_id']);
+            }
+        } catch (\Throwable $e) {
+            self::report_ledger_failure($e);
+        }
+        return true;
     }
 
     /**
@@ -660,6 +669,10 @@ class SidecarStore
 
         LaunchLedgerStore::upsert($agent, $conversationId, $fields);
         LaunchLedgerStore::clear_archived($agent, $conversationId);
+        if (!empty($row['pinned'])) {
+            LaunchLedgerStore::set_pinned($agent, $conversationId, true);
+            \HostAgent\History\RetentionStore::revoke($agent, $conversationId);
+        }
         if ($replaced) {
             LaunchLedgerStore::mark_archived($agent, $previous['conversation_id'], 'conversation replaced');
         }

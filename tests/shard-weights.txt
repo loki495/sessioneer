@@ -282,3 +282,8 @@ test_session_state_scan_calls.php 3
 test_cli_history_search.php 3
 test_history_search_service.php 3
 test_ui_history_search.php 3
+test_retention_policy.php 3
+test_retention_cleanup.php 3
+test_retention_actions.php 3
+test_retention_job.php 4
+test_ui_history_retention.php 3

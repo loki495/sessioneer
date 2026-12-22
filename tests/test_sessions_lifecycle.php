@@ -1131,9 +1131,9 @@ try {
     // targets, never touches a row with no resolved id at all. ---
     $declutterInput = [
         ['pid' => 100, 'cwd' => '/home/user', 'is_daemon_supervisor' => true],
-        ['pid' => 200, 'cwd' => '/tmp/cc-daemon-1000/abc/spare', 'resolved_agent_session_id' => 'sess-a', 'resolved_title' => 'Session A'],
+        ['pid' => 200, 'cwd' => sys_get_temp_dir() . '/cc-daemon-1000/abc/spare', 'resolved_agent_session_id' => 'sess-a', 'resolved_title' => 'Session A'],
         ['pid' => 201, 'cwd' => '/home/user/www/project-a', 'resolved_agent_session_id' => 'sess-a', 'resolved_title' => 'Session A'],
-        ['pid' => 300, 'cwd' => '/tmp/cc-daemon-1000/def/spare'],
+        ['pid' => 300, 'cwd' => sys_get_temp_dir() . '/cc-daemon-1000/def/spare'],
     ];
     $decluttered = BareProcessService::declutter_bare_list($declutterInput);
     assert_equal(2, count($decluttered), 'declutter_bare_list: drops the daemon supervisor row and collapses the matched pair down to one, leaving the untouched row alone');

@@ -103,8 +103,22 @@ final class ResultsExtractor
     public static function refresh(string $agent, string $conversationId): bool
     {
         $results = self::extract($agent, $conversationId);
+        if ($results === null) return false;
+        $previous = LaunchLedgerStore::results($agent, $conversationId);
+        if ($previous !== null && RetentionStore::was_cleaned($agent, $conversationId)) {
+            // History no longer holds the earlier evidence after retention.
+            $results['final_message'] ??= $previous['final_message'];
+            foreach (['commits', 'prs', 'tests', 'dibs'] as $field) {
+                $merged = [];
+                foreach (array_merge($previous[$field], $results[$field]) as $value) {
+                    $key = $field === 'commits' ? (string)$value['sha'] : json_encode($value, JSON_THROW_ON_ERROR);
+                    $merged[$key] = $value;
+                }
+                $results[$field] = array_values($merged);
+            }
+        }
 
-        return $results !== null && LaunchLedgerStore::write_results($agent, $conversationId, $results);
+        return LaunchLedgerStore::write_results($agent, $conversationId, $results);
     }
 
     /**
