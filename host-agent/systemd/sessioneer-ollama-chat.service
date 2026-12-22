@@ -1,0 +1,20 @@
+[Unit]
+Description=Ollama for Sessioneer chat sessions (--agent ollama)
+After=network-online.target
+
+[Service]
+Type=simple
+# Loopback only by design: Ollama has no authentication. Separate from
+# sessioneer-ollama.service so a chat turn never evicts the Quick Prompt
+# router's model.
+Environment=OLLAMA_HOST=@OLLAMA_CHAT_HOST@
+Environment=OLLAMA_KEEP_ALIVE=10m
+Environment=OLLAMA_MAX_LOADED_MODELS=1
+Environment=OLLAMA_NUM_PARALLEL=1
+ExecStart=@OLLAMA_BIN@ serve
+Nice=10
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
