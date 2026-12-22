@@ -111,6 +111,7 @@
       <select id="ui-archived-profile-filter" aria-label="Filter archived by profile"><option value="">All profiles</option></select>
     </div>
     </details>
+    <a class="ui-btn ui-btn-quiet ui-block" href="/history-search">Search history</a>
     <div id="ui-archived" class="ui-stack"><p class="ui-muted ui-center">Loading&hellip;</p></div>
     <button type="button" class="ui-btn ui-btn-quiet ui-block" id="ui-archived-more" hidden>Show more</button>
   </section>
