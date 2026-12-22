@@ -91,7 +91,7 @@ in the multi-session sheet.
 - **Desktop size.** From 1024px up the root font is 18px (every rem size scales with it), the centered
   column is 900px and sheets are about 700px wide, and the session bar's usage and
   context readout is larger. Below 1024px nothing changes.
-- **Wide layout (1100px and up).** The dashboard is a 380px sidebar and the open session shows beside it
+- **Wide layout (1100px and up).** The dashboard is a sidebar (380px by default, resizable) and the open session shows beside it
   in one iframe of `/session?session=X&embed=1` (`public/js/ui-shell.js`, the `.ui-detail` pane). Clicking a
   card, or any link to `/session?session=X`, selects the session and pushes `/?session=X`, so reload, back and
   shared links land on it; `/?session=X&jump_line=N` and a standalone `/session?session=X` open the same
@@ -112,6 +112,9 @@ in the multi-session sheet.
   it does nothing while a field has focus or a dialog is open. Below 1100px the dashboard
   and session pages are unchanged, and `/?session=X` opens the full `/session` page. The width is one value
   in three places: the media query in `ui.css` and the query strings in `ui-shell.js` and `ui.js`.
+  A drag handle (`#ui-resizer`) on the sidebar's right edge resizes it between 280px and 640px, always leaving
+  400px for the pane. Arrow keys move it by 20px, a double-click restores 380px, and the width is kept in
+  `localStorage` (`sessioneer.sidebarWidth`). Below 1100px the handle is hidden and nothing changes.
 - **Navigation.** A bottom tab bar (Sessions, Search, Archived, Status; at the foot of the sidebar in the
   wide layout) with a
   badge for sessions needing input, a floating "+ New" button, and a Settings

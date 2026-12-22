@@ -256,6 +256,8 @@
   <p class="ui-detail-empty ui-muted" id="ui-detail-empty">Select a session.</p>
   <iframe id="ui-detail-frame" class="ui-detail-frame" title="Session" hidden></iframe>
 </section>
+<?php /* Wide layout only (display:none below 1100px): the drag handle between sidebar and pane; ui-shell.js stores the width. */ ?>
+<div class="ui-resizer" id="ui-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" tabindex="0"></div>
 
 <script src="<?= \App\Assets::versioned_url('/js/ui-sheets.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-quota.js') ?>"></script>
