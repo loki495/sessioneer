@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * HostAgent\Services\TextScrubber::scrub(string $text, int $max): string, the
+ * redaction QuickPromptService used privately, now shared with the end-state webhook. Written before the implementation,
+ * from the Contract only. Intent notes per group:
+ *  - each redaction rule removes its secret (a filesystem path, `token=...` style pairs, an email, a 24+ character token)
+ *    without asserting the placeholder wording, which the Contract does not fix;
+ *  - control characters and ANSI escapes are neutralised, whitespace collapses, the result is trimmed;
+ *  - the cut: never longer than $max characters, multibyte text is not split, invalid UTF-8 gives '';
+ *  - env-style keys (`DB_PASSWORD=`, `GITHUB_TOKEN:`), `password is <value>` and AWS access key ids are redacted, while
+ *    `tokens used 500` and `secretary` are not;
+ *  - harmless text passes through unchanged;
+ *  - QuickPromptService still scrubs to 240 (it keeps its own private method or delegates; existing tests do not cover it,
+ *    so one reflection check lives here).
+ * Assumption where the Contract is silent: a cut text may end with an ellipsis, so only the length bound is asserted.
+ */
+
+require __DIR__ . '/lib/session_state.php';
+require __DIR__ . '/lib/inbox.php';
+
+use HostAgent\Services\TextScrubber;
+
+inbox_group('redaction rules', static function (): void {
+    $cases = [
+        'absolute path' => ['Failed to read /home/andres/www/app/.env now', '/home/andres'],
+        'two-segment path' => ['see /etc/passwd please', '/etc/passwd'],
+        'home path' => ['open ~/projects/secret/file', 'projects/secret'],
+        'token pair' => ['call failed token=abc123def456 retrying', 'abc123def456'],
+        'password colon' => ['password: hunter2hunter2 was wrong', 'hunter2hunter2'],
+        'api key' => ['api_key=sk_live_value_here failed', 'sk_live_value_here'],
+        'bearer' => ['Bearer eyJhbGciOi.payload.sig rejected', 'eyJhbGciOi'],
+        'email' => ['sent by jane.doe+x@example.co.uk yesterday', 'jane.doe'],
+        '30 char token' => ['id ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 end', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123'],
+        'env style assignment' => ['DB_PASSWORD=hunter2 was rejected', 'hunter2'],
+        'password is' => ['the password is hunter2 ok', 'hunter2'],
+        'env style colon' => ['GITHUB_TOKEN: abc123 was rejected', 'abc123'],
+        'aws access key id' => ['key AKIAIOSFODNN7EXAMPLE leaked', 'AKIAIOSFODNN7EXAMPLE'],
+        'authorization bearer' => ['Authorization: Bearer xyz123 rejected', 'xyz123'],
+        'authorization basic' => ['Authorization: Basic dXNlcjpwYXNz rejected', 'dXNlcjpwYXNz'],
+        'json authorization' => ['sent {"authorization": "Bearer xyz123"} rejected', 'xyz123'],
+        'json password with space' => ['sent {"password": "hunter 2"} rejected', 'hunter'],
+        'json password tail' => ['sent {"password": "hunter 2"} rejected', '2"'],
+        'quoted password with space' => ["login password='a b' rejected", 'a b'],
+        '24 char token' => ['id abcdefghijklmnopqrstuvwx end', 'abcdefghijklmnopqrstuvwx'],
+    ];
+
+    foreach ($cases as $label => [$input, $secret]) {
+        $out = TextScrubber::scrub($input, 300);
+        assert_true(!str_contains($out, $secret), "{$label}: the secret is gone from '{$out}'");
+        assert_true($out !== '', "{$label}: the rest of the text remains");
+    }
+
+    assert_true(str_contains(TextScrubber::scrub('token=abc123 failed again', 300), 'failed again'), 'text after a redacted pair stays');
+    assert_true(str_contains(TextScrubber::scrub('tokens used 500', 300), 'tokens'), 'a keyword inside a plain word is not a secret key');
+    assert_equal('secretary', TextScrubber::scrub('secretary', 300), 'secretary is unchanged');
+    assert_equal('Safe to archive this session.', TextScrubber::scrub('Safe to archive this session.', 300), 'harmless text is unchanged');
+    assert_equal('Waiting on Andres: pick a name', TextScrubber::scrub('Waiting on Andres: pick a name', 300), 'a waiting status line is unchanged');
+    assert_true(str_contains(TextScrubber::scrub('a 23 chars word abcdefghijklmnopqrstuvw end', 300), 'abcdefghijklmnopqrstuvw'), 'a 23 character word is not a token');
+});
+
+inbox_group('control characters, whitespace and trimming', static function (): void {
+    assert_equal('a b c', TextScrubber::scrub("a\x00b\x07c", 300), 'control characters become spaces');
+    assert_true(!str_contains(TextScrubber::scrub("\x1b[31mred\x1b[0m text", 300), "\x1b"), 'ANSI escapes are removed');
+    assert_true(str_contains(TextScrubber::scrub("\x1b[31mred\x1b[0m text", 300), 'red'), 'and the text they wrapped stays');
+    assert_equal('one two three', TextScrubber::scrub("  one \n\n two\t\tthree  ", 300), 'whitespace collapses to single spaces and is trimmed');
+    assert_equal('', TextScrubber::scrub('', 300), 'empty in, empty out');
+    assert_equal('', TextScrubber::scrub("  \n\t ", 300), 'only whitespace gives an empty string');
+});
+
+inbox_group('the cut and invalid input', static function (): void {
+    $long = str_repeat('word ', 200);
+
+    foreach ([300, 240, 50, 10] as $max) {
+        $out = TextScrubber::scrub($long, $max);
+        assert_true(mb_strlen($out) <= $max && mb_strlen($out) > 0, "never longer than {$max} characters (got " . mb_strlen($out) . ')');
+        assert_true(str_starts_with($out, 'word'), "the cut keeps the start of the text at {$max}");
+    }
+
+    $multi = TextScrubber::scrub(str_repeat('é', 500), 100);
+    assert_equal(1, preg_match('//u', $multi), 'a multibyte cut is still valid UTF-8');
+    assert_true(mb_strlen($multi) <= 100, 'and within the bound');
+    assert_equal('', TextScrubber::scrub("bad \xff\xfe bytes", 300), 'invalid UTF-8 gives an empty string');
+    assert_equal('exact', TextScrubber::scrub('exact', 5), 'text of exactly $max characters is not cut');
+});
+
+inbox_group('QuickPromptService still scrubs to 240', static function (): void {
+    $method = (new ReflectionClass(\HostAgent\Services\QuickPromptService::class))->getMethod('scrub');
+    $method->setAccessible(true);
+    $out = $method->invoke(null, 'failed at /home/andres/x/y token=abcdef123456 ' . str_repeat('long text ', 100));
+    assert_true(mb_strlen((string)$out) <= 240 && mb_strlen((string)$out) > 0, 'the result is at most 240 characters');
+    assert_true(!str_contains((string)$out, '/home/andres') && !str_contains((string)$out, 'abcdef123456'), 'and redacted');
+});
+
+test_exit();

@@ -637,6 +637,11 @@ deliberately narrow.
   exhausted quota pushes once per error. A long-enough working-to-idle transition pushes when finished is `now`. For
   Codex Remote a needs-you push carries the notice "Approval required in Codex Remote." (or "Input required in Codex
   Remote."), directing the user back to the owning app.
+- End-state webhook (optional): with `SESSIONEER_WEBHOOK_URL` and `SESSIONEER_WEBHOOK_SECRET` set, the push-check
+  timer POSTs a signed JSON event once per transition when a session newly needs you, stops on an error or quota, or
+  finishes, independently of Web Push. The payload carries ids, the state, the time, the ledger's task and launcher
+  and a scrubbed status line, never paths or prompt text; delivery retries twice and is bounded. See
+  [webhook.md](webhook.md).
 - Away and digest: `sessioneer --away`, `--back` and `--digest` (docs/cli.md, "Away and digest"), the dashboard
   **Away** button, away banner and digest sheet (docs/ui.md), and the `/away` and `/back` slash commands. Away
   changes notifications and the digest only. The digest groups what waits on you, what finished, what still runs,

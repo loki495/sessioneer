@@ -312,6 +312,12 @@ Docker-spawned, makes that impossible by construction — not by convention.
    independently of the push gate, to send automatic parent notices
    (docs/cli.md, "Automatic notices to the parent"); `PARENT_NOTIFY_ENABLED=0`
    turns it off.
+   After the Inbox annotation, the parent-notice pass and the cutoff-wake pass, and before the Web Push gate, the tick
+   runs the end-state webhook pass
+   (`WebhookService::tick()`, docs/webhook.md) whether or not Web Push is configured: off unless
+   `SESSIONEER_WEBHOOK_URL` and `SESSIONEER_WEBHOOK_SECRET` are valid, it detects nothing on an incomplete listing,
+   seeds silently on first enable, a URL or secret change, or after any disabled tick (which empties its tables), signs each attempt with HMAC-SHA256 and never logs the URL, secret
+   or body. Its state is the `webhook_*` tables of the sessions database.
    The tick lists the sessions through the dashboard's overlay (`sessioneer_with_flow`), annotates them once with
    `InboxService::annotate()` (which observes prompt wait times) and runs three passes, each in its own try/catch
    (a crash is logged at once and rethrown after the last pass in debug): the finished pass

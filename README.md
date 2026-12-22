@@ -76,6 +76,8 @@ from a real one.
 - **Remote MCP server (optional)**: a `POST /mcp` with its own OAuth 2.1 login,
   so a claude.ai connector can see session end states and, when you allow it,
   send a session a message or answer its prompt ([docs/mcp.md](docs/mcp.md)).
+- **End-state webhook (optional)**: a signed JSON POST to a URL you choose when a
+  session needs you, errors or finishes ([docs/webhook.md](docs/webhook.md)).
 - **Rename sessions**: from a session card's `...` menu or the session page's
   details, set your own name for any session; leave it empty to go back to the
   agent's title.
