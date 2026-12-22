@@ -581,6 +581,12 @@ class Config
         return self::int_config_at_least('HISTORY_IMPORT_MAX_BYTES', 8388608, 4096);
     }
 
+    /** How long one history import run may keep starting imports; the timer runs it every minute. */
+    public static function history_import_budget_seconds(): int
+    {
+        return self::int_config_at_least('HISTORY_IMPORT_BUDGET_SECONDS', 45, 1);
+    }
+
     private static function int_config_at_least(string $key, int $default, int $minimum): int
     {
         $value = trim(self::sessioneer_config($key, (string)$default));
