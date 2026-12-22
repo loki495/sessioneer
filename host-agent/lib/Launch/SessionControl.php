@@ -71,7 +71,7 @@ class SessionControl
         $name = self::resolve((string)($request['target'] ?? ''));
 
         if ($name === null) {
-            return self::show_bare($request) ?? self::not_found($request);
+            return self::show_bare($request) ?? LedgerService::as_shown((string)($request['target'] ?? '')) ?? self::not_found($request);
         }
 
         $detail = self::dispatch(['action' => 'session_detail', 'session' => $name]);
