@@ -593,9 +593,10 @@ try {
     $group('Select mode: a tap anywhere on a card toggles it and runs nothing else', static function () use (&$page, $base, $set, $log): void {
         $set();
         ms_open($page, $base);
+        // The folder line sits under the collapsed details. Open them through the real toggle before select mode:
+        // the open state is kept in the page state, so a poll refresh keeps it (a hand-added class would be reset).
+        ms_eval($page, 'window.__ms.card("a-idle").querySelector(\'[data-act="toggle-more"]\').click()');
         ms_select_mode($page);
-        // The folder line sits under the collapsed details; open them without going through a tap.
-        ms_eval($page, 'window.__ms.card("a-idle").classList.add("is-open")');
         $spots = [
             ['a-idle', '.ui-title', 'the title link'],
             ['a-idle', '.ui-path', 'the folder line'],
