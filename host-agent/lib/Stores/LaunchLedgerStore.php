@@ -26,7 +26,61 @@ class LaunchLedgerStore
 
     private static function db(): \PDO
     {
-        return SqliteDb::connect(Config::ledger_sqlite_path(), SqliteDb::ledger_schema());
+        $pdo = SqliteDb::connect(Config::ledger_sqlite_path(), SqliteDb::ledger_schema());
+        SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'end_state', 'TEXT');
+
+        return $pdo;
+    }
+
+    private const EVENT_KINDS = ['goal', 'task', 'state', 'now'];
+
+    /** The kind of final status line a conversation last reported, or null for text that is no status phrase. */
+    public static function end_state_for(string $statusLine): ?string
+    {
+        return match (true) {
+            $statusLine === 'All planned work is done.' => 'done',
+            $statusLine === 'Safe to archive this session.' => 'safe to archive',
+            str_starts_with($statusLine, 'Waiting on Andres:') => 'waiting on andres',
+            str_starts_with($statusLine, 'Waiting on other work:') => 'waiting on other work',
+            str_starts_with($statusLine, 'Continue in this session:') => 'continue here',
+            str_starts_with($statusLine, 'Continue in a different session:') => 'continue elsewhere',
+            default => null,
+        };
+    }
+
+    /** Appends one recorded state line (goal, task, state or now) to the conversation's history. */
+    public static function record_event(string $agent, string $conversationId, string $kind, string $value, ?int $at = null): void
+    {
+        self::require_key($agent, $conversationId);
+        if (!in_array($kind, self::EVENT_KINDS, true) || $value === '') {
+            throw new \InvalidArgumentException('A ledger event needs a kind of ' . implode(', ', self::EVENT_KINDS) . ' and a value');
+        }
+
+        self::db()->prepare('INSERT INTO ledger_events (agent, conversation_id, kind, value, at) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$agent, $conversationId, $kind, $value, $at ?? time()]);
+    }
+
+    /**
+     * @return list<array{id: int, agent: string, conversation_id: string, kind: string, value: string, at: int}> oldest first
+     */
+    public static function events(string $agent, string $conversationId, int $limit = 200): array
+    {
+        $stmt = self::db()->prepare('SELECT id, agent, conversation_id, kind, value, at FROM ledger_events WHERE agent = ? AND conversation_id = ? ORDER BY id ASC LIMIT ' . max(1, min(self::MAX_LIMIT, $limit)));
+        $stmt->execute([$agent, $conversationId]);
+
+        return array_map(
+            static fn (array $row): array => ['id' => (int)$row['id'], 'agent' => (string)$row['agent'], 'conversation_id' => (string)$row['conversation_id'], 'kind' => (string)$row['kind'], 'value' => (string)$row['value'], 'at' => (int)$row['at']],
+            $stmt->fetchAll(\PDO::FETCH_ASSOC),
+        );
+    }
+
+    public static function set_end_state(string $agent, string $conversationId, string $endState): bool
+    {
+        self::require_key($agent, $conversationId);
+        $stmt = self::db()->prepare('UPDATE launch_ledger SET end_state = ? WHERE agent = ? AND conversation_id = ?');
+        $stmt->execute([$endState, $agent, $conversationId]);
+
+        return $stmt->rowCount() > 0;
     }
 
     /**

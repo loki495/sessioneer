@@ -254,8 +254,18 @@ class SqliteDb
                 last_seen_at INTEGER NOT NULL,
                 archived_at INTEGER,
                 end_reason TEXT,
+                end_state TEXT,
                 PRIMARY KEY (agent, conversation_id)
             );
+            CREATE TABLE IF NOT EXISTS ledger_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                value TEXT NOT NULL,
+                at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ledger_events_conversation ON ledger_events (agent, conversation_id, id);
             CREATE INDEX IF NOT EXISTS launch_ledger_last_seen ON launch_ledger (last_seen_at);
             CREATE INDEX IF NOT EXISTS launch_ledger_task ON launch_ledger (task_id);
             CREATE INDEX IF NOT EXISTS launch_ledger_conversation ON launch_ledger (conversation_id);
