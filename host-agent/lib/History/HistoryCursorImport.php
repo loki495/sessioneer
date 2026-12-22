@@ -32,18 +32,24 @@ final class HistoryCursorImport
             $pdo = HistoryStore::db();
             $stat = self::stat($handle, $path);
             $cursor = HistoryStore::cursor_from($pdo, $agent, $conversationId);
+            $cleaned = $cursor !== null && RetentionStore::was_cleaned($agent, $conversationId);
             self::refuse_duplicate($cursor, $real);
             if ($cursor !== null && $cursor['path'] === $real && $cursor['inode'] === (int)$stat['ino']
                 && (int)$stat['size'] === $cursor['offset'] && (int)$stat['mtime'] === $cursor['mtime']) {
                 return self::result($conversationId, 0, 0, $cursor['offset'], $cursor['generation'], false, false, true);
             }
 
-            [$imported, $linesRead, $newOffset, $more, $generation, $reset] = self::in_transaction($pdo, function () use ($pdo, $agent, $conversationId, $handle, $path, $real, $profile, $maxBytes, $entriesForLine): array {
+            [$imported, $linesRead, $newOffset, $more, $generation, $reset] = self::in_transaction($pdo, function () use ($pdo, $agent, $conversationId, $handle, $path, $real, $profile, $maxBytes, $entriesForLine, $cleaned): array {
                 // Re-read both under the write lock: another importer may have moved the cursor, and the file may have grown.
                 $cursor = HistoryStore::cursor_from($pdo, $agent, $conversationId);
                 self::refuse_duplicate($cursor, $real);
                 $stat = self::stat($handle, $path);
                 $reset = $cursor !== null && self::needs_reset($cursor, $real, $stat, $handle);
+                if ($reset && $cleaned && (int)$stat['size'] >= $cursor['offset']
+                    && self::tail_hash($handle, $cursor['offset']) === $cursor['tail_hash']) {
+                    // A move or inode replacement must not resurrect cleaned lines when the cursor still matches.
+                    $reset = false;
+                }
                 $generation = $cursor === null ? 1 : ($reset ? $cursor['generation'] + 1 : $cursor['generation']);
                 $offset = $cursor === null || $reset ? 0 : $cursor['offset'];
                 $line = $cursor === null || $reset ? 0 : $cursor['line'];

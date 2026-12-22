@@ -158,6 +158,11 @@ echo "  systemctl --user enable --now sessioneer-history-import.timer"
 
 # History snapshots: copies Claude transcripts nearing cleanupPeriodDays once a day.
 # Installed but never enabled here, same as the import timer (docs/state.md).
+render_unit sessioneer-history-retention.service
+cp "$SCRIPT_DIR/systemd/sessioneer-history-retention.timer" "$UNIT_DIR/sessioneer-history-retention.timer"
+echo "History retention timer installed but NOT enabled. After reviewing eligibility:"
+echo "  systemctl --user enable --now sessioneer-history-retention.timer"
+
 render_unit sessioneer-history-snapshot.service
 cp "$SCRIPT_DIR/systemd/sessioneer-history-snapshot.timer" "$UNIT_DIR/sessioneer-history-snapshot.timer"
 systemctl --user daemon-reload

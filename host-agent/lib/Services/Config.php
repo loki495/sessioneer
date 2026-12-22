@@ -596,6 +596,11 @@ class Config
         return self::sessioneer_config('HISTORY_SNAPSHOT_DIR', self::sessioneer_repo_root() . '/host-agent/state/snapshots');
     }
 
+    public static function history_retention_days(): int
+    {
+        return self::int_config_at_least('HISTORY_RETENTION_DAYS', 30, 1);
+    }
+
     /**
      * Days before Claude's cleanupPeriodDays that the daily sweep starts copying a transcript.
      * The CLI does not document how it measures age or when its cleanup runs, hence the margin.

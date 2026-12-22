@@ -1,0 +1,10 @@
+[Unit]
+Description=Sessioneer history retention cleanup daily
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1d
+Unit=sessioneer-history-retention.service
+
+[Install]
+WantedBy=timers.target

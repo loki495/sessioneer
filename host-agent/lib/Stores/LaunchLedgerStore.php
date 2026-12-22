@@ -28,8 +28,20 @@ class LaunchLedgerStore
     {
         $pdo = SqliteDb::connect(Config::ledger_sqlite_path(), SqliteDb::ledger_schema());
         SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'end_state', 'TEXT');
+        SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'pinned_at', 'INTEGER');
 
         return $pdo;
+    }
+
+    public static function set_pinned(string $agent, string $id, bool $pinned, ?int $now = null): bool
+    {
+        self::require_key($agent, $id);
+        $stmt = self::db()->prepare('UPDATE launch_ledger SET pinned_at = ' . ($pinned ? 'COALESCE(pinned_at, ?)' : 'NULL') . ' WHERE agent = ? AND conversation_id = ?');
+        $stmt->execute($pinned ? [$now ?? time(), $agent, $id] : [$agent, $id]);
+        if ($pinned && $stmt->rowCount() > 0) {
+            self::db()->prepare('DELETE FROM retention_approvals WHERE agent = ? AND conversation_id = ?')->execute([$agent, $id]);
+        }
+        return $stmt->rowCount() > 0;
     }
 
     private const EVENT_KINDS = ['goal', 'task', 'state', 'now'];
@@ -194,6 +206,9 @@ class LaunchLedgerStore
         self::require_key($agent, $conversationId);
         $stmt = self::db()->prepare('UPDATE launch_ledger SET archived_at = NULL, end_reason = NULL WHERE agent = :agent AND conversation_id = :id');
         $stmt->execute([':agent' => $agent, ':id' => $conversationId]);
+        if ($stmt->rowCount() > 0) {
+            self::db()->prepare('DELETE FROM retention_approvals WHERE agent = ? AND conversation_id = ?')->execute([$agent, $conversationId]);
+        }
 
         return $stmt->rowCount() > 0;
     }
@@ -318,7 +333,7 @@ class LaunchLedgerStore
      */
     private static function decode_row(array $row): array
     {
-        foreach (['task_id', 'first_seen_at', 'last_seen_at', 'archived_at'] as $column) {
+        foreach (['task_id', 'first_seen_at', 'last_seen_at', 'archived_at', 'pinned_at'] as $column) {
             $row[$column] = $row[$column] !== null ? (int)$row[$column] : null;
         }
         $parent = is_string($row['parent']) ? json_decode($row['parent'], true) : null;

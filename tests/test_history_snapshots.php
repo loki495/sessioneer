@@ -150,7 +150,7 @@ function sweep(?int $now = NOW): mixed
 /** @param array<string, string> $errors */
 function swept(int $profiles, int $scanned, int $atRisk, int $created, int $unchanged, array $errors = []): array
 {
-    return ksorted(['profiles' => $profiles, 'scanned' => $scanned, 'at_risk' => $atRisk, 'created' => $created, 'unchanged' => $unchanged, 'errors' => $errors]);
+    return ksorted(['profiles' => $profiles, 'scanned' => $scanned, 'at_risk' => $atRisk, 'created' => $created, 'unchanged' => $unchanged, 'skipped_cleaned' => 0, 'errors' => $errors]);
 }
 
 /** Aborts the file when anything the code under test writes or reads points outside the temp root. */

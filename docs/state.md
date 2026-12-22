@@ -117,7 +117,7 @@ The tests keep this file under their throwaway `SIDECAR_DIR`; `tests/run.sh` ref
 
 Byte-for-byte copies of Claude Code transcripts, taken before the CLI's own `cleanupPeriodDays` cleanup can delete them. They live beside `history.sqlite` in `host-agent/state/snapshots` (`HISTORY_SNAPSHOT_DIR` overrides), laid out as `<agent>/<conversation id>/<sha256>.jsonl`: directories 0700, files 0600, each named after the sha256 of exactly the bytes it holds. `HostAgent\History\TranscriptSnapshots::snapshot()` reads the transcript once, writing a temp file in the conversation directory and renaming it into place; a copy whose hash already exists is not written again. After a new copy, every older copy of the same conversation whose bytes are an exact prefix of it is deleted, since it holds nothing the new one lacks; a copy of a rewritten or truncated transcript is not a prefix and stays. `list()` returns a conversation's copies, newest first.
 
-**Daily sweep.** `host-agent/history_snapshot_sweep.php` (`TranscriptSnapshotSweep::run()`), run by `sessioneer-history-snapshot.timer` (`OnCalendar=daily`, `Persistent=true`), scans `<config dir>/projects/*/<uuid>.jsonl` of every account from `Config::claude_profiles_to_scan()`, once per real file. A transcript whose modification time is at least `cleanupPeriodDays - HISTORY_SNAPSHOT_MARGIN_DAYS` days old (margin default 7; floored at 0) is copied. The CLI does not document how it measures age or when its cleanup runs, which is what the margin is for. Until retention exists every transcript counts as not yet eligible for cleanup. A failing file is logged as `sessioneer-history-snapshot: <path>: <message>` and the others continue (with `SESSIONEER_DEBUG=1` the run then fails). The script writes one stderr summary line when it made a copy or something failed. `install.sh` installs the timer and service but does not enable them: `systemctl --user enable --now sessioneer-history-snapshot.timer` turns the sweep on.
+**Daily sweep.** `host-agent/history_snapshot_sweep.php` (`TranscriptSnapshotSweep::run()`), run by `sessioneer-history-snapshot.timer` (`OnCalendar=daily`, `Persistent=true`), scans `<config dir>/projects/*/<uuid>.jsonl` of every account from `Config::claude_profiles_to_scan()`, once per real file. A transcript whose modification time is at least `cleanupPeriodDays - HISTORY_SNAPSHOT_MARGIN_DAYS` days old (margin default 7; floored at 0) is copied. The CLI does not document how it measures age or when its cleanup runs, which is what the margin is for. A cleanup tombstone suppresses another snapshot until the transcript modification time is later than the cleanup time; if the retention ledger is unreadable, the sweep keeps data by snapshotting normally (and rethrows in debug). A failing file is logged as `sessioneer-history-snapshot: <path>: <message>` and the others continue (with `SESSIONEER_DEBUG=1` the run then fails). The script writes one stderr summary line when it made a copy or something failed. `install.sh` installs the timer and service but does not enable them: `systemctl --user enable --now sessioneer-history-snapshot.timer` turns the sweep on.
 
 **Lifecycle hooks.** Claude's `Stop`, `SessionEnd` and `PreCompact` hooks start `sessioneer-history-hook@<conversation id>.service`, which imports that one conversation and snapshots its transcript at once instead of waiting for the timers ([hooks](hooks.md#stop--sessionend--precompact-history-lifecycle-markers)). `install.sh` installs the template unit and never starts it.
 
@@ -164,3 +164,50 @@ The optional Quick Prompt API adds two small SQLite stores:
 `QuickPromptStore` uses the shared WAL connection helper. Reservations are atomic inserts, and each response/reference update is a short independent write; no transaction remains open during agent dispatch or completion waiting. Reusing a key never automatically repeats an uncertain dispatch. Quick Prompt records survive a normal session kill, so an old retry returns its saved reference instead of creating a duplicate session; this does not recreate a deleted conversation. Preserve SIDECAR_DIR if idempotency must survive reboot. The web limiter uses a brief `BEGIN IMMEDIATE` reservation and a one-second busy timeout, without storing credentials or prompts.
 
 The Claude manager also holds a bounded terminal-result preview, request correlation ID, and tool-use flag in memory for the latest submitted turn. Sending another message clears the snapshot. Manager restart loses it, and Quick Prompt returns the session link when it cannot prove completion. Codex completion requires the native submission turn ID. See [Quick Prompt](quick-prompt.md) for schema and deployment configuration.
+
+## History retention
+
+The persistent ledger stores `pinned_at`, `retention_approvals` (agent, conversation id,
+approval time) and `retention_cleanups` (reason, removed counts, cleanup time). Pins
+survive sidecar removal. Mirroring a pinned sidecar pins its current conversation;
+ordinary mirrors never clear a durable pin. Pinning does not update activity time.
+
+Only archived ledger conversations with imported entries or snapshots are candidates.
+With a readable configured `SESSIONEER_STEP_CMD`, a task closed for
+`HISTORY_RETENTION_DAYS` (default 30, minimum 1; invalid values use 30), with no
+parent or a closed parent, becomes eligible. More recently closed tasks wait until
+the displayed date. Open tasks, open parents and unbound conversations require
+approval at `/history-retention`. Kept conversations cannot be cleaned or approved.
+An unreadable task is unknown. An unset command or any failed read refuses the
+whole cleanup pass, including previously approved conversations.
+
+Approval is valid only while archived, unpinned, needing approval, and with no
+activity newer than the approval. Keep removes approval; Unkeep never restores it.
+The cleanup job rechecks ledger state under a write lock immediately before deleting.
+
+`php host-agent/history_retention.php --dry-run` lists planned cleanup in its stderr
+summary without deleting. The job shares the history importer lock and skips if
+busy. It reads each distinct task once per pass before deleting anything and cleans
+at most 200 conversations, oldest archived first. Cleanup removes imported entries
+(and their FTS index) and snapshot copies, retains the import cursor, original agent
+transcript, ledger row, events and extracted results, and records actual removed
+counts. A partial snapshot failure is recorded; eligible leftovers retry on a later run,
+and approved leftovers need a fresh approval.
+The snapshot sweep skips a cleaned transcript until its mtime advances beyond the
+cleanup time. New transcript lines import normally from the retained cursor.
+
+`install.sh` installs the daily `sessioneer-history-retention.service` and `.timer`
+but never enables them. Review a dry run and enable explicitly when ready.
+
+Retention limits: every bound candidate, including a kept conversation, participates
+in Dibs preflight; an unreadable or deleted bound task refuses the whole pass.
+Partial snapshot failures consume approval as well as recording the tombstone;
+approved leftovers need a fresh approval before retrying. The import lock is
+nonblocking, so a busy daily run waits until the next timer activation.
+
+Approval freshness uses ledger activity. Resuming through Sessioneer updates the
+ledger and invalidates consent; resuming the agent directly outside Sessioneer may
+append content without changing that timestamp. Revoke approval before doing that.
+History reads use SQLite secure deletion. A source rewritten or truncated after
+cleanup may reset its cursor and re-import old content; this deliberately preserves
+data rather than filtering potentially new entries with absent or old timestamps.

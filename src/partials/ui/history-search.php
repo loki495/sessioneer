@@ -7,6 +7,7 @@ $value = static fn (string $key): string => (string)($form[$key] ?? '');
   <header>
     <a class="ui-icon-btn" href="/" aria-label="All sessions">&#8249;</a>
     <h1 class="ui-section-title">History search</h1>
+    <a href="/history-retention<?= $embed ? '?embed=1' : '' ?>">Retention</a>
   </header>
   <form method="get" action="/history-search" class="ui-stack">
     <?php if ($embed): ?><input type="hidden" name="embed" value="1"><?php endif ?>

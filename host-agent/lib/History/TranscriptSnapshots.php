@@ -110,6 +110,37 @@ final class TranscriptSnapshots
         return $entries;
     }
 
+    public static function remove_all(string $agent, string $id): int
+    {
+        self::validate_removal($agent, $id);
+        $dir = self::conversation_dir($agent, $id);
+        if (!is_dir($dir)) return 0;
+        $names = scandir($dir);
+        if ($names === false) throw new \RuntimeException('Cannot read snapshot directory ' . $dir);
+        $removed = 0;
+        foreach ($names as $name) {
+            $snapshot = preg_match(self::SNAPSHOT_NAME, $name) === 1;
+            if (!$snapshot && !str_starts_with($name, '.tmp-')) continue;
+            $path = $dir . '/' . $name;
+            if (!is_file($path) && !is_link($path)) continue;
+            if (!unlink($path)) throw new \RuntimeException('Cannot remove snapshot ' . $path);
+            if ($snapshot) $removed++;
+        }
+        $left = scandir($dir);
+        if ($left === false) throw new \RuntimeException('Cannot read snapshot directory ' . $dir);
+        if (count($left) === 2 && !rmdir($dir)) throw new \RuntimeException('Cannot remove snapshot directory ' . $dir);
+        return $removed;
+    }
+
+    public static function validate_removal(string $agent, string $id): void
+    {
+        $dir = self::conversation_dir($agent, $id);
+        $root = Config::history_snapshot_dir();
+        foreach ([$root, dirname($dir), $dir] as $level) {
+            if (is_link($level)) throw new \RuntimeException('Refusing symlink snapshot directory ' . $level);
+        }
+    }
+
     private static function conversation_dir(string $agent, string $conversationId): string
     {
         if (preg_match(self::AGENT_PATTERN, $agent) !== 1) {

@@ -400,6 +400,16 @@ class UiView extends View
 
     private const COUNT_LABELS = ['done' => 'Done', 'in_progress' => 'In progress', 'planned' => 'Planned', 'bugs' => 'Bugs', 'requests' => 'Requests'];
 
+    /** @param array<string, mixed> $data */
+    public static function history_retention_page(array $data): string
+    {
+        return self::render('ui/history-retention', [
+            'result' => is_array($data['result'] ?? null) ? $data['result'] : [],
+            'banner' => is_array($data['banner'] ?? null) ? $data['banner'] : null,
+            'csrfToken' => (string)($data['csrfToken'] ?? ''), 'embed' => !empty($data['embed']),
+        ]);
+    }
+
     /** @param array<string, mixed> $data form (the submitted fields), result (the host agent's history_search reply or null), error and embed */
     public static function history_search_page(array $data): string
     {
