@@ -38,8 +38,7 @@ final class HistoryCursorImport
                 return self::result($conversationId, 0, 0, $cursor['offset'], $cursor['generation'], false, false, true);
             }
 
-            $pdo->exec('BEGIN IMMEDIATE');
-            try {
+            [$imported, $linesRead, $newOffset, $more, $generation, $reset] = self::in_transaction($pdo, function () use ($pdo, $agent, $conversationId, $handle, $path, $real, $profile, $maxBytes, $entriesForLine): array {
                 // Re-read both under the write lock: another importer may have moved the cursor, and the file may have grown.
                 $cursor = HistoryStore::cursor_from($pdo, $agent, $conversationId);
                 self::refuse_duplicate($cursor, $real);
@@ -65,19 +64,40 @@ final class HistoryCursorImport
                         'tail_hash' => self::tail_hash($handle, $newOffset),
                     ], time());
                 }
-                $pdo->exec('COMMIT');
-            } catch (\Throwable $e) {
-                try {
-                    $pdo->exec('ROLLBACK');
-                } catch (\Throwable) {
-                    // SQLite may already have rolled back on its own; the original failure is what matters.
-                }
-                throw $e;
-            }
+
+                return [$imported, $linesRead, $newOffset, $more, $generation, $reset];
+            });
 
             return self::result($conversationId, $imported, $linesRead, $newOffset, $generation, $reset, $more, false);
         } finally {
             fclose($handle);
+        }
+    }
+
+    /**
+     * Runs $work inside one BEGIN IMMEDIATE transaction: the write lock is
+     * taken first so the work reads the cursor it will move, and a failure
+     * rolls everything back.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public static function in_transaction(\PDO $pdo, callable $work): mixed
+    {
+        $pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $result = $work();
+            $pdo->exec('COMMIT');
+
+            return $result;
+        } catch (\Throwable $e) {
+            try {
+                $pdo->exec('ROLLBACK');
+            } catch (\Throwable) {
+                // SQLite may already have rolled back on its own; the original failure is what matters.
+            }
+            throw $e;
         }
     }
 
@@ -202,7 +222,7 @@ final class HistoryCursorImport
     /**
      * @return array{conversation_id: string, imported: int, lines: int, offset: int, generation: int, reset: bool, more: bool, skipped: bool}
      */
-    private static function result(string $conversationId, int $imported, int $lines, int $offset, int $generation, bool $reset, bool $more, bool $skipped): array
+    public static function result(string $conversationId, int $imported, int $lines, int $offset, int $generation, bool $reset, bool $more, bool $skipped): array
     {
         return compact('imported', 'lines', 'offset', 'generation', 'reset', 'more', 'skipped') + ['conversation_id' => $conversationId];
     }
