@@ -6,7 +6,7 @@ Conversations live in each agent's own transcript files. Sessioneer itself keeps
 
 | File | Default location | Lifetime | Tables |
 | --- | --- | --- | --- |
-| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_state`, `session_offers`, `quota_snapshots`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends`, `push_alerts`, `push_alert_attempts`, `push_alert_seed` |
+| `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_state`, `session_offers`, `quota_snapshots`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends`, `push_alerts`, `push_alert_attempts`, `push_alert_seed`, `webhook_state`, `webhook_outbox`, `webhook_seed` |
 | `push.sqlite` | `host-agent/state/push.sqlite` (`PUSH_SQLITE_FILE` overrides) | persistent (a phone's push subscription must survive a reboot) | `push_subscriptions`, `push_session_state`, `push_quota_state`, `global_state`, `canned_messages`, `canned_seed` |
 | `ledger.sqlite` | `host-agent/state/ledger.sqlite` (`LEDGER_SQLITE_FILE` overrides) | persistent, rows never deleted | `launch_ledger`, `ledger_events`, `ledger_results` |
 | `history.sqlite` | `host-agent/state/history.sqlite` (`HISTORY_SQLITE_FILE` overrides) | persistent, created owner-only (0600); retention may prune it, never the ledger | `history_entries`, `history_cursors`, `history_fts` |
@@ -73,6 +73,14 @@ The three `push_alert*` tables belong to the needs-you and problem push pass (`P
 | `push_alerts` | `session_name` (primary key), `alert_key`, `kind` (`needs_you` or `problem`), `sent_at` | the one alert already handled for each session, so a wait or an error pushes once. A row is stored when its level is `digest` too, and when nobody is subscribed. It is removed when the session leaves that state or the list. `alert_key` is `r:<request id>` or `h:<sha1 of the question and option labels>` for a pending prompt (the same key the Inbox uses to time a wait), `a:<ask id>` for the newest open Codex ask (a prompt's key wins, an ask's beats the status line's), `s:<sha1 of the status line and its time>` for a "Waiting on Andres:" status line, and `p:<sha1 of the error text>` or `p:quota` for a problem |
 | `push_alert_attempts` | `session_name` (primary key), `alert_key`, `attempts` | failed sends so far for the alert being retried; after the third failed attempt for one key the alert is stored as sent |
 | `push_alert_seed` | `id` (always 1), `at` | written in the same transaction as the first `push_alerts` write. While it is absent, a tick stores every current wait and problem as sent and pushes nothing |
+
+The three `webhook_*` tables belong to the end-state webhook pass (`WebhookStore`; see [webhook.md](webhook.md)). A reboot clears them, so the next enabled tick seeds again and sends nothing for states that already existed.
+
+| Table | Columns | Meaning |
+| --- | --- | --- |
+| `webhook_state` | `session_name` (primary key), `transition_key`, `observed_at` | each listed session's last transition key: `blocked:<Inbox wait key, or sha1 of the status line and its time>`, `errored:<sha1 of the error text>`, `finished:<status line time>`, or `working`. A session whose state is unknown, or that only shows its account's exhausted quota, keeps its row; a session missing from a complete listing loses it |
+| `webhook_outbox` | `id`, `delivery_id` (unique), `session_name`, `event`, `body`, `attempts`, `next_at`, `created_at` | events still to send, with their fixed JSON body; each attempt signs it again. At most 100 rows (the oldest go first); a row leaves on a 2xx, a permanent failure or its third failed attempt |
+| `webhook_seed` | `id` (always 1), `fingerprint`, `at` | the HMAC-SHA256 of the URL keyed with the secret, for the configuration the state was seeded for. While it is absent or differs, a tick stores every current state, empties the outbox and sends nothing. A tick with the webhook off deletes all three tables' rows |
 
 ## `push.sqlite`
 

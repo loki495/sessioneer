@@ -222,6 +222,26 @@ class SqliteDb
                 value_json TEXT NOT NULL,
                 fetched_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS webhook_state (
+                session_name TEXT PRIMARY KEY,
+                transition_key TEXT NOT NULL,
+                observed_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS webhook_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                delivery_id TEXT NOT NULL UNIQUE,
+                session_name TEXT NOT NULL,
+                event TEXT NOT NULL,
+                body TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS webhook_seed (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                fingerprint TEXT NOT NULL,
+                at INTEGER NOT NULL
+            );
             SQL;
     }
 

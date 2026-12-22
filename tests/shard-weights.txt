@@ -290,3 +290,6 @@ test_ui_history_retention.php 3
 test_loose_ends_service.php 8
 test_cli_loose_ends.php 2
 test_ui_loose_ends.php 2
+test_webhook_service.php 30
+test_text_scrubber.php 1
+test_push_trigger_webhook.php 12
