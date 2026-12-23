@@ -171,6 +171,11 @@ bound to a task or plan, "Waiting on other work" with nothing scheduled to wake 
 plan whose newest handoff nobody picked up, and "Continue in a different session" with
 nothing launched. See docs/cli.md, "Loose ends".
 
+Archiving refuses an unfinished session (last state not done and no handoff on its task or
+plan newer than its last turn) unless you confirm on the dashboard or pass
+`sessioneer --kill TARGET --force-archive REASON`; the reason is kept on the ledger. See
+docs/cli.md, "Archive guard".
+
 ### Launch from the command line
 
 `bin/sessioneer` starts a headless Claude (or, with `--agent codex`, Codex, or

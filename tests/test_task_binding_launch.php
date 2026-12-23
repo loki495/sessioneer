@@ -23,6 +23,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-task-binding-' . getmypid();
@@ -167,7 +168,7 @@ foreach ([
         $leaked++;
         // Not refused: stop it so the later sections still have room for sessions.
         $madeSessions[] = (string)$refused['name'];
-        dispatch_action(['action' => 'launch_kill', 'target' => (string)$refused['name'], 'force' => true]);
+        dispatch_action(['action' => 'launch_kill', 'target' => (string)$refused['name'], 'force' => true, 'force_archive' => 'test cleanup']);
     }
 }
 assert_equal(0, $leaked, 'no invalid id launched a session');
@@ -303,6 +304,7 @@ echo "Resume of an untracked conversation\n";
 $transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $workdir);
 @mkdir($transcriptDir, 0700, true);
 file_put_contents("{$transcriptDir}/{$plainConversation}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
+archive_guard_mark_finished($plainName);
 assert_true((dispatch_action(['action' => 'kill', 'session' => $plainName])['ok'] ?? false) === true, 'the unbound session is killed, archiving its conversation');
 $sidecarsBefore = count(SidecarStore::list_runtime_sidecars('headless'));
 $spawnsBefore = count(spawns($m));
@@ -331,6 +333,7 @@ assert_equal(77, SidecarStore::read_sidecar($resumedName)['task_id'] ?? null, 'a
 echo "Resume without an id\n";
 $boundId = $boundConversation;
 file_put_contents("{$transcriptDir}/{$boundId}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
+archive_guard_mark_finished($boundName);
 assert_true((dispatch_action(['action' => 'kill', 'session' => $boundName])['ok'] ?? false) === true, 'the bound session is killed');
 $spawnsBefore = count(spawns($m));
 $resumedPlain = launch(['agent_session_id' => $boundId, 'prompt' => 'resumed without']);

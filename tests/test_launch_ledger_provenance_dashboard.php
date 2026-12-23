@@ -28,6 +28,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 require_once __DIR__ . '/lib/free_port.php';
 
@@ -232,6 +233,7 @@ $resumedName = (string)($resumed['name'] ?? '');
 assert_equal(['dashboard', null], stamp_of($resumedName), 'the resumed session is stamped dashboard');
 assert_equal(['dashboard', null], ledger_of('claude', $archivedConv), 'and so is the conversation\'s ledger row');
 assert_true((bool)wait_until(static fn (): bool => status_of($resumedName) === 'idle'), 'the resumed session settles');
+archive_guard_mark_finished($resumedName);
 assert_equal(true, act(['action' => 'kill', 'session' => $resumedName])['ok'] ?? null, 'it is killed');
 $later = dispatch_action(['action' => 'launch', 'agent_session_id' => $archivedConv, 'prompt' => 'cli resume']);
 $made[] = (string)($later['name'] ?? '');
@@ -246,6 +248,7 @@ $made[] = $adoptName;
 $adoptConv = conv_of($adoptName);
 canned_transcript($adoptConv, $workdir);
 assert_true((bool)wait_until(static fn (): bool => status_of($adoptName) === 'idle'), 'the adopted session settles');
+archive_guard_mark_finished($adoptName);
 act(['action' => 'kill', 'session' => $adoptName]);
 $redo = act(['action' => 'resume', 'workdir' => $workdir, 'agent_session_id' => $adoptConv]);
 assert_equal(true, $redo['ok'] ?? null, 'the dashboard resumes it' . (($redo['ok'] ?? false) === true ? '' : ' - got ' . json_encode($redo)));

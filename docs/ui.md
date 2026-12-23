@@ -468,6 +468,16 @@ When the latest assistant reply ends with `Safe to archive this session.` or
 the transcript. Confirming opens the archived conversation. Sessioneer rechecks
 the session state before archiving.
 
+**Archive guard confirm.** When the host refuses to archive an unfinished session
+(its reply has `needs_archive_confirm`; docs/cli.md, "Archive guard"), the four archive
+buttons (**Kill** on a card, **Archive** on a search hit, **Kill session** in the session
+details sheet and **Archive session** on the session page) open a browser prompt with
+the host's message and "Archive anyway? Reason (kept on the ledger):". Cancel leaves
+the session alone. OK resends the same action with `force_archive` set to the reason,
+or to `Confirmed on the dashboard` when the answer is blank; the host stores it on the
+ledger row. **Kill inactive > 12h** never asks: it keeps unfinished sessions and its
+message ends with `(kept unfinished: a, b)`.
+
 **No zoom.** Every page sets `maximum-scale=1, user-scalable=no` in its viewport meta and
 `touch-action: pan-x pan-y` on `html`; the layout also cancels the `gesture*` events, which iOS
 Safari raises for a pinch even when the meta tag forbids it.

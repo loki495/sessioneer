@@ -34,6 +34,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-launch-provenance-' . getmypid();
@@ -184,7 +185,6 @@ echo "An explicit launcher\n";
 foreach ([
     'adopt' => 'plan-800',
     'dashboard' => null,
-    'quick prompt' => 'a1b2c3d4',
     'resume packet' => '2886',
     'rotation' => null,
     'cli' => null,
@@ -193,6 +193,9 @@ foreach ([
     $name = fresh(['launcher' => $kind] + ($id === null ? [] : ['launcher_id' => $id]));
     assert_equal([$kind, $id], stamp_of($name), "launcher '{$kind}' with " . ($id === null ? 'no id' : "id {$id}") . ' is stamped as given');
 }
+// A quick prompt launcher exempts a session from the archive guard, so the socket launch action strips it.
+$quick = fresh(['launcher' => 'quick prompt', 'launcher_id' => 'a1b2c3d4']);
+assert_equal(['cli', null], stamp_of($quick), "launcher 'quick prompt' with id a1b2c3d4 is stripped from a socket launch: stamped cli with no id");
 $adopted = fresh(['launcher' => 'adopt', 'launcher_id' => 'plan-801']);
 $adoptConv = conv_of($adopted);
 assert_equal(['adopt', 'plan-801'], ledger_of($adoptConv), 'the ledger row has the explicit pair');
@@ -234,6 +237,7 @@ $transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]
 @mkdir($transcriptDir, 0700, true);
 file_put_contents("{$transcriptDir}/{$cliConv}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
 assert_true((bool)wait_until(static fn (): bool => status_of($cli) === 'idle'), 'the first session is idle before it is stopped');
+archive_guard_mark_finished($cli);
 $killed = dispatch_action(['action' => 'launch_kill', 'target' => $cli]);
 assert_equal(true, $killed['ok'] ?? null, 'the first session is stopped' . (($killed['ok'] ?? false) === true ? '' : ' - got ' . json_encode($killed)));
 assert_equal(null, SidecarStore::read_sidecar($cli), 'its sidecar is gone');
@@ -243,6 +247,7 @@ $resumedName = (string)($resumed['name'] ?? '');
 assert_equal(['adopt', 'plan-9'], stamp_of($resumedName), 'the resumed session\'s own sidecar takes the resuming launcher');
 assert_equal(['cli', null], ledger_of($cliConv), 'but the ledger row of the conversation keeps its first launcher');
 assert_true((bool)wait_until(static fn (): bool => status_of($resumedName) === 'idle' && has_result($m, 'echo: resume words')), 'the resumed session settles');
+archive_guard_mark_finished($resumedName);
 dispatch_action(['action' => 'launch_kill', 'target' => $resumedName]);
 $plain = launch(['agent_session_id' => $cliConv, 'prompt' => 'plain resume']);
 assert_equal('resumed', $plain['action'] ?? null, 'a plain resume works too');

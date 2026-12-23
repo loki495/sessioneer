@@ -9,6 +9,7 @@ use HostAgent\Services\OpenCodeTranscriptService;
 use HostAgent\Services\SessionLifecycleService;
 use HostAgent\Services\TmuxService;
 use HostAgent\Services\TranscriptRouter;
+use HostAgent\Stores\LaunchLedgerStore;
 use HostAgent\Stores\SidecarStore;
 use HostAgent\Stores\SessionStatusStore;
 use HostAgent\Services\Config;
@@ -28,25 +29,45 @@ class LaunchService
         'opencode' => OpenCodeSessionLauncher::class,
     ];
 
+    public const FORCE_ARCHIVE_FROM_SESSION = '--force-archive is for Andres: a tracked session cannot archive over the guard';
+
     public const NO_TASK_WARNING = 'No Dibs task or plan is bound to this session: give a task id (--task) or a reason for having none (--no-task).';
 
     /** @param array<string, mixed> $request */
     public static function no_task_reason_error(array $request): ?string
     {
-        if (!array_key_exists('no_task_reason', $request) || $request['no_task_reason'] === null) {
+        if (!array_key_exists('no_task_reason', $request)) {
             return null;
         }
-        $reason = $request['no_task_reason'];
+        $invalid = self::reason_error('--no-task', $request['no_task_reason']);
+        if ($invalid !== null) {
+            return $invalid;
+        }
 
-        if (!is_string($reason) || mb_strlen(trim($reason)) < 1 || mb_strlen(trim($reason)) > 200) {
-            return '--no-task needs a reason of 1 to 200 characters';
+        return $request['no_task_reason'] !== null && ($request['task_id'] ?? null) !== null ? '--task and --no-task cannot be combined' : null;
+    }
+
+    /** @param array<string, mixed> $request */
+    public static function force_archive_error(array $request): ?string
+    {
+        return array_key_exists('force_archive', $request) ? self::reason_error('--force-archive', $request['force_archive']) : null;
+    }
+
+    /** Null for no reason or a valid one: trimmed 1 to 200 characters of valid UTF-8 with no control or format characters. */
+    public static function reason_error(string $flag, mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+        if (!is_string($value) || mb_strlen(trim($value)) < 1 || mb_strlen(trim($value)) > 200) {
+            return "{$flag} needs a reason of 1 to 200 characters";
         }
         // Format and line-separator characters can reorder or split terminal output; invalid UTF-8 fails the match.
-        if (preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', trim($reason)) !== 0) {
-            return '--no-task reason must be valid UTF-8 with no control or format characters';
+        if (preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', trim($value)) !== 0) {
+            return "{$flag} reason must be valid UTF-8 with no control or format characters";
         }
 
-        return ($request['task_id'] ?? null) !== null ? '--task and --no-task cannot be combined' : null;
+        return null;
     }
 
     /** @param array<string, mixed> $request */
@@ -335,9 +356,26 @@ class LaunchService
      */
     public static function kill(array $request): array
     {
+        $invalid = self::force_archive_error($request);
+        if ($invalid !== null) {
+            return ['ok' => false, 'message' => $invalid];
+        }
+        $forceArchive = is_string($request['force_archive'] ?? null) ? trim($request['force_archive']) : null;
+        // Guards against an agent's own cleanup, not a hostile process: the socket is the trust boundary.
+        if ($forceArchive !== null && is_string($request['from'] ?? null) && SessionControl::resolve(trim($request['from'])) !== null) {
+            return ['ok' => false, 'message' => self::FORCE_ARCHIVE_FROM_SESSION];
+        }
+
         $target = is_string($request['target'] ?? null) ? trim($request['target']) : '';
         $name = SessionControl::resolve($target);
         $sidecar = $name !== null ? SidecarStore::read_sidecar($name) : null;
+
+        if ($name !== null && $forceArchive === null) {
+            $refusal = ArchiveGuard::check($name);
+            if ($refusal !== null) {
+                return $refusal;
+            }
+        }
 
         // A terminal (tmux) session of any agent has no launcher: it is a pane.
         $terminal = $sidecar !== null
@@ -345,12 +383,41 @@ class LaunchService
             : in_array($target, array_column(TmuxService::list_tracked_tmux_sessions(), 'name'), true);
 
         if ($terminal) {
-            return self::kill_terminal($name ?? $target, !empty($request['force']));
+            $reply = self::kill_terminal($name ?? $target, !empty($request['force']));
+        } else {
+            $launcher = self::launcher_for($request);
+            $reply = $launcher instanceof SessionLauncher ? $launcher->kill($request) : $launcher;
         }
 
-        $launcher = self::launcher_for($request);
+        if ($forceArchive !== null && ($reply['ok'] ?? false) === true) {
+            self::record_force_archive($sidecar, $forceArchive);
+        }
 
-        return $launcher instanceof SessionLauncher ? $launcher->kill($request) : $launcher;
+        return $reply;
+    }
+
+    /**
+     * Keeps on the ledger why a session was archived over the guard. A failure
+     * here never fails the kill, which has already happened.
+     *
+     * @param array<string, mixed>|null $sidecar the session's sidecar as read before the kill
+     */
+    private static function record_force_archive(?array $sidecar, string $reason): void
+    {
+        $id = is_string($sidecar['agent_session_id'] ?? null) ? $sidecar['agent_session_id'] : '';
+        if ($id === '') {
+            return;
+        }
+        $agent = is_string($sidecar['agent'] ?? null) && $sidecar['agent'] !== '' ? $sidecar['agent'] : 'claude';
+
+        try {
+            LaunchLedgerStore::set_force_archive_reason($agent, $id, $reason, time());
+        } catch (\Throwable $e) {
+            error_log('Sessioneer could not record the force-archive reason: ' . $e->getMessage());
+            if (Config::debug()) {
+                throw $e;
+            }
+        }
     }
 
     /**

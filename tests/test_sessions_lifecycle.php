@@ -11,6 +11,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/lib/assert.php';
+require __DIR__ . '/lib/archive_guard.php';
 require dirname(__DIR__) . '/host-agent/lib/Sessions.php';
 
 use HostAgent\Services\ArchivedSessionService;
@@ -1432,6 +1433,8 @@ try {
         'cleanup setup: the second session is pinned'
     );
 
+    archive_guard_mark_finished((string)$created['name']);
+    archive_guard_mark_finished((string)$pinned['name']);
     sleep(Config::cleanup_threshold_seconds() + 1);
 
     $result = SessionLifecycleService::cleanup_inactive_sessions();

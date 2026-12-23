@@ -79,7 +79,8 @@ function dispatch_action(array $request): array
         } catch (\InvalidArgumentException $e) {
             return ['ok' => false, 'error' => $e->getMessage(), 'message' => $e->getMessage()];
         }
-        if (($request['launcher'] ?? null) === 'mcp') {
+        // 'quick prompt' exempts a session from the archive guard; QuickPromptService sets it through SidecarStore.
+        if (in_array($request['launcher'] ?? null, ['mcp', 'quick prompt'], true)) {
             unset($request['launcher'], $request['launcher_id']);
         }
         $result = sessioneer_dispatch_action($request);

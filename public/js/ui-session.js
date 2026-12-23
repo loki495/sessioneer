@@ -1060,18 +1060,32 @@
       if (!window.confirm('Archive “' + (detail.title || session) + '”? You can resume it from the archive.')) { return; }
       var id = detail.agent_session_id;
       archiveButton.disabled = true;
-      post('/action', { action: 'archive_idle', session: session }).then(function (result) {
-        if (result.ok) {
-          window.location.href = '/archived-session?agent_session_id=' + encodeURIComponent(id);
+      archiveIdle({ action: 'archive_idle', session: session }, id);
+    });
+  }
+
+  function archiveIdle(params, id) {
+    post('/action', params).then(function (result) {
+      if (result.ok) {
+        window.location.href = '/archived-session?agent_session_id=' + encodeURIComponent(id);
+        return;
+      }
+      // The host refuses to archive an unfinished session; confirming resends with a reason kept on the ledger.
+      if (result.needs_archive_confirm && !params.force_archive) {
+        var reason = window.prompt(result.message + '\n\nArchive anyway? Reason (kept on the ledger):', '');
+        if (reason !== null) {
+          archiveIdle({ action: params.action, session: params.session, force_archive: reason.trim() === '' ? 'Confirmed on the dashboard' : reason.trim() }, id);
           return;
         }
         archiveButton.disabled = false;
-        toast(result.message || 'Could not archive the session', true);
-        pollNow();
-      }).catch(function () {
-        archiveButton.disabled = false;
-        toast('Network error: could not archive the session', true);
-      });
+        return;
+      }
+      archiveButton.disabled = false;
+      toast(result.message || 'Could not archive the session', true);
+      pollNow();
+    }).catch(function () {
+      archiveButton.disabled = false;
+      toast('Network error: could not archive the session', true);
     });
   }
 

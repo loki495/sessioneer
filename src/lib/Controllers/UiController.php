@@ -585,8 +585,8 @@ class UiController extends Controller
             'flow_offer_dismiss' => $this->flow_offer_dismiss(),
             'flow_judge' => $this->flow_judge(),
             'flow_schedule' => $this->flow_schedule(),
-            'kill' => $this->agent_plain(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? ''), 'force' => true]),
-            'archive_idle' => $this->agent_plain(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? '')]),
+            'kill' => $this->archive(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? ''), 'force' => true]),
+            'archive_idle' => $this->archive(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? '')]),
             'take_over' => $this->take_over(),
             'take_over_confirm' => trim((string)($_POST['agent_session_id'] ?? '')) === ''
                 ? ['ok' => false, 'message' => 'Pick a conversation to resume']
@@ -1238,10 +1238,15 @@ class UiController extends Controller
         $killed = $result['killed'] ?? [];
         $failed = $result['failed'] ?? [];
         $kept = $result['kept'] ?? [];
+        $unfinished = $result['unfinished'] ?? [];
         $message = count($killed) > 0 ? 'Killed: ' . implode(', ', $killed) : 'No sessions inactive for more than 12h';
 
         if (!empty($kept)) {
             $message .= ' (kept pinned: ' . implode(', ', $kept) . ')';
+        }
+
+        if (!empty($unfinished)) {
+            $message .= ' (kept unfinished: ' . implode(', ', $unfinished) . ')';
         }
 
         if (!empty($failed)) {
@@ -1249,6 +1254,30 @@ class UiController extends Controller
         }
 
         return ['ok' => (bool)($result['ok'] ?? false), 'message' => $message];
+    }
+
+    /**
+     * The host validates force_archive; an empty one is left off so the archive guard still runs. A guard refusal keeps
+     * needs_archive_confirm and archive_guard so the page can ask for a confirmation and resend.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private function archive(array $params): array
+    {
+        $reason = $_POST['force_archive'] ?? null;
+        if (is_string($reason) && $reason !== '') {
+            $params['force_archive'] = $reason;
+        }
+        $result = AgentClient::agent_call($params);
+        $ok = (bool)($result['ok'] ?? false);
+        $out = ['ok' => $ok, 'message' => (string)($result['message'] ?? 'Unknown error')];
+        if (!$ok && ($result['needs_archive_confirm'] ?? null) === true) {
+            $out['needs_archive_confirm'] = true;
+            $out['archive_guard'] = is_array($result['archive_guard'] ?? null) ? $result['archive_guard'] : null;
+        }
+
+        return $out;
     }
 
     /**

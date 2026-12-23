@@ -4,6 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 require __DIR__ . '/lib/assert.php';
 require __DIR__ . '/lib/claude_headless.php';
+require __DIR__ . '/lib/archive_guard.php';
 
 use HostAgent\Services\Config;
 use HostAgent\Stores\SessionStatusStore;
@@ -147,6 +148,7 @@ assert_equal($parent, dispatch_action(['action' => 'session_detail', 'session' =
 $transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $root . '/work');
 mkdir($transcriptDir, 0700, true);
 file_put_contents($transcriptDir . '/' . $childId . '.jsonl', json_encode(['type' => 'user', 'cwd' => $root . '/work', 'message' => ['role' => 'user', 'content' => 'fixture transcript']]) . "\n");
+archive_guard_mark_finished($child);
 assert_equal(true, dispatch_action(['action' => 'launch_kill', 'target' => $child])['ok'] ?? null, 'fixture conversation is archived before resume');
 $resumed = dispatch_action(['action' => 'launch', 'agent_session_id' => $childId, 'from' => $other['name']]);
 assert_equal(true, $resumed['ok'] ?? null, 'archived conversation resumes under another caller');
@@ -246,6 +248,8 @@ assert_equal('blocked', call($m, 'sessioneer/status', ['session' => $liveChild])
 assert_equal(true, call($m, 'sessioneer/stop', ['session' => $liveChild])['ok'] ?? null, 'self-check fake process stops before the cleanup race');
 assert_equal(true, call($m, 'sessioneer/sendInput', ['session' => $liveChild, 'content' => 'ready before archive race'])['ok'] ?? null, 'race fixture has a live fake process');
 assert_true((bool) wait_until(static fn (): bool => status_is($liveChild, 'idle')), 'live fixture is initially idle');
+// Finished on the ledger, so the refusal below comes from the live status check, not the archive guard.
+archive_guard_mark_finished($liveChild);
 claims_reply(['target_id' => $liveId, 'target_name' => $liveChild, 'live_transition' => 'PERMISSION archive race']);
 $liveReply = dispatch_action(['action' => 'launch_reap', 'from' => $liveParent['name']]);
 assert_equal(false, reap_result($liveReply, $liveChild)['archived'] ?? null, 'live child becoming blocked during cleanup is never forcibly archived');
@@ -264,6 +268,7 @@ echo "Idle claim-free children are archived once without recursion\n";
 $successParent = spawn_parent('success-parent');
 $eligible = spawn_child($successParent['name']);
 $descendant = spawn_child($eligible);
+archive_guard_mark_finished($eligible);
 claims_reply(['target_id' => SidecarStore::read_sidecar($eligible)['agent_session_id'], 'stdout' => '{"claims":[]}']);
 $reply = dispatch_action(['action' => 'launch_reap', 'from' => $successParent['agent_session_id']]);
 assert_equal(true, $reply['ok'] ?? null, 'caller-owned cleanup succeeds');

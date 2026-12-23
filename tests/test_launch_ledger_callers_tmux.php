@@ -16,6 +16,7 @@ declare(strict_types=1);
  */
 
 require __DIR__ . '/lib/session_state.php';
+require __DIR__ . '/lib/archive_guard.php';
 
 use HostAgent\Services\SessionLifecycleService;
 use HostAgent\Services\TmuxService;
@@ -112,6 +113,8 @@ tracked('kt-pinned', 'conv-kt-pinned');
 SidecarStore::set_pinned('kt-pinned', true);
 $fresh = ledger('conv-kt-idle');
 assert_equal(null, val($fresh, 'archived_at'), 'the row is live before the reap');
+archive_guard_mark_finished('kt-idle');
+archive_guard_mark_finished('kt-keep');
 sleep(2);
 $cleanup = SessionLifecycleService::cleanup_inactive_sessions();
 assert_true(in_array('kt-idle', $cleanup['killed'] ?? [], true), 'the idle session is reaped');
@@ -152,6 +155,8 @@ clearstatcache();
 assert_true(filesize($errorLog) > 0, 'the ledger failure is logged');
 putenv('CLEANUP_THRESHOLD_SECONDS=1');
 tracked('kt-broken-idle', 'conv-kt-broken-idle');
+// With the ledger unreadable the archive guard can only refuse; a Quick Prompt session is exempt before the ledger is read.
+SidecarStore::set_launcher('kt-broken-idle', 'quick prompt', null);
 sleep(2);
 $cleanup = SessionLifecycleService::cleanup_inactive_sessions();
 assert_true(in_array('kt-broken-idle', $cleanup['killed'] ?? [], true), 'the reap still kills the idle session');
