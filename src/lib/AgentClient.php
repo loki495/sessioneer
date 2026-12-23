@@ -133,6 +133,22 @@ class AgentClient
      */
     public static function agent_call_reviewer(array $request): array
     {
+        return self::agent_call_mutation($request, false, 30);
+    }
+
+    /** @param array<string, mixed> $request
+     * @return array<string, mixed>
+     */
+    public static function agent_call_attention_continue(array $request): array
+    {
+        return self::agent_call_mutation($request, true, 50);
+    }
+
+    /** @param array<string, mixed> $request
+     * @return array<string, mixed>
+     */
+    private static function agent_call_mutation(array $request, bool $acceptRefusal, int $timeout): array
+    {
         $payload = json_encode($request);
         if ($payload === false) {
             return ['ok' => false, 'unknown' => false, 'message' => 'Could not encode the request; nothing was sent'];
@@ -143,7 +159,7 @@ class AgentClient
         }
         $unknown = ['ok' => false, 'unknown' => true, 'message' => 'The request may have completed. Check the session before trying again.'];
         try {
-            if (!stream_set_timeout($socket, 30)) {
+            if (!stream_set_timeout($socket, $timeout)) {
                 return ['ok' => false, 'unknown' => false, 'message' => 'Could not configure the connection; nothing was sent'];
             }
             $offset = 0;
@@ -161,6 +177,10 @@ class AgentClient
             // Retain a known name even if the runtime could not confirm launch.
             if (!is_array($response)) { return $unknown; }
             if (($response['ok'] ?? null) !== true) {
+                if ($acceptRefusal && ($response['ok'] ?? null) === false && !isset($response['name'])
+                    && is_string($response['message'] ?? null) && $response['message'] !== '') {
+                    return $response;
+                }
                 return is_string($response['name'] ?? null) ? $unknown + ['name' => $response['name']] : $unknown;
             }
             return $response;

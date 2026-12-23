@@ -284,7 +284,7 @@ group('GET /attention-count', static function () use ($stack, $standard, $base, 
 
     $standard(['count' => ['ok' => true, 'count' => null, 'stale' => true]]);
     $json = json_decode(curl_request('GET', "{$base}/attention-count?count=99")['body'], true);
-    assert_equal([true, null], [$json['ok'] ?? null, $json['count'] ?? 'missing'], 'a cold cache gives count null, never a client value');
+    assert_equal([true, null], [$json['ok'] ?? null, is_array($json) && array_key_exists('count', $json) ? $json['count'] : 'missing'], 'a cold cache gives count null, never a client value');
 
     $standard(['count' => ['ok' => true, 'count' => 0, 'stale' => false]]);
     $json = json_decode(curl_request('GET', "{$base}/attention-count")['body'], true);
@@ -387,6 +387,20 @@ group('the footer link and badge', static function () use ($get, $standard): voi
         [$e] = $get($path . (str_contains($path, '?') ? '&' : '?') . 'embed=1');
         assert_equal(200, $e['status'], "{$label} embed=1: 200");
         assert_equal(0, count(attn_nodes(attn_dom($e['body']), '//*[@data-attention-link]')), "{$label} embed=1: no link");
+    }
+});
+
+group('missing session pages keep the Attention link', static function () use ($get, $standard): void {
+    $standard();
+    foreach (['live' => '/session?session=cc-not-real', 'archived' => '/archived-session?agent_session_id=00000000-0000-4000-a000-000000000000'] as $kind => $path) {
+        [$reply, $dom, $text] = $get($path);
+        assert_equal(200, $reply['status'], "missing {$kind} session renders a handled page");
+        assert_contains('Session not found.', $text, "missing {$kind} session explains its state");
+        assert_equal(1, count(attn_nodes($dom, '//footer[contains(@class, "ui-attn-footer")]//a[@data-attention-link][@href="/attention"]')), "missing {$kind} session keeps the footer Attention link");
+        assert_equal(1, count(attn_nodes($dom, '//*[@data-attention-badge][@hidden]')), "missing {$kind} session keeps the hidden badge");
+        assert_true(str_contains($reply['body'], 'ui-attention-badge.js'), "missing {$kind} session loads the badge script");
+        [$embedded] = $get($path . '&embed=1');
+        assert_equal(0, count(attn_nodes(attn_dom($embedded['body']), '//*[@data-attention-link or @data-attention-badge]')), "missing {$kind} embedded session omits the link and badge");
     }
 });
 

@@ -324,6 +324,12 @@ class SqliteDb
                 end_state TEXT,
                 PRIMARY KEY (agent, conversation_id)
             );
+            CREATE TABLE IF NOT EXISTS plan_stalls (
+                plan_id INTEGER PRIMARY KEY,
+                reason TEXT NOT NULL,
+                marked_by TEXT,
+                marked_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS retention_approvals (
                 agent TEXT NOT NULL, conversation_id TEXT NOT NULL, approved_at INTEGER NOT NULL,
                 PRIMARY KEY (agent, conversation_id)

@@ -378,4 +378,46 @@ group('repeats: sequential taps each start from a fresh read', static function (
     assert_equal(1, count($GLOBALS['log']['launch']), 'one launch in total');
 });
 
+group('bounded Dibs reads return no document and never launch', static function (): void {
+    $root = $GLOBALS['root'];
+    $keys = ['SESSIONEER_STEP_CMD', 'SESSIONEER_STEP_CMD_TIMEOUT_SECONDS', 'STEP_STUB_STDOUT', 'STEP_STUB_LOG', 'STEP_STUB_EXIT', 'STEP_STUB_SLEEP'];
+    $saved = [];
+    foreach ($keys as $key) {
+        $saved[$key] = getenv($key);
+    }
+    file_put_contents($root . '/slow-step.json', json_encode(doc(PLAN, ['children' => kids(201)])));
+    putenv('SESSIONEER_STEP_CMD=' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/fixtures/step_cmd.php'));
+    putenv('SESSIONEER_STEP_CMD_TIMEOUT_SECONDS=30');
+    putenv('STEP_STUB_STDOUT=' . $root . '/slow-step.json');
+    putenv('STEP_STUB_LOG=' . $root . '/slow-step.log');
+    putenv('STEP_STUB_EXIT');
+    putenv('STEP_STUB_SLEEP=6');
+    $knownTasks = HostAgent\Stores\SidecarStore::tasks_by_session();
+    try {
+        $started = microtime(true);
+        $document = HostAgent\Launch\ResumePacketService::read_document(PLAN, 1);
+        $elapsed = microtime(true) - $started;
+        assert_equal(null, $document, 'a slow STEP_CMD returns no document at the per-call cap');
+        assert_true($elapsed >= 0.8 && $elapsed < 5.0, "a 1-second cap bounds a 6-second fixture despite the configured 30 seconds (took {$elapsed})");
+        assert_equal('30', getenv('SESSIONEER_STEP_CMD_TIMEOUT_SECONDS'), 'the per-call cap leaves the configured timeout unchanged');
+
+        $started = microtime(true);
+        $reply = go(PLAN, deps([], ['read' => false]));
+        $elapsed = microtime(true) - $started;
+        assert_refusal($reply, 'Plan 100 could not be read from Dibs', 'Continue refuses the timed-out plan read');
+        assert_true($elapsed >= 2.5 && $elapsed < 5.5, "Continue caps its default read at 3 seconds (took {$elapsed})");
+        nothing_started('a timed-out plan read');
+        assert_true(lock_is_free(PLAN), 'a timed-out read releases the plan lock');
+        assert_equal($knownTasks, HostAgent\Stores\SidecarStore::tasks_by_session(), 'neither bounded read created a session');
+
+        putenv('STEP_STUB_SLEEP');
+        $document = HostAgent\Launch\ResumePacketService::read_document(PLAN);
+        assert_equal(PLAN, $document['id'] ?? null, 'the uncapped default API still reads a good document');
+    } finally {
+        foreach ($saved as $key => $value) {
+            putenv($value === false ? $key : $key . '=' . $value);
+        }
+    }
+});
+
 test_exit();

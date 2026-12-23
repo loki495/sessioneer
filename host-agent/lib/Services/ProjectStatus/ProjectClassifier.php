@@ -117,6 +117,35 @@ class ProjectClassifier
         return $newest;
     }
 
+    /** @param list<array<string, mixed>> $tasks
+     * @return list<array<string, mixed>>
+     */
+    public static function open_plans(array $tasks): array
+    {
+        $byId = self::index($tasks);
+        $plans = array_values(array_filter($tasks, static fn (array $task): bool =>
+            ($task['state'] ?? null) === 'OPEN' && self::has_label($task, self::PLAN_LABEL)
+            && !self::has_plan_ancestor($task, $byId, false)));
+        usort($plans, static fn (array $a, array $b): int => $b['id'] <=> $a['id']);
+
+        return array_slice($plans, 0, 10);
+    }
+
+    /** @param array<string, mixed> $show */
+    public static function next_line(array $show): ?string
+    {
+        $comments = array_values(array_filter($show['comments']['items'] ?? [], static fn (array $c): bool =>
+            !($c['withheld'] ?? false) && preg_match('/\AHandoff:/', trim($c['body'] ?? '')) === 1));
+        usort($comments, static fn (array $a, array $b): int =>
+            [strtotime($b['createdAt'] ?? '') ?: 0, $b['id'] ?? 0] <=> [strtotime($a['createdAt'] ?? '') ?: 0, $a['id'] ?? 0]);
+        if ($comments !== [] && preg_match('/^NEXT:[ \t]*([^\r\n]*)/mi', $comments[0]['body'], $m) === 1) {
+            return mb_substr(trim($m[1]), 0, 300, 'UTF-8');
+        }
+        preg_match_all('/^NEXT:[ \t]*([^\r\n]*)/mi', $show['body'] ?? '', $m);
+
+        return $m[1] === [] ? null : mb_substr(trim($m[1][count($m[1]) - 1]), 0, 300, 'UTF-8');
+    }
+
     /**
      * @param array<string, mixed> $show a `todo:agent:show <plan>` payload
      * @param array<int, array<string, mixed>> $byId the group's rows by id: claim and status come from there

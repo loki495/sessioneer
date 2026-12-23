@@ -130,7 +130,7 @@ function group(string $title, callable $body): void
     $body();
 }
 
-const ENTRY_KEYS = ['next_line', 'next_up', 'open', 'closed', 'plan_id', 'read', 'step_ids', 'title', 'total'];
+const ENTRY_KEYS = ['closed', 'next_line', 'next_up', 'open', 'plan_id', 'read', 'step_ids', 'title', 'total'];
 
 /** Plans 150 (newest, with open child), 100, 90 (all steps closed), 80 (no children), a closed plan, a nested plan, a non-plan. */
 function plan_rows(): array
@@ -229,6 +229,14 @@ group('plans: next_line rules (rule 729 NEXT: line)', static function (): void {
     assert_equal(null, field_or_missing($plans[80] ?? [], 'next_line'), 'a NEXT: that is not at a line start, and no handoff, gives null');
 });
 
+group('plans: the next_line cap counts Unicode characters', static function (): void {
+    set_dibs(plan_rows());
+    $docs = plan_docs();
+    $docs[90]['body'] = 'NEXT: ' . str_repeat('é', 400);
+    $plans = by_plan(card_of(service(static fn (int $id): ?array => $docs[$id] ?? null), 'alpha'));
+    assert_equal(str_repeat('é', 300), field_or_missing($plans[90] ?? [], 'next_line'), '300 Unicode characters are retained without cutting UTF-8');
+});
+
 group('plans: a Handoff: comment with no NEXT: line falls back to the body', static function (): void {
     set_dibs(plan_rows());
     $docs = plan_docs();
@@ -256,7 +264,7 @@ group('plans: an unreadable plan other than the newest', static function (): voi
         assert_equal([101], $p['step_ids'] ?? null, "{$label}: step_ids are the group rows whose parent is the plan");
         assert_equal(true, by_plan($alpha)[150]['read'] ?? null, "{$label}: the other plans are unaffected");
         assert_equal(false, $alpha['degraded'] ?? null, "{$label}: a failed read of a non-newest plan adds no card note");
-        assert_equal(null, $alpha['message'] ?? 'missing', "{$label}: and no message");
+        assert_equal(null, field_or_missing($alpha, 'message'), "{$label}: and no message");
     }
 });
 

@@ -536,6 +536,7 @@ deliberately narrow.
 - UI: the mobile-first web UI (`/`, `/session`, `/archived-session`; details, coverage and what is
   deferred in `docs/ui.md`). The old classic UI is gone (its URLs answer 404); the old `/v2` page
   URLs redirect to the plain ones.
+- Attention: `/attention` brings stalled plans, plans waiting on you, ready-to-merge work and loose ends into one action list. Each plan shows its next step and owner, with a Continue button for stalled plans. Show all adds other plans, project cards and stale work. Every full page links to Attention with a cached badge counting plans that need action. Continue rechecks the plan, live sessions, blockers, quota and workdir before launching a resume packet; it needs `SESSIONEER_STEP_CMD`. The existing project status and loose-ends pages remain available. Details in `docs/ui.md`, "Attention page".
 - Project status: `/project-status`, linked from the dashboard's Status tab, shows one card per project (counts of
   done, in progress, planned, bugs and requests, plan progress, next up, in-flight claims with a dropped badge, git state,
   and a 7-day timeline) under a cross-project stale list. It is classified on the host from Dibs and git with no model

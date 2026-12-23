@@ -22,6 +22,7 @@ details sheet.
 | Design tokens and the dashboard's styling | `public/css/ui.css` (hand-written, no build step) |
 | Session page styling | `public/css/ui-session.css` (uses the same tokens) |
 | History search page (`/history-search`) | `UiController::historySearch()`; `UiView::history_search_page()`; `src/partials/ui/history-search.php` |
+| Attention page (`/attention`, `/attention-count`) | `UiController::attention()`, `attentionCount()`; `UiView::attention_page()`; `src/partials/ui/attention*.php`; `public/js/ui-attention.js`, `ui-attention-badge.js` |
 | Loose ends page (`/loose-ends`) | `UiController::looseEnds()`; `UiView::loose_ends_page()`; `src/partials/ui/loose-ends.php` |
 | Project status page (`/project-status`, `/project-status-data`, `/project-timeline`) | `UiController::projectStatus()`, `projectStatusData()`, `projectTimeline()`; `UiView::project_status_page()`, `project_status_html()`, `project_timeline_html()`; `src/partials/ui/project-status*.php`, `project-card.php`, `project-timeline.php`; `public/css/ui-project-status.css`; `public/js/ui-project-status.js` (plain ES5) |
 | Dashboard behaviour (tabs, filters, polling, actions) | `public/js/ui.js` (plain ES5) |
@@ -772,6 +773,16 @@ embed variant in Chrome; set `PS_SCREENSHOT_DIR` to a directory to write a scree
 ## History search page (`/history-search`)
 
 `UiController::historySearch()`, `UiView::history_search_page()` and `src/partials/ui/history-search.php`. A GET form with text, agent, folder, task and two dates (From, To); a blank text shows the form only and makes no host call. With text it sends one `history_search` request ([socket](socket.md#history-search-action)): From is the start of that day in UTC and To the end of its day in UTC, task a whole number of 1 or more, empty fields are left out. A bad task, a bad date or text over 200 characters shows a message and sends nothing. Results are rendered on the server with every field escaped: title (else session name, else conversation id), agent, role, time, folder, task and snippet. A row links to `/archived-session?agent_session_id=<id>` when the ledger marks it archived and to `/session?agent_session_id=<id>` otherwise; a truncated reply says more matches exist, and a host refusal or an unreachable agent shows "History search failed: ..." instead of an empty result. `embed=1` is kept through a hidden field and the row links. The Archived panel on the dashboard links here ("Search history"). Tests: `tests/test_ui_history_search.php` (fake host agent `tests/fixtures/history_search_ui_agent.php`); there is no browser test. The MCP connector does not expose it.
+
+## Attention page (`/attention`)
+
+**Attention** brings plans needing action and unattached loose ends onto one page. Each plan appears once, with a state, next step and owner. The default **Needs you** section shows **Stalled**, **Ready to merge** and **Waiting on you** plans; expanding a line shows its reason, progress, project, NEXT line, handoff, explicit stall mark and related loose ends. **Show all** also shows active, finished and unknown plans, project cards and the stale list. **Action only** returns to the default view. The existing Project status and Loose ends pages remain available.
+
+A stalled plan with a next step has a **Continue** button. It asks the host to re-read the plan, choose its first ready step, check existing live sessions and quota, recover the workdir and launch a resume packet with the step's model and effort. The button stays disabled while the request is pending and becomes a **Started** session link on success. A refusal is shown in the plan line and leaves the button available to retry. If the reply is lost or invalid, the outcome is unknown: the button stays disabled and asks you to reload and check sessions before trying again. Continue needs the optional `SESSIONEER_STEP_CMD` host setting.
+
+An **Attention** link appears in the footer of each page, in the dashboard tab bar and in the live or archived session footer. Its badge counts plans needing action, excluding unattached loose ends. The badge reads `/attention-count` once per page load; an unknown count remains hidden. That endpoint reads only the cache and schedules a background refresh when cold or stale. The attention page reads the cached host snapshot; source failures have individual banners. `embed=1` preserves embedded navigation and omits the footer link and badge.
+
+Implementation: `UiController::attention()` makes one `attention` host call, plus `project_status` only for `all=1`. `UiView::attention_page()` renders `src/partials/ui/attention*.php`. `POST /action` with `attention_continue` validates the numeric plan id under the existing CSRF and same-origin guards. The ES5 scripts are `public/js/ui-attention.js` and `public/js/ui-attention-badge.js`. Tests: `tests/test_ui_attention.php` and `tests/test_ui_attention_browser.php`.
 
 ## Loose ends page (`/loose-ends`)
 

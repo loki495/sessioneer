@@ -403,15 +403,22 @@ final class LooseEndsService
     {
         $ids = [];
         foreach ($this->wakes ?? [] as $wake) {
-            if (($wake['kind'] ?? null) === 'start' && is_string($wake['prompt'] ?? null)
-                && preg_match_all('/\b(?:task|plan)\s+(\d+)\b/i', $wake['prompt'], $m) > 0) {
-                foreach ($m[1] as $n) {
-                    $ids[] = (int)$n;
-                }
-            }
+            array_push($ids, ...self::wake_task_ids($wake));
         }
 
         return $ids;
+    }
+
+    /** @param array<string, mixed> $wake
+     * @return list<int>
+     */
+    public static function wake_task_ids(array $wake): array
+    {
+        if (($wake['kind'] ?? null) === 'start' && is_string($wake['prompt'] ?? null)
+            && preg_match_all('/\b(?:task|plan)\s+(\d+)\b/i', $wake['prompt'], $m) > 0) {
+            return array_map('intval', $m[1]);
+        }
+        return [];
     }
 
     private static function first_line(string $body): ?string
