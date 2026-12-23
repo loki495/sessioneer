@@ -331,7 +331,8 @@ RE;
      * physical line: a literal \\n in the comment is escaped one level more, and
      * the lines after the head use the real run. The comment therefore ends at
      * the first break with the shortest run found up to the end of the physical
-     * line; any other escape is comment text.
+     * line, or at the raw line break when there is none; any other escape is
+     * comment text.
      *
      * @param array<int, int> $ranges
      * @param array<int, true> $handled
@@ -359,6 +360,9 @@ RE;
             }
             while (isset($breaks[$next]) && $breaks[$next][0] < $start) ++$next;
             if (!isset($breaks[$next])) {
+                // With no escaped break, the raw one ends the comment, as BLOCK_HEAD required. A head here lies in an
+                // apparent string: an unmatched quote before it paired with one in the comment.
+                if ($lineTo < $length) $ranges[$start] = max($ranges[$start] ?? 0, $lineTo);
                 $scan = max($scan, $lineTo);
                 continue;
             }
