@@ -77,7 +77,7 @@ RE;
      * from every "value: |" line stays cheap.
      */
     private const BLOCK_HEAD = <<<'RE'
-(?:[!&][^\s\\]*+[ \t]++){0,2}+(?<bh>[|>])[+-]?[1-9]?[+-]?(?:[ \t]|\\t)*+(?:#(?:[^\n\\]|\\(?![rn]))*+)?(?=\r?\n|(?:\\r)?\\n)
+(?:[!&][^\s\\]*+[ \t]++){0,2}+(?<bh>[|>])[+-]?[1-9]?[+-]?(?:[ \t]|\\++t)*+(?<bc>#(?:[^\r\n\\]++|\\++(?!n))*+)?(?=\r?\n|(?:\\++r)?\\++n)
 RE;
 
     /**
@@ -98,7 +98,36 @@ RE;
      * long line with no quote.
      */
     private const BLOCK_LINES_ESCAPED = <<<'RE'
-/(?:^|(?<=\\n)|(?<="))(?<g>[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?=(?:\\r)?\\n)(?:(?:\\r)?\\n(?:(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-]?)[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-])\3(?(4)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))*+/
+/(?:^|(?<=\n)|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?<g>[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?=(?:\\r)?\\n)(?:(?:\\r)?\\n(?:(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-]?)[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-])\3(?(4)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))*+/
+RE;
+
+    /**
+     * The same at a deeper JSON level (\\n inside a JSON string inside a JSON
+     * string): the escape run that ends the key line is the line break for
+     * the whole block. A shorter run is an outer-level escape or the inner
+     * string's closing quote, so it ends the block. Only a single quoted key
+     * can precede the rest of the line; repeated quotes cannot make every
+     * possible start scan the whole line again.
+     */
+    private const BLOCK_LINES_DEEP = <<<'RE'
+/(?:^|(?<=\n)|(?<=\\n)|(?<="))(?<g>[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:\\++"[^\\"\n]++\\++")?(?:[^\\"\n\[]++|\\++[^rn\n\\"]|\[(?!redacted\][|>](?:\\++r)?\\{2,}+n))*+\[redacted\])[|>](?=(?:\\++r)?(?<nb>\\{2,}+)n)(?:(?:\k<nb>r)?\k<nb>n(?:(?(g)[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))(?(d)[ +-]?)[ ]*+(?=(?:\k<nb>r)?\k<nb>n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))(?(d)[ +-])\3(?(4)  )[ ]++(?:[^\\"\n]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?)*+))*+/
+RE;
+
+    /**
+     * A block scalar in grep or ripgrep output: every line carries the
+     * file's "path:N:" or "path-N-" prefix (or only one of the two parts).
+     * At least one content line must carry the same prefix, so a plain
+     * "password: |" line, whose key looks like a path, falls through to
+     * BLOCK_LINES_RAW. The leading lookahead rejects a line that does not end
+     * in the sentinel after one scan.
+     */
+    private const BLOCK_LINES_GREP_RAW = <<<'RE'
+/^(?=[^\n]*?\[redacted\][|>]\r?$)(?<pre>(?:(?<gp>[^\r\n:]{1,300}?)[:-])?(?<gn>\d++[:-])?)(?(gp)|(?(gn)|(*FAIL)))([ \t]*+)(- )?((?:[^\n\[]++|\[(?!redacted\][|>]\r?$))*+\[redacted\])[|>](?:\r?\n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ \t]*+(?=\r?\n|\z)|\4(?(5)  )[ \t]++[^\n]*+))++/m
+RE;
+
+    /** The same inside a JSON string. */
+    private const BLOCK_LINES_GREP_ESCAPED = <<<'RE'
+/(?:^|(?<=\n)|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?=(?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\][|>](?:\\r)?\\n)(?<pre>(?:(?<gp>[^\r\n:\\"]{1,300}?)[:-])?(?<gn>\d++[:-])?)(?(gp)|(?(gn)|(*FAIL)))([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?:(?:\\r)?\\n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|\4(?(5)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))++/
 RE;
 
     /**
@@ -107,7 +136,7 @@ RE;
      * ends a match, so nothing it took is scanned again.
      */
     private const CONCAT = <<<'RE'
-(?:(?:[ \t]*+\.[ \t]*+|\s*+\.\s*+(?=[\"'$]))(?:"(?:[^"\\]|\\[\s\S])*+"|'(?:[^'\\]|\\[\s\S])*+'|[^\s,;()'"]++))*+
+(?:(?:(?:\s|\\++[nrt])*+\.(?:\s|\\++[nrt])*+(?=\\*["'$])|[ \t]*+\.[ \t]*+|(?<=\.)(?:\s|\\++[nrt])++(?=\\*["'$]))(?:"(?:[^"\\]|\\[\s\S])*+"|'(?:[^'\\]|\\[\s\S])*+'|(?<cb>\\++)"(?:[^"\\\n]++|(?!\k<cb>")\\++"?)*+\k<cb>"|[^\s,;()'"]++))*+
 RE;
 
     /** What makes a variable or field name secret-like, anywhere in the name. */
@@ -195,7 +224,7 @@ RE;
         // A key word starts after the quote, a separator or a lower-to-upper camel step, and ends before a separator, the same step or the quote.
         $midKey = '(?:(?<=["\'_.\- ])|(?<=[a-z0-9])(?=[A-Z]))(?i:' . self::MID_KEYWORD . ')(?:(?=[_.\- ])|(?<=[a-z])(?=[A-Z])|(?=\\\\*["\']))(?![_.\- ]?(?i:type|name|arn|policy|min|max|length)(?![a-z]))(?!Id(?![a-z]))';
         // A block indicator stays after the marker as the sentinel BLOCK_LINES_* look for.
-        $keepHead = static fn (array $m): string => $m[1] . self::REDACTED . ($m['bh'] ?? '');
+        $keepHead = static fn (array $m): string => $m[1] . self::REDACTED . ($m['bh'] ?? '') . ($m['bc'] ?? '');
         $patterns = [
             // Key blocks go first: a keyword rule that took only the BEGIN line would hide the block from TranscriptRedactor's own PEM rule.
             ['/-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)/', self::REDACTED],
@@ -205,6 +234,10 @@ RE;
             ['/((?>' . self::NAME_FIELD . ')' . self::PAIR_GAP . self::VALUE_FIELD . self::NOT_MARKER . ')' . $value . '/i', $keepHead],
             // A field of any other name counts only when the value field follows it directly.
             ['/(' . self::LABEL_FIELD . '(?:\s|\\\\+[nrt])*+,(?:\s|\\\\+[nrt])*+' . self::VALUE_FIELD . self::NOT_MARKER . ')' . $value . '/i', $keepHead],
+            // A value-first block scalar whose body is longer than PAIR_GAP: the name field is looked for after the body.
+            // Indentation distinguishes scalar text from the sibling name. Possessive skips keep a backtrack point per body line off the JIT stack.
+            ['/^((?<bi>[ \t]*+)(?<bl>- )?' . self::VALUE_FIELD . self::NOT_MARKER . ')(' . self::BLOCK_HEAD . ')(?=(?:\r?\n(?:[ \t]*+(?=\r?\n)|\k<bi>(?(bl)  )[ \t]++[^\n]*+))*+\r?\n\k<bi>(?(bl)  )' . self::NAME_FIELD . ')/im', $keepHead],
+            ['/(?:^|(?<=\n)|(?<=\\\\n)|(?<="))((?<bi>[ ]*+)(?<bl>- )?' . self::VALUE_FIELD . self::NOT_MARKER . ')(' . self::BLOCK_HEAD . ')(?=(?:\\\\++r)?(?<bn>\\\\++)n)(?=(?:(?:\k<bn>r)?\k<bn>n(?:[ ]*+(?=(?:\k<bn>r)?\k<bn>n)|\k<bi>(?(bl)  )[ ]++(?:[^\\\\"\n]++|(?=\k<bn>)(?!\k<bn>[rn])\\\\++[^\\\\\n]?)*+))*+(?:\k<bn>r)?\k<bn>n\k<bi>(?(bl)  )' . self::NAME_FIELD . ')/i', $keepHead],
             // The value is possessive and bounded: a failed lookahead retried at every shorter length, or a scan to the end of a
             // long unbroken run from every "value=", made this quadratic on minified JSON and query strings.
             ['/(' . self::VALUE_FIELD . self::NOT_MARKER . ')(' . self::BLOCK_HEAD . '|' . $quoted . '|' . $valueFirst . '|\S{1,1000}+)(?=' . self::PAIR_GAP . self::NAME_FIELD . ')/i', $keepHead],
@@ -218,9 +251,9 @@ RE;
             // After => or a function argument's "," the value is code and ends at , ; ( or ). A "," followed by a
             // quoted key and a colon is the next JSON or YAML field, not a separator.
             // A match may start only where a word run starts: allowing a start after every "_" made this quadratic on long underscore runs.
-            ['/(' . $keyword . '(?:=>|,(?!\s*\\\\*["\'][^"\'\n]{0,200}?\\\\*["\']\s*:))\s*' . self::NOT_MARKER . self::NOT_YAML_KEY . ')((?:' . $quoted . '|[^\s,;()]++)' . self::CONCAT . ')/i', '$1' . self::REDACTED],
+            ['/(' . $keyword . '(?:=>|,(?!\s*\\\\*["\'][^"\'\n]{0,200}?\\\\*["\']\s*:))(?:\s|\\\\++[nrt])*+' . self::NOT_MARKER . self::NOT_YAML_KEY . ')((?:' . $quoted . '|[^\s,;()]++)' . self::CONCAT . ')/i', '$1' . self::REDACTED],
             // After = or : an unquoted value runs to the next whitespace, so ; ( ) inside a password do not end it.
-            ['/(' . $keyword . '(?:=(?!>)|:)\s*' . self::NOT_MARKER . self::NOT_YAML_KEY . ')' . $value . '/i', $keepHead],
+            ['/(' . $keyword . '(?:=(?!>)|:)(?:\s|\\\\++[nrt])*+' . self::NOT_MARKER . self::NOT_YAML_KEY . ')' . $value . '/i', $keepHead],
             ['/(\bmysql(?:dump|admin)?\b[^\n]{0,300}?\s-p)(\'[^\']*\'|"[^"]*"|[^\s\'"]+)/', '$1' . self::REDACTED],
             ['/(\b(?:sshpass|redis-cli)\b[^\n]{0,300}?\s-[pa][ \t]*)(\'[^\']*\'|"[^"]*"|[^\s\'"]+)/', '$1' . self::REDACTED],
             ['/(\bdocker\s+login\b[^\n]{0,300}?\s(?:-p|--password)[=\s]+)(\'[^\']*\'|"[^"]*"|[^\s\'"]+)/', '$1' . self::REDACTED],
@@ -229,8 +262,12 @@ RE;
             // in JSON-shaped tool output the escape's letter is a word character, so a plain \b never matches there.
             ['/(?:(?<=\\\\[nrt])|\b)(?:sk-ant-[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]+|[rs]k_(?:live|test)_[A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{30,}|glpat-[A-Za-z0-9_-]{16,}|npm_[A-Za-z0-9]{30,})/', self::REDACTED],
             ['/\b((?:Set-)?Cookie\s*:\s*)[^\r\n]+/i', '$1' . self::REDACTED],
+            // The grep rules go first: BLOCK_LINES_RAW would take a prefixed block as one with no content lines.
+            [self::BLOCK_LINES_GREP_RAW, '$1$4$5$6'],
+            [self::BLOCK_LINES_GREP_ESCAPED, '$1$4$5$6'],
             [self::BLOCK_LINES_RAW, '$1$2$3$4$5'],
             [self::BLOCK_LINES_ESCAPED, '$1$2$3$4$5'],
+            [self::BLOCK_LINES_DEEP, '$1$2$3$4$5'],
         ];
 
         return $patterns;
@@ -253,13 +290,244 @@ RE;
         // Escapes are stripped first so the block-scalar rules see the real line structure; TranscriptRedactor's own keyword
         // rule would otherwise consume the "|" a coloured "password:" line leaves for them.
         $stripped = preg_replace('/\x1B(?:\[[0-?]*[ -\/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\\\)|[@-Z\\\\-_])/', '', $text);
+        // The same colour codes JSON-escaped (\u001b[33m), at any escape depth.
+        $stripped = $stripped === null ? null : preg_replace('/\\\\++u001[bB]\[[0-?]*[ -\/]*[@-~]/', '', $stripped);
         $text = self::redact_extra($stripped ?? $text);
-        return self::redact_extra(TranscriptRedactor::redact(TranscriptRedactor::redact($text)));
+        // TranscriptRedactor's keyword rule takes a value up to whitespace, so "password: [redacted]\nuser:" would lose the
+        // next line's key; a vertical tab after the marker ends that value and is removed again afterwards.
+        $text = preg_replace('/\[redacted\](?=\\\\++[rn])/', "[redacted]\v", $text) ?? $text;
+        $text = TranscriptRedactor::redact(TranscriptRedactor::redact($text));
+        return self::redact_extra(preg_replace('/\[redacted\]\x0B/', '[redacted]', $text) ?? $text);
+    }
+
+    /**
+     * A literal \\n in an encoded YAML comment has a longer escape run than
+     * the real newline. Read up to three JSON string layers, retaining byte
+     * spans so only comments on already-redacted heads are removed. A cut
+     * history window may end before a string's closing quote.
+     */
+    private static function strip_block_comments(string $text): string
+    {
+        if (!str_contains($text, '#') || !str_contains($text, self::REDACTED)) return $text;
+        $ranges = [];
+        $handled = [];
+        self::block_comment_ranges($text, null, null, 0, $ranges, $handled);
+        self::simple_block_comment_ranges($text, $ranges, $handled);
+        $out = '';
+        $kept = 0;
+        // Walking source positions merges ranges without sorting or rescanning a tail per head.
+        for ($i = 0, $length = strlen($text); $i < $length; ++$i) {
+            if (!isset($ranges[$i])) continue;
+            if ($i >= $kept) $out .= substr($text, $kept, $i - $kept);
+            $kept = max($kept, $ranges[$i]);
+        }
+        return $out . substr($text, $kept);
+    }
+
+    /**
+     * A head the JSON string reader could not place (a single-quoted or
+     * unquoted escaped fragment, or a string with an invalid escape). The real
+     * line break is never a longer backslash run than anything else on its
+     * physical line: a literal \\n in the comment is escaped one level more, and
+     * the lines after the head use the real run. The comment therefore ends at
+     * the first break with the shortest run found up to the end of the physical
+     * line; any other escape is comment text.
+     *
+     * @param array<int, int> $ranges
+     * @param array<int, true> $handled
+     */
+    private static function simple_block_comment_ranges(string $text, array &$ranges, array $handled): void
+    {
+        $length = strlen($text);
+        $scan = 0;
+        $breaks = [];
+        $shortest = [];
+        $lineFrom = 0;
+        $lineTo = -1;
+        $next = 0;
+        while ($scan < $length && ($offset = strpos($text, self::REDACTED, $scan)) !== false) {
+            $after = $offset + strlen(self::REDACTED);
+            $scan = $after;
+            if (!isset($text[$after + 1]) || ($text[$after] !== '|' && $text[$after] !== '>') || $text[$after + 1] !== '#') continue;
+            $start = $after + 1;
+            if (isset($handled[$start])) continue;
+            // Breaks are collected once per physical line, so heads sharing a line never rescan it.
+            if ($start < $lineFrom || $start >= $lineTo) {
+                [$breaks, $shortest, $lineTo] = self::line_breaks($text, $start);
+                $lineFrom = $start;
+                $next = 0;
+            }
+            while (isset($breaks[$next]) && $breaks[$next][0] < $start) ++$next;
+            if (!isset($breaks[$next])) {
+                $scan = max($scan, $lineTo);
+                continue;
+            }
+            $best = $breaks[$shortest[$next]];
+            $ranges[$start] = max($ranges[$start] ?? 0, $best[0]);
+            // Every marker before the chosen break is inside this comment, so the scan never returns to it.
+            $scan = max($scan, $best[2]);
+        }
+    }
+
+    /**
+     * The escaped line breaks from $from to the end of its physical line (a
+     * raw CR or LF, or the end of the text), and for each one the index of the
+     * first shortest break at or after it.
+     *
+     * @return array{list<array{int, int, int}>, list<int>, int} [start of run, run length, end], suffix index, end of line
+     */
+    private static function line_breaks(string $text, int $from): array
+    {
+        $length = strlen($text);
+        $breaks = [];
+        $at = $from;
+        while (true) {
+            $at += strcspn($text, "\r\n\\", $at);
+            if ($at >= $length || $text[$at] !== '\\') break;
+            $runStart = $at;
+            $at += strspn($text, '\\', $at);
+            $run = $at - $runStart;
+            $char = $text[$at] ?? '';
+            if ($char === 'r') {
+                $lf = strspn($text, '\\', $at + 1);
+                if ($lf === 0 || ($text[$at + 1 + $lf] ?? '') !== 'n') {
+                    ++$at;
+                    continue;
+                }
+                // An r-run of another length is comment text, not half of a CRLF break.
+                if ($lf !== $run) $runStart = $at + 1;
+                $run = $lf;
+                $at += 1 + $lf;
+            } elseif ($char !== 'n') {
+                continue;
+            }
+            ++$at;
+            $breaks[] = [$runStart, $run, $at];
+        }
+        $shortest = [];
+        for ($i = count($breaks) - 1; $i >= 0; --$i) {
+            $shortest[$i] = isset($shortest[$i + 1]) && $breaks[$shortest[$i + 1]][1] < $breaks[$i][1] ? $shortest[$i + 1] : $i;
+        }
+        ksort($shortest);
+        return [$breaks, array_values($shortest), $at];
+    }
+
+    /** @return array{string, int}|null Null means invalid JSON escape syntax. */
+    private static function json_escape(string $view, int $at): ?array
+    {
+        $left = strlen($view) - $at;
+        if ($left === 1) return ['\\', 1];
+        $escape = $view[$at + 1];
+        $decoded = match ($escape) {
+            '"', '\\', '/' => $escape,
+            'n' => "\n", 'r' => "\r", 't' => "\t", 'b' => "\x08", 'f' => "\x0c",
+            default => null,
+        };
+        if ($decoded !== null) return [$decoded, 2];
+        if ($escape !== 'u') return null;
+
+        $unit = substr($view, $at, min(6, $left));
+        $digits = substr($unit, 2);
+        if ($digits !== '' && !ctype_xdigit($digits)) return null;
+        if ($left < 6) return [$unit, $left]; // An unfinished EOF token stays opaque.
+        $point = hexdec($digits);
+        if ($point >= 0xd800 && $point <= 0xdbff) {
+            $tail = substr($view, $at + 6, 6);
+            if (strlen($tail) < 6) {
+                if ($tail === '' || $tail === '\\' || (str_starts_with($tail, '\\u') && (substr($tail, 2) === '' || ctype_xdigit(substr($tail, 2))))) {
+                    return [$unit . $tail, 6 + strlen($tail)];
+                }
+                return null;
+            }
+            if (!str_starts_with($tail, '\\u') || !ctype_xdigit(substr($tail, 2))) return null;
+            $low = hexdec(substr($tail, 2));
+            if ($low < 0xdc00 || $low > 0xdfff) return null;
+            $unit .= $tail;
+        } elseif ($point >= 0xdc00 && $point <= 0xdfff) {
+            return null;
+        }
+        $decoded = json_decode('"' . $unit . '"');
+        return is_string($decoded) ? [$decoded, strlen($unit)] : null;
+    }
+
+    /**
+     * @param list<int>|null $sourceStarts
+     * @param list<int>|null $sourceEnds Exclusive source ends for each decoded byte.
+     * @param array<int, int> $ranges
+     * @param array<int, true> $handled Source offsets of the comments placed here.
+     */
+    private static function block_comment_ranges(string $view, ?array $sourceStarts, ?array $sourceEnds, int $depth, array &$ranges, array &$handled): void
+    {
+        $strings = [];
+        $children = [];
+        $length = strlen($view);
+        for ($i = 0; $i < $length; ++$i) {
+            if ($view[$i] !== '"') continue;
+            $open = $i;
+            $child = '';
+            $starts = [];
+            $ends = [];
+            $valid = true;
+            for (++$i; $i < $length && $view[$i] !== '"';) {
+                if (ord($view[$i]) < 0x20) {
+                    $valid = false;
+                    break;
+                }
+                $count = 1;
+                $piece = $view[$i];
+                if ($piece === '\\') {
+                    $escape = self::json_escape($view, $i);
+                    if ($escape === null) {
+                        $valid = false;
+                        break;
+                    }
+                    [$piece, $count] = $escape;
+                }
+                $child .= $piece;
+                for ($byte = 0, $size = strlen($piece); $byte < $size; ++$byte) {
+                    $starts[] = $sourceStarts[$i] ?? $i;
+                    $ends[] = $sourceEnds[$i + $count - 1] ?? $i + $count;
+                }
+                $i += $count;
+            }
+            // YAML comments and multiline quoted code are not JSON string wrappers.
+            if (!$valid) continue;
+            $strings[] = [$open, min($i + 1, $length)];
+            if ($depth < 3 && str_contains($child, '#') && str_contains($child, self::REDACTED)) {
+                $children[] = [$child, $starts, $ends];
+            }
+        }
+
+        $stringIndex = 0;
+        $scan = 0;
+        while ($scan < $length && ($offset = strpos($view, self::REDACTED, $scan)) !== false) {
+            $after = $offset + strlen(self::REDACTED);
+            $scan = $after;
+            if (!isset($view[$after + 1]) || ($view[$after] !== '|' && $view[$after] !== '>') || $view[$after + 1] !== '#') continue;
+            while (isset($strings[$stringIndex]) && $strings[$stringIndex][1] <= $offset) ++$stringIndex;
+            if (isset($strings[$stringIndex]) && $strings[$stringIndex][0] <= $offset) {
+                $scan = $strings[$stringIndex][1];
+                continue;
+            }
+            $start = $after + 1;
+            $newline = strpos($view, "\n", $start);
+            $scan = $newline === false ? $length : $newline + 1;
+            if ($newline === false) continue;
+            $end = $newline > $start && $view[$newline - 1] === "\r" ? $newline - 1 : $newline;
+            $from = $sourceStarts[$start] ?? $start;
+            $to = $sourceEnds[$end - 1] ?? $end;
+            $ranges[$from] = max($ranges[$from] ?? 0, $to);
+            $handled[$from] = true;
+        }
+        foreach ($children as [$child, $starts, $ends]) {
+            self::block_comment_ranges($child, $starts, $ends, $depth + 1, $ranges, $handled);
+        }
     }
 
     private static function redact_extra(string $text): string
     {
         foreach (self::extra_patterns() as [$pattern, $replacement]) {
+            if ($pattern === self::BLOCK_LINES_GREP_RAW) $text = self::strip_block_comments($text);
             $next = is_string($replacement) ? preg_replace($pattern, $replacement, $text) : preg_replace_callback($pattern, $replacement, $text);
             // A regex failure (backtrack or JIT limit) must not let the unredacted text through.
             if ($next === null) return self::REDACTED;
