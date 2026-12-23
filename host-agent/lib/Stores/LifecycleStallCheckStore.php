@@ -24,10 +24,14 @@ final class LifecycleStallCheckStore
             ->execute([$agent, $conversationId, $sessionName, $taskId, $reason, $now ?? time()]);
     }
 
-    /** @return list<array{agent: string, conversation_id: string, session_name: ?string, task_id: int, reason: string, queued_at: int, attempts: int}> oldest first */
+    /**
+     * Fewest attempts first, so a check that keeps failing cannot hold back the ones queued after it; then oldest.
+     *
+     * @return list<array{agent: string, conversation_id: string, session_name: ?string, task_id: int, reason: string, queued_at: int, attempts: int}>
+     */
     public static function oldest(int $limit): array
     {
-        $stmt = self::db()->prepare('SELECT agent, conversation_id, session_name, task_id, reason, queued_at, attempts FROM lifecycle_stall_checks ORDER BY queued_at, conversation_id LIMIT ?');
+        $stmt = self::db()->prepare('SELECT agent, conversation_id, session_name, task_id, reason, queued_at, attempts FROM lifecycle_stall_checks ORDER BY attempts, queued_at, conversation_id LIMIT ?');
         $stmt->execute([max(1, $limit)]);
 
         return array_map(static fn (array $r): array => [
