@@ -20,6 +20,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 use HostAgent\Services\Config;
@@ -118,6 +119,7 @@ assert_equal(null, ledger_val($row, 'archived_at'), 'live');
 assert_equal($workdir, ledger_val($row, 'workdir'), 'with the workdir');
 
 echo "launch_kill archives with 'killed'\n";
+archive_guard_mark_finished($headless1);
 $kill = act(['action' => 'launch_kill', 'target' => $headless1, 'force' => true]);
 assert_equal(true, $kill['ok'] ?? null, 'the launcher kill succeeds: ' . json_encode($kill));
 assert_equal(null, SidecarStore::read_sidecar($headless1), 'the sidecar is deleted');

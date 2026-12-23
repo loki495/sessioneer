@@ -30,6 +30,8 @@ class LaunchLedgerStore
         SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'end_state', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'no_task_reason', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'pinned_at', 'INTEGER');
+        SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'force_archive_reason', 'TEXT');
+        SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'force_archived_at', 'INTEGER');
 
         return $pdo;
     }
@@ -145,6 +147,34 @@ class LaunchLedgerStore
         $stmt->execute([$endState, $agent, $conversationId]);
 
         return $stmt->rowCount() > 0;
+    }
+
+    /**
+     * Records why the conversation was archived over the archive guard. Not an
+     * upsert field: only an approved archive writes it, never a sidecar mirror.
+     * False, with nothing written, when the conversation has no row.
+     */
+    public static function set_force_archive_reason(string $agent, string $conversationId, string $reason, ?int $now = null): bool
+    {
+        self::require_key($agent, $conversationId);
+        $stmt = self::db()->prepare('UPDATE launch_ledger SET force_archive_reason = ?, force_archived_at = ? WHERE agent = ? AND conversation_id = ?');
+        $stmt->execute([trim($reason), $now ?? time(), $agent, $conversationId]);
+
+        return $stmt->rowCount() > 0;
+    }
+
+    /** The newest `task` event whose value is a positive integer, or null. */
+    public static function newest_task_event_id(string $agent, string $conversationId): ?int
+    {
+        $stmt = self::db()->prepare("SELECT value FROM ledger_events WHERE agent = ? AND conversation_id = ? AND kind = 'task' ORDER BY id DESC");
+        $stmt->execute([$agent, $conversationId]);
+        foreach ($stmt->fetchAll(\PDO::FETCH_COLUMN) as $value) {
+            if (is_string($value) && preg_match('/\A[1-9][0-9]{0,9}\z/', $value) === 1) {
+                return (int)$value;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -373,7 +403,7 @@ class LaunchLedgerStore
      */
     private static function decode_row(array $row): array
     {
-        foreach (['task_id', 'first_seen_at', 'last_seen_at', 'archived_at', 'pinned_at'] as $column) {
+        foreach (['task_id', 'first_seen_at', 'last_seen_at', 'archived_at', 'pinned_at', 'force_archived_at'] as $column) {
             $row[$column] = $row[$column] !== null ? (int)$row[$column] : null;
         }
         $parent = is_string($row['parent']) ? json_decode($row['parent'], true) : null;

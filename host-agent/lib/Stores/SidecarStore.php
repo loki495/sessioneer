@@ -79,11 +79,11 @@ class SidecarStore
     }
 
     /**
-     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, launcher:?string, launcher_id:?string, no_task_reason:?string, starred:bool, pinned:bool}|null
+     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, rotation_closed_at?:?int, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, launcher:?string, launcher_id:?string, no_task_reason:?string, starred:bool, pinned:bool}|null
      */
     public static function read_sidecar(string $sessionName): ?array
     {
-        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model, starred, pinned, task_id, launcher, launcher_id, no_task_reason FROM sidecars WHERE session_name = ?');
+        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, rotation_closed_at, spawned_by, waiting_on, tags, model, starred, pinned, task_id, launcher, launcher_id, no_task_reason FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -130,6 +130,7 @@ class SidecarStore
                 'disallowed_tools' => $row['disallowed_tools'],
                 'rotated_from' => $row['rotated_from'],
                 'rotated_to' => $row['rotated_to'],
+                'rotation_closed_at' => $row['rotation_closed_at'] !== null ? (int)$row['rotation_closed_at'] : null,
                 'spawned_by' => self::parent_of($row),
                 'waiting_on' => self::decode_waiting($row['waiting_on']),
                 'tags' => self::decode_tags($row['tags']),

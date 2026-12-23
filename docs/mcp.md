@@ -41,7 +41,7 @@ an underscore before the suffix.
 
 | `launch_session` (write) | `agent`, `workdir`, `prompt` (required); `model`, `effort`, `mode` (`default`, `plan`, `acceptEdits`, `auto`, `dontAsk`), `profile`, `title`, `task_id`, `no_task_reason` (1 to 200 characters; why there is no task, refused with `task_id`, never written to the audit params) | The launcher's reply; a new Claude session with neither `task_id` nor `no_task_reason` carries a `warning` |
 | `resume_session` (write) | `agent`, `conversation_id` (required); `prompt`, `model`, `effort`, `profile`, `workdir` | The launcher's reply |
-| `kill_session` (write) | `target` | Stops an idle session; never forced |
+| `kill_session` (write) | `target` | Stops an idle session the archive guard allows; never forced, no override |
 | `schedule_wake` (write) | `target`, `at` (unix seconds), `message` | The job number |
 | `cancel_wake` (write) | `job` | The cancellation |
 | `schedule_reset` (write) | `agent`, `expected_reset_at` (from `quota_resets`); `profile`; exactly one of `wake_target`, `handoff_id`, `plan_id`; `workdir` with a handoff or plan | The queued job |
@@ -118,7 +118,9 @@ conversation needs a `workdir` to resume ("workdir is required to resume an untr
 `MCP_LAUNCH_ROOTS` to reach other directories. A fresh-start `schedule_reset` requires a `workdir` under a root. `launch_session`
 with `mode` `default` sets no starting mode. `rotate_session` with a `prompt` puts the MCP stamp first in the
 whole prompt the receiver gets. `kill_session` is never forced, so a working
-or blocked session is refused. `resume_session` with a prompt is refused for a tmux session waiting on a
+or blocked session is refused. It also goes through the archive guard (docs/cli.md, "Archive guard"):
+an unfinished session is refused with the guard's message, and there is no override over MCP (the tool
+forwards only `target` and `agent`, so a `force_archive` argument is ignored). `resume_session` with a prompt is refused for a tmux session waiting on a
 prompt. Rotation archives the source session when it is idle and holds no claims.
 
 Every write call that passes validation is recorded in the `write_audit` table of `mcp.sqlite`. The

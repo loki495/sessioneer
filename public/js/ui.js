@@ -99,14 +99,31 @@
   }
 
   // One path for every dashboard action: show the outcome, follow a redirect, refresh the list.
+  function finishAction(res, doneMessage) {
+    if (res.ok && res.redirect) {
+      if (res.notice) { try { sessionStorage.setItem('v2-notice', res.notice); } catch (e) {} }
+      window.location.href = res.redirect; return res; }
+    toast(res.ok ? (res.message || doneMessage || 'Done') : (res.message || 'Failed'), !res.ok);
+    if (res.ok) { poll(); }
+    return res;
+  }
+
   function runAction(params, doneMessage) {
     return postJson('/action', params).then(function (res) {
-      if (res.ok && res.redirect) {
-        if (res.notice) { try { sessionStorage.setItem('v2-notice', res.notice); } catch (e) {} }
-        window.location.href = res.redirect; return res; }
-      toast(res.ok ? (res.message || doneMessage || 'Done') : (res.message || 'Failed'), !res.ok);
-      if (res.ok) { poll(); }
-      return res;
+      return finishAction(res, doneMessage);
+    }).catch(function () { toast('Network error', true); });
+  }
+
+  // The host refuses to archive an unfinished session; confirming resends with a reason kept on the ledger.
+  function archiveAction(params, doneMessage) {
+    return postJson('/action', params).then(function (res) {
+      if (res.ok || !res.needs_archive_confirm) { return finishAction(res, doneMessage); }
+      var reason = window.prompt(res.message + '\n\nArchive anyway? Reason (kept on the ledger):', '');
+      if (reason === null) { return res; }
+      var again = {};
+      Object.keys(params).forEach(function (k) { again[k] = params[k]; });
+      again.force_archive = reason.trim() === '' ? 'Confirmed on the dashboard' : reason.trim();
+      return runAction(again, doneMessage);
     }).catch(function () { toast('Network error', true); });
   }
 
@@ -696,7 +713,7 @@
         }).catch(function () { el.disabled = false; toast('Network error', true); });
         break;
       case 'kill':
-        if (window.confirm('Kill session ' + name + '?')) { runAction({ action: 'kill', session: name }, 'Session killed'); }
+        if (window.confirm('Kill session ' + name + '?')) { archiveAction({ action: 'kill', session: name }, 'Session killed'); }
         break;
       case 'kill-bare':
         if (window.confirm('Kill process ' + el.getAttribute('data-pid') + '?')) { runAction({ action: 'kill_bare', pid: el.getAttribute('data-pid') }, 'Process killed'); }
@@ -810,7 +827,7 @@
   searchResults.addEventListener('click', function (e) {
     var b = closest(e.target, '[data-act="kill-search"]');
     if (b && window.confirm('Archive session ' + b.getAttribute('data-session-name') + '?')) {
-      runAction({ action: 'kill', session: b.getAttribute('data-session-name') }, 'Archived');
+      archiveAction({ action: 'kill', session: b.getAttribute('data-session-name') }, 'Archived');
     }
   });
 

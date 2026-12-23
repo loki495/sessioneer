@@ -19,6 +19,11 @@ final class LooseEndsDibsReader
 
     private bool $failed = false;
 
+    /** @param int|null $maxTimeoutSeconds caps SESSIONEER_STEP_CMD_TIMEOUT_SECONDS for each read */
+    public function __construct(private readonly ?int $maxTimeoutSeconds = null)
+    {
+    }
+
     public static function configured(): bool
     {
         return trim(Config::sessioneer_config('SESSIONEER_STEP_CMD', '')) !== '';
@@ -45,7 +50,7 @@ final class LooseEndsDibsReader
             return null;
         }
 
-        $doc = self::parse($id, self::fetch($id));
+        $doc = self::parse($id, $this->fetch($id));
         $this->docs[$id] = $doc;
         if ($doc === null) {
             $this->failed = true;
@@ -64,10 +69,13 @@ final class LooseEndsDibsReader
         return $this->docs[$id] ?? null;
     }
 
-    private static function fetch(int $id): mixed
+    private function fetch(int $id): mixed
     {
         $command = trim(Config::sessioneer_config('SESSIONEER_STEP_CMD', ''));
         $timeout = max(1, (int)Config::sessioneer_config('SESSIONEER_STEP_CMD_TIMEOUT_SECONDS', '30'));
+        if ($this->maxTimeoutSeconds !== null) {
+            $timeout = min($timeout, max(1, $this->maxTimeoutSeconds));
+        }
         $result = ProcessRunner::run_process(['timeout', '-k', '5', (string)$timeout, 'sh', '-c', $command . ' "$1"', 'sh', (string)$id]);
 
         return $result['exit'] === 0 ? json_decode($result['stdout'], true) : null;

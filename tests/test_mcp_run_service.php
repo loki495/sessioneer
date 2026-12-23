@@ -36,6 +36,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-mcp-run-service-' . getmypid();
@@ -683,6 +684,7 @@ ready($goneId !== '', 'the fixture conversation has an id');
 $transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $workdir);
 @mkdir($transcriptDir, 0700, true);
 file_put_contents("{$transcriptDir}/{$goneId}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
+archive_guard_mark_finished($gone);
 ready((dispatch_action(['action' => 'launch_kill', 'target' => $gone])['ok'] ?? false) === true && SidecarStore::read_sidecar($gone) === null, 'the fixture session is stopped and untracked');
 $t = token();
 $before = tracked_names();
@@ -756,6 +758,7 @@ ready($untrackedId !== '', 'the untracked fixture has a conversation id');
 $untrackedDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $workdir);
 @mkdir($untrackedDir, 0700, true);
 file_put_contents("{$untrackedDir}/{$untrackedId}.jsonl", json_encode(['type' => 'user', 'cwd' => $root . '/outside', 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
+archive_guard_mark_finished($untracked);
 ready((dispatch_action(['action' => 'launch_kill', 'target' => $untracked])['ok'] ?? false) === true && SidecarStore::read_sidecar($untracked) === null, 'the fixture conversation is stopped and untracked');
 foreach (['a stopped conversation with a transcript' => $untrackedId, 'a conversation id nothing knows' => sprintf('%08x-0000-4000-8000-%012x', getmypid(), 0xabc)] as $label => $id) {
     foreach (['with a prompt' => true, 'without a prompt' => false] as $how => $withPrompt) {
@@ -829,6 +832,7 @@ foreach (['working', 'blocked'] as $state) {
     assert_equal('running', process_of($m, $idle), 'deny 7: with its process still running');
 }
 SessionStatusStore::update_status($idle, ['status' => 'idle']);
+archive_guard_mark_finished($idle);
 $reply = run_tool('kill_session', ['target' => $conversation]);
 assert_equal(true, $reply['ok'] ?? null, 'success 3: kill_session stops an idle session (target by conversation id)' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
 assert_equal(null, SidecarStore::read_sidecar($idle), 'success 3: the session is gone');

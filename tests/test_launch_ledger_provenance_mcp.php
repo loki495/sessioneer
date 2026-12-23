@@ -19,7 +19,9 @@ declare(strict_types=1);
  *  - Refusals: a workdir outside the launch roots, a disabled write gate and an
  *    unknown conversation stamp nothing and leave no row.
  *  - The host `launch` action cannot be used to claim 'mcp': a launcher 'mcp'
- *    sent through it is discarded.
+ *    sent through it is discarded. Neither `launch` nor `create` can claim
+ *    'quick prompt' (it exempts a session from the archive guard): it and its
+ *    launcher_id are discarded.
  *
  * A REAL ClaudeHeadlessManager drives the scripted tests/fixtures/fake_claude_stream;
  * never spawns the real `claude`, never billable, no network.
@@ -27,6 +29,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-launch-provenance-mcp-' . getmypid();
@@ -225,6 +228,7 @@ $made[] = $cliName;
 $cliConv = conv_of($cliName);
 canned_transcript($cliConv, $workdir);
 assert_true((bool)wait_until(static fn (): bool => status_of($cliName) === 'idle'), 'the CLI session settles');
+archive_guard_mark_finished($cliName);
 dispatch_action(['action' => 'launch_kill', 'target' => $cliName]);
 $again = run_tool('resume_session', ['agent' => 'claude', 'conversation_id' => $cliConv, 'workdir' => $workdir, 'prompt' => 'mcp takes over?'], OTHER_CLIENT);
 assert_equal('resumed', $again['action'] ?? null, 'the MCP client resumes it' . (($again['ok'] ?? false) === true ? '' : ' - got ' . json_encode($again)));
@@ -246,5 +250,16 @@ $spoof = dispatch_action(['action' => 'launch', 'prompt' => 'spoof', 'workdir' =
 $made[] = (string)($spoof['name'] ?? '');
 assert_equal(true, $spoof['ok'] ?? null, 'the launch itself succeeds' . (($spoof['ok'] ?? false) === true ? '' : ' - got ' . json_encode($spoof)));
 assert_equal('cli', stamp_of((string)($spoof['name'] ?? ''))[0], 'but the session is stamped cli, not mcp');
+
+echo "The host launch and create actions cannot claim quick prompt\n";
+// The quick prompt launcher exempts a session from the archive guard, so a socket client must not be able to set it.
+$qpLaunch = dispatch_action(['action' => 'launch', 'prompt' => 'spoof', 'workdir' => $workdir, 'launcher' => 'quick prompt', 'launcher_id' => 'qp-spoof']);
+$made[] = (string)($qpLaunch['name'] ?? '');
+assert_equal(true, $qpLaunch['ok'] ?? null, 'quick prompt via launch: the launch itself succeeds' . (($qpLaunch['ok'] ?? false) === true ? '' : ' - got ' . json_encode($qpLaunch)));
+assert_equal(['cli', null], stamp_of((string)($qpLaunch['name'] ?? '')), 'quick prompt via launch: the session is stamped cli with no launcher id');
+$qpCreate = dispatch_action(['action' => 'create', 'agent' => 'claude', 'runtime' => 'headless', 'workdir' => $workdir, 'launcher' => 'quick prompt', 'launcher_id' => 'qp-spoof']);
+$made[] = (string)($qpCreate['name'] ?? '');
+assert_equal(true, $qpCreate['ok'] ?? null, 'quick prompt via create: the create itself succeeds' . (($qpCreate['ok'] ?? false) === true ? '' : ' - got ' . json_encode($qpCreate)));
+assert_equal(['dashboard', null], stamp_of((string)($qpCreate['name'] ?? '')), 'quick prompt via create: the session is stamped dashboard with no launcher id');
 
 test_exit();

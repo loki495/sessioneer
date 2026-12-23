@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-launch-' . getmypid();
@@ -230,6 +231,7 @@ echo "Resume\n";
 $transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $workdir);
 @mkdir($transcriptDir, 0700, true);
 file_put_contents("{$transcriptDir}/{$conversationId}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
+archive_guard_mark_finished($name);
 assert_true((dispatch_action(['action' => 'kill', 'session' => $name])['ok'] ?? false) === true, 'the first session is killed');
 $resumed = launch(['agent_session_id' => $conversationId, 'prompt' => 'third words']);
 assert_true(($resumed['ok'] ?? false) === true, 'the archived conversation resumes with no workdir given' . (($resumed['ok'] ?? false) === true ? '' : ' - got ' . json_encode($resumed)));
@@ -252,9 +254,11 @@ assert_contains('not supported for agent', (string)dispatch_action(['action' => 
 echo "Kill\n";
 assert_contains('needs a session name', (string)dispatch_action(['action' => 'launch_kill', 'target' => ' '])['message'], 'a blank target is refused');
 assert_contains('No headless Claude session found', (string)dispatch_action(['action' => 'launch_kill', 'target' => 'no-such-session'])['message'], 'an unknown target is a handled failure');
+archive_guard_mark_finished($resumedName);
 assert_contains('not supported for agent', (string)dispatch_action(['action' => 'launch_kill', 'agent' => 'antigravity', 'target' => $resumedName])['message'], 'an agent with no launcher is refused');
 SessionStatusStore::update_status($resumedName, ['status' => 'working']);
-$busy = dispatch_action(['action' => 'launch_kill', 'target' => $resumedName]);
+// A working or blocked session is unfinished for the archive guard; force_archive passes it so the launcher's own check answers.
+$busy = dispatch_action(['action' => 'launch_kill', 'target' => $resumedName, 'force_archive' => 'test: the working check']);
 assert_equal(false, $busy['ok'] ?? null, 'a working session is not stopped');
 assert_contains('is working', (string)$busy['message'], 'with a message saying why');
 assert_contains('--force', (string)$busy['message'], 'and how to override');
@@ -270,8 +274,8 @@ $resumedName = (string)($again['name'] ?? '');
 $made[] = $resumedName;
 assert_true((bool)wait_until(static fn (): bool => status_of($resumedName) === 'idle' && has_result($m, 'echo: fourth words')), 'and answers');
 SessionStatusStore::update_status($resumedName, ['status' => 'blocked']);
-assert_contains('is blocked', (string)dispatch_action(['action' => 'launch_kill', 'target' => $resumedName])['message'], 'a blocked session is refused too');
-$forced = dispatch_action(['action' => 'launch_kill', 'target' => $resumedName, 'force' => true]);
+assert_contains('is blocked', (string)dispatch_action(['action' => 'launch_kill', 'target' => $resumedName, 'force_archive' => 'test: the blocked check'])['message'], 'a blocked session is refused too');
+$forced = dispatch_action(['action' => 'launch_kill', 'target' => $resumedName, 'force' => true, 'force_archive' => 'test: a forced stop']);
 assert_equal(true, $forced['ok'] ?? null, '--force stops it anyway');
 assert_equal(null, SidecarStore::read_sidecar($resumedName), 'and removes it');
 $last = launch(['agent_session_id' => $conversationId, 'prompt' => 'fifth words']);
@@ -291,7 +295,7 @@ $profileOf = static function (array $reply) use (&$made): ?string {
     $name = (string)($reply['name'] ?? '');
     $made[] = $name;
     $profile = SidecarStore::read_sidecar($name)['profile'] ?? null;
-    dispatch_action(['action' => 'launch_kill', 'target' => $name, 'force' => true]);
+    dispatch_action(['action' => 'launch_kill', 'target' => $name, 'force' => true, 'force_archive' => 'test cleanup']);
 
     return $profile;
 };

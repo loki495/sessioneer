@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-launch-control-' . getmypid();
@@ -216,10 +217,11 @@ $busy = act(['action' => 'launch', 'prompt' => 'SLOW work', 'workdir' => $workdi
 $busyName = (string)$busy['name'];
 $made[] = $busyName;
 wait_until(static fn (): bool => status_is($busyName, 'working'));
-$refusedKill = act(['action' => 'launch_kill', 'target' => $busyName]);
+// force_archive passes the archive guard, so the refusal below is the working check's own.
+$refusedKill = act(['action' => 'launch_kill', 'target' => $busyName, 'force_archive' => 'test: the working check']);
 assert_equal(false, $refusedKill['ok'] ?? null, 'a working session is not killed without --force');
 assert_contains('use --force', (string)$refusedKill['message'], 'and the message says how');
-assert_equal(true, act(['action' => 'kill', 'session' => $busyName])['ok'] ?? null, 'the dashboard\'s Kill is the forced CLI kill');
+assert_equal(true, act(['action' => 'launch_kill', 'target' => $busyName, 'force' => true, 'force_archive' => 'Confirmed on the dashboard'])['ok'] ?? null, 'the dashboard\'s confirmed Kill is the forced CLI kill');
 assert_equal(null, SidecarStore::read_sidecar($busyName), 'and removes the session at once');
 assert_contains('No headless Claude session found', (string)act(['action' => 'launch_kill', 'target' => 'nope'])['message'], 'an unknown target is a handled error');
 
@@ -228,6 +230,7 @@ $pane = act(['action' => 'create', 'agent' => 'claude', 'runtime' => 'tmux', 'wo
 $paneName = (string)(array_values(array_diff(array_column(TmuxService::list_tracked_tmux_sessions(), 'name'), $tmuxBefore))[0] ?? '');
 $made[] = $paneName;
 assert_true(str_starts_with($paneName, 'cc-'), 'a tmux session exists' . (($pane['ok'] ?? false) === true ? '' : ' - got ' . json_encode($pane)));
+archive_guard_mark_finished($paneName);
 $paneKill = act(['action' => 'launch_kill', 'target' => $paneName, 'force' => true]);
 assert_equal(true, $paneKill['ok'] ?? null, 'the CLI kill reaches a tmux session too' . (($paneKill['ok'] ?? false) === true ? '' : ' - got ' . json_encode($paneKill)));
 assert_true(!in_array($paneName, array_column(TmuxService::list_tracked_tmux_sessions(), 'name'), true), 'and the pane is gone');

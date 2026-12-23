@@ -181,6 +181,16 @@ final class HistoryStore
         return (int)$stmt->fetchColumn();
     }
 
+    /** When the newest user prompt of the conversation was written, or null when it has none. */
+    public static function last_prompt_at(string $agent, string $conversationId): ?int
+    {
+        $stmt = self::db()->prepare("SELECT MAX(at) FROM history_entries WHERE agent = ? AND conversation_id = ? AND role = 'user' AND kind = 'prompt'");
+        $stmt->execute([$agent, $conversationId]);
+        $at = $stmt->fetchColumn();
+
+        return $at === null || $at === false ? null : (int)$at;
+    }
+
     /**
      * @return array{agent: string, conversation_id: string, path: string, profile: ?string, inode: int, offset: int, line: int, generation: int, size: int, mtime: int, tail_hash: string, updated_at: int}|null
      */

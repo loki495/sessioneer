@@ -14,6 +14,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-peer-send-' . getmypid();
@@ -349,6 +350,7 @@ $conversation = (string)(SidecarStore::read_sidecar($s)['agent_session_id'] ?? '
 $transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]/', '-', $workdir);
 @mkdir($transcriptDir, 0700, true);
 file_put_contents("{$transcriptDir}/{$conversation}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
+archive_guard_mark_finished($s);
 ready((dispatch_action(['action' => 'kill', 'session' => $s])['ok'] ?? false) === true, 'the session to resume is killed');
 $token = token();
 ordinary(['action' => 'launch', 'agent_session_id' => $conversation, 'prompt' => "{$token} resume words"], $token, 'a resume prompt');

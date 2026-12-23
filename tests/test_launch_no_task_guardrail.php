@@ -27,6 +27,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/claude_headless.php';
 require_once __DIR__ . '/lib/free_port.php';
 
@@ -325,6 +326,7 @@ $transcriptDir = $root . '/home/.claude/projects/' . preg_replace('/[^A-Za-z0-9]
 @mkdir($transcriptDir, 0700, true);
 file_put_contents("{$transcriptDir}/{$plainConv}.jsonl", json_encode(['type' => 'user', 'cwd' => $workdir, 'message' => ['role' => 'user', 'content' => 'x']]) . "\n");
 assert_true((bool)wait_until(static fn (): bool => status_of((string)$plain['name']) === 'idle'), 'the first session is idle before it is stopped');
+archive_guard_mark_finished((string)$plain['name']);
 $killed = dispatch_action(['action' => 'launch_kill', 'target' => (string)$plain['name']]);
 assert_equal(true, $killed['ok'] ?? null, 'the first session is stopped' . (($killed['ok'] ?? false) === true ? '' : ' - got ' . json_encode($killed)));
 $resumed = launch(['agent_session_id' => $plainConv, 'prompt' => 'resume words', 'no_task_reason' => 'picking up old work']);
@@ -340,6 +342,7 @@ assert_equal('picking up old work', reason_of((string)($reused['name'] ?? '')), 
 $reusedPlain = launch(['agent_session_id' => $plainConv, 'prompt' => 'reuse again']);
 assert_equal('reused', $reusedPlain['action'] ?? null, 'a reuse with nothing given');
 assert_true(!has_warning($reusedPlain), 'does not warn either');
+archive_guard_mark_finished((string)$resumed['name']);
 dispatch_action(['action' => 'launch_kill', 'target' => (string)$resumed['name']]);
 $plainResume = launch(['agent_session_id' => $plainConv, 'prompt' => 'plain resume']);
 assert_equal('resumed', $plainResume['action'] ?? null, 'a resume with no task and no reason');

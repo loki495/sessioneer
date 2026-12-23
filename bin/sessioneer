@@ -129,8 +129,14 @@ function usage(): string
       --kill TARGET     stop a session by name or conversation id (headless or a
                         tmux pane, any agent); its conversation stays resumable
                         (archived). Refuses a working or blocked session unless
-                        --force.
+                        --force, and an unfinished one unless --force-archive.
       --force           with --kill, stop a working or blocked session anyway
+      --force-archive REASON
+                        with --kill, archive a session the archive guard refuses
+                        (its last state is not done and no handoff on its task or
+                        plan is newer than its last turn); REASON (1-200
+                        characters) is kept on the ledger. --force does not skip
+                        the guard
       --pin             exempt a session from automatic reaping - the 12h idle
                         cleanup and the rotation reaper - so it survives
                         unattended time; default target is the calling session,
@@ -360,6 +366,7 @@ function ledger_detail_text(array $row, array $events, ?array $results = null): 
     $out .= 'First seen: ' . $time($row['first_seen_at'] ?? null) . "\n";
     $out .= 'Last seen: ' . $time($row['last_seen_at'] ?? null) . "\n";
     $out .= 'Archived: ' . ($archived !== null ? $time($archived) . ((string)($row['end_reason'] ?? '') !== '' ? ' (' . plain_text((string)$row['end_reason']) . ')' : '') : '-') . "\n";
+    if ((string)($row['force_archive_reason'] ?? '') !== '') $out .= 'Archived over the guard: ' . plain_text((string)$row['force_archive_reason']) . "\n";
     $out .= 'End state: ' . $or($row['end_state'] ?? null) . "\n";
     $out .= 'Tags: ' . ((array)($row['tags'] ?? []) !== [] ? plain_text(implode(', ', (array)$row['tags'])) : '-') . "\n";
     $out .= 'Previous conversation: ' . $or($row['previous_conversation_id'] ?? null) . "\n";
@@ -516,7 +523,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:', 'no-task:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:', 'no-task:', 'force-archive:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -609,6 +616,12 @@ if (isset($opts['task']) || in_array('--task', $argv, true)) {
     }
     $agent = $opts['agent'] ?? 'claude';
     if (!isset($opts['ledger']) && !isset($opts['history-search']) && is_string($agent) && in_array($agent, ['codex', 'ollama', 'opencode'], true)) fail("--task has no meaning for --agent {$agent}: only Claude sessions can be bound to a Dibs step");
+}
+
+// Checked on argv: getopt stops at the first operand (`--send NAME TEXT --force-archive R`) and drops an empty value.
+if (in_array('--force-archive', $optionNames, true)) {
+    if (!isset($opts['kill'])) fail('--force-archive only applies to --kill');
+    if (!is_string($opts['force-archive'] ?? null) || trim($opts['force-archive']) === '') fail('--force-archive needs a reason of 1 to 200 characters');
 }
 
 if (isset($opts['no-task']) || in_array('--no-task', $argv, true)) {
@@ -1909,8 +1922,9 @@ $reply = AgentClient::agent_call(array_filter([
     'at' => $wakeAt,
     'job' => $wakeCancel !== null ? (int)$wakeCancel : null,
     'include_prompt' => $wakeList && isset($opts['json']) ? true : null,
-    'from' => $send !== null || $peers || $answer !== null || $wake !== null || $wakeCancelGiven || $spawned || $reap || $action === 'launch' ? $self : null,
+    'from' => $send !== null || $peers || $answer !== null || $wake !== null || $wakeCancelGiven || $spawned || $reap || $kill !== null || $action === 'launch' ? $self : null,
     'force' => isset($opts['force']) ? true : null,
+    'force_archive' => $kill !== null ? $opt('force-archive') : null,
     'as_user' => isset($opts['as-user']) ? true : null,
     'history' => $history !== null ? (int)$history : null,
 ] + $answerPayload, static fn ($v): bool => $v !== null && $v !== ''));
