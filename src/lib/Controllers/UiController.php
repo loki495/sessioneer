@@ -948,6 +948,22 @@ class UiController extends Controller
             $params['profile'] = $profile;
         }
 
+        $task = is_string($_POST['task_id'] ?? null) ? trim($_POST['task_id']) : (isset($_POST['task_id']) ? 'invalid' : '');
+
+        if ($task !== '') {
+            if (preg_match('/\A[1-9][0-9]{0,9}\z/', $task) !== 1) {
+                return ['ok' => false, 'message' => 'Dibs task must be a Dibs id, digits only'];
+            }
+
+            $params['task_id'] = (int)$task;
+        }
+
+        $noTask = is_string($_POST['no_task_reason'] ?? null) ? trim($_POST['no_task_reason']) : '';
+
+        if ($noTask !== '') {
+            $params['no_task_reason'] = $noTask;
+        }
+
         // The UI runs everything headless; Antigravity is tmux-only, so it cannot be created here.
         if ($params['agent'] === 'antigravity') {
             return ['ok' => false, 'message' => 'Antigravity needs a terminal and is not available in this UI.'];
@@ -974,7 +990,7 @@ class UiController extends Controller
         $sent = AgentClient::agent_call(['action' => 'send_message', 'session' => $query['session'], 'text' => $prompt, 'attachment_paths' => []]);
 
         if (!($sent['ok'] ?? false)) {
-            $created['notice'] = 'Session created, but the first message was not sent: ' . (string)($sent['message'] ?? 'unknown error');
+            $created['notice'] = trim('Session created, but the first message was not sent: ' . (string)($sent['message'] ?? 'unknown error') . ' ' . (string)($created['notice'] ?? ''));
         }
 
         return $created;
@@ -1262,6 +1278,10 @@ class UiController extends Controller
 
         if ($ok && is_string($result['name'] ?? null) && $result['name'] !== '') {
             $out['redirect'] = '/session?session=' . urlencode($result['name']);
+        }
+
+        if ($ok && is_string($result['warning'] ?? null) && $result['warning'] !== '') {
+            $out['notice'] = $result['warning'];
         }
 
         return $out;

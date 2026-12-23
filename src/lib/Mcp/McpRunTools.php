@@ -39,7 +39,7 @@ final class McpRunTools
                 'launch_session',
                 'Launch a session',
                 'Start a session of an agent in a directory under the host\'s launch roots. The prompt arrives as a peer message from the MCP connector, never as the user\'s own input.',
-                ['agent' => $agent, 'workdir' => $workdir, 'prompt' => $text, 'model' => $model, 'effort' => $effort, 'mode' => ['type' => 'string', 'enum' => self::MODES], 'profile' => $profile, 'title' => $title, 'task_id' => ['type' => 'integer', 'minimum' => 1, 'maximum' => self::TASK_MAX]],
+                ['agent' => $agent, 'workdir' => $workdir, 'prompt' => $text, 'model' => $model, 'effort' => $effort, 'mode' => ['type' => 'string', 'enum' => self::MODES], 'profile' => $profile, 'title' => $title, 'task_id' => ['type' => 'integer', 'minimum' => 1, 'maximum' => self::TASK_MAX], 'no_task_reason' => $title + ['description' => 'Why this session has no Dibs task or plan; give it when task_id is absent. Cannot be combined with task_id.']],
                 ['agent', 'workdir', 'prompt'],
                 true,
                 false
@@ -118,14 +118,15 @@ final class McpRunTools
     public static function validate(string $tool, array $args): ?string
     {
         return match ($tool) {
-            'launch_session' => McpArgs::unknown_property($args, ['agent', 'workdir', 'prompt', 'model', 'effort', 'mode', 'profile', 'title', 'task_id'])
+            'launch_session' => McpArgs::unknown_property($args, ['agent', 'workdir', 'prompt', 'model', 'effort', 'mode', 'profile', 'title', 'task_id', 'no_task_reason'])
                 ?? McpArgs::check_enum($args, 'agent', self::AGENTS, true)
                 ?? self::check_workdir($args, true)
                 ?? McpArgs::check_free_text($args, 'prompt', self::TEXT_LIMIT, true)
                 ?? McpArgs::check_enum($args, 'mode', self::MODES)
                 ?? McpArgs::check_free_text($args, 'title', 200)
                 ?? self::check_launch_options($args)
-                ?? McpArgs::check_integer($args, 'task_id', 1, self::TASK_MAX),
+                ?? McpArgs::check_integer($args, 'task_id', 1, self::TASK_MAX)
+                ?? McpArgs::check_free_text($args, 'no_task_reason', 200),
             'resume_session' => McpArgs::unknown_property($args, ['agent', 'conversation_id', 'prompt', 'model', 'effort', 'profile', 'workdir'])
                 ?? McpArgs::check_enum($args, 'agent', self::AGENTS, true)
                 ?? McpArgs::check_id($args, 'conversation_id')

@@ -39,7 +39,7 @@ an underscore before the suffix.
 | `send_message` (write) | `target` (required), `message` (1 to 4000 characters, not blank, required) | The delivery result |
 | `answer_prompt` (write) | `target` (required), and either `option` (1 to 20) with `expected_label`, optionally `text`, or `answers` (1 to 10 entries); `expected_request_id` or `expected_fingerprint` (64 lowercase hex characters) to bind the answer to the prompt you read | `Answered`, or why not |
 
-| `launch_session` (write) | `agent`, `workdir`, `prompt` (required); `model`, `effort`, `mode` (`default`, `plan`, `acceptEdits`, `auto`, `dontAsk`), `profile`, `title`, `task_id` | The launcher's reply |
+| `launch_session` (write) | `agent`, `workdir`, `prompt` (required); `model`, `effort`, `mode` (`default`, `plan`, `acceptEdits`, `auto`, `dontAsk`), `profile`, `title`, `task_id`, `no_task_reason` (1 to 200 characters; why there is no task, refused with `task_id`, never written to the audit params) | The launcher's reply; a new Claude session with neither `task_id` nor `no_task_reason` carries a `warning` |
 | `resume_session` (write) | `agent`, `conversation_id` (required); `prompt`, `model`, `effort`, `profile`, `workdir` | The launcher's reply |
 | `kill_session` (write) | `target` | Stops an idle session; never forced |
 | `schedule_wake` (write) | `target`, `at` (unix seconds), `message` | The job number |

@@ -207,6 +207,12 @@
       </select>
     </label>
     <label class="ui-check" data-agent-field><input type="checkbox" id="ui-new-tasktools"> Enable task tracking tools</label>
+    <label class="ui-field" data-agent-field>Dibs task
+      <input type="text" id="ui-new-task" name="task_id" inputmode="numeric" autocomplete="off" placeholder="Dibs id (optional)">
+    </label>
+    <label class="ui-field" data-agent-field>No task reason
+      <input type="text" id="ui-new-no-task" name="no_task_reason" maxlength="200" autocomplete="off" placeholder="Why there is no task (optional)">
+    </label>
 
     <label class="ui-field" id="ui-new-prompt-wrap">First message (optional)
       <label>Tags <input type="text" name="tags" placeholder="Comma separated"></label>

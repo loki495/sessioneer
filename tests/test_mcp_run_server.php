@@ -368,7 +368,7 @@ $props = [
     'list_wakes' => ['target'],
     'list_dropped' => [],
     'list_peers' => ['target'],
-    'launch_session' => ['agent', 'effort', 'mode', 'model', 'profile', 'prompt', 'task_id', 'title', 'workdir'],
+    'launch_session' => ['agent', 'effort', 'mode', 'model', 'no_task_reason', 'profile', 'prompt', 'task_id', 'title', 'workdir'],
     'resume_session' => ['agent', 'conversation_id', 'effort', 'model', 'profile', 'prompt', 'workdir'],
     'kill_session' => ['target'],
     'schedule_wake' => ['at', 'message', 'target'],
@@ -522,6 +522,15 @@ $invalid = [
     ['launch_session', '{' . $l . ',"prompt":"hi","task_id":10000000000}', 'task_id over 9999999999'],
     ['launch_session', '{' . $l . ',"prompt":"hi","task_id":"12"}', 'task_id as a string'],
     ['launch_session', '{' . $l . ',"prompt":"hi","task_id":1.5}', 'fractional task_id'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":""}', 'empty no_task_reason'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":"   "}', 'no_task_reason of spaces'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":"' . $s200 . 's"}', 'no_task_reason of 201 characters'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":"r\u001b[2J"}', 'no_task_reason with ESC'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":"r\u0000"}', 'no_task_reason with NUL'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":"r\u009b"}', 'no_task_reason with a C1 control'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":5}', 'integer no_task_reason'],
+    ['launch_session', '{' . $l . ',"prompt":"hi","no_task_reason":["r"]}', 'list no_task_reason'],
+    ['resume_session', '{"agent":"claude","conversation_id":"conv-1","no_task_reason":"r"}', 'no_task_reason on resume_session (unknown property)'],
     ['launch_session', '{' . $l . ',"prompt":"hi","agent_session_id":"conv-1"}', 'an agent_session_id key'],
     ['launch_session', '{' . $l . ',"prompt":"hi","target":"cc-a"}', 'a target key'],
     // resume_session
@@ -658,6 +667,9 @@ $valid = [
     ['list_peers', ['target' => $t200]],
     ['launch_session', ['agent' => 'claude', 'workdir' => '/srv/work', 'prompt' => 'x']],
     ['launch_session', ['agent' => 'codex', 'workdir' => '/srv/work', 'prompt' => str_repeat('p', 4000), 'model' => 'org/model:tag', 'effort' => 'high', 'mode' => 'plan', 'profile' => 'work_1.x-y', 'title' => $t200, 'task_id' => 9999999999]],
+    ['launch_session', ['agent' => 'claude', 'workdir' => '/srv/work', 'prompt' => 'x', 'no_task_reason' => 'quick experiment ✓']],
+    ['launch_session', ['agent' => 'codex', 'workdir' => '/srv/work', 'prompt' => 'x', 'no_task_reason' => $t200]],
+    ['launch_session', ['agent' => 'claude', 'workdir' => '/srv/work', 'prompt' => 'x', 'no_task_reason' => 'r']],
     ['launch_session', ['agent' => 'ollama', 'workdir' => '/srv/work', 'prompt' => "line one\n\tline two", 'model' => 'claude-opus-4-5[1m]', 'mode' => 'acceptEdits', 'task_id' => 1]],
     ['launch_session', ['agent' => 'opencode', 'workdir' => '/srv/work', 'prompt' => 'é' . str_repeat('x', 3999), 'model' => str_repeat('m', 100), 'effort' => str_repeat('e', 20), 'profile' => str_repeat('p', 64), 'mode' => 'auto']],
     ['launch_session', ['agent' => 'claude', 'workdir' => '/srv/work', 'prompt' => 'x', 'mode' => 'default']],
@@ -701,6 +713,7 @@ $cols = array_keys($lastRow());
 assert_true(in_array('params', $cols, true), 'C: write_audit has a params column');
 $auditCases = [
     ['launch_session', ['agent' => 'claude', 'workdir' => '/srv/work', 'prompt' => 'Héllo ✓ there', 'model' => 'opus', 'effort' => 'high', 'mode' => 'plan', 'profile' => 'work', 'title' => 'Named ✓', 'task_id' => 42], '/srv/work', ['agent' => 'claude', 'workdir' => '/srv/work', 'model' => 'opus', 'effort' => 'high', 'mode' => 'plan', 'profile' => 'work', 'task_id' => 42], mb_strlen('Héllo ✓ there')],
+    ['launch_session', ['agent' => 'claude', 'workdir' => '/srv/work', 'prompt' => 'abc', 'no_task_reason' => 'free text reason'], '/srv/work', ['agent' => 'claude', 'workdir' => '/srv/work'], 3],
     ['resume_session', ['agent' => 'claude', 'conversation_id' => 'conv-9', 'prompt' => 'abc', 'workdir' => '/srv/work'], 'conv-9', ['agent' => 'claude', 'conversation_id' => 'conv-9', 'workdir' => '/srv/work'], 3],
     ['resume_session', ['agent' => 'codex', 'conversation_id' => 'conv-10'], 'conv-10', ['agent' => 'codex', 'conversation_id' => 'conv-10'], null],
     ['schedule_wake', ['target' => 'cc-w', 'at' => 1900000000, 'message' => 'wake ✓ up'], 'cc-w', ['at' => 1900000000], mb_strlen('wake ✓ up')],
@@ -722,7 +735,7 @@ foreach ($auditCases as [$name, $args, $target, $params, $chars]) {
     $decoded = is_string($row['params'] ?? null) ? json_decode($row['params'], true) : null;
     assert_equal(canonical($params), canonical($decoded), "{$label}: params is the JSON of the non-free-text args only");
     assert_equal($chars, ($row['text_chars'] ?? null) === null ? null : (int)$row['text_chars'], "{$label}: text_chars");
-    foreach (['prompt', 'message', 'title'] as $free) {
+    foreach (['prompt', 'message', 'title', 'no_task_reason'] as $free) {
         assert_true(!is_array($decoded) || !array_key_exists($free, $decoded), "{$label}: params never holds {$free}");
     }
 }
@@ -760,7 +773,7 @@ foreach ([
     assert_equal($name, $row['tool'] ?? null, "deny 12: {$name} is audited");
     assert_equal($chars, ($row['text_chars'] ?? null) === null ? null : (int)$row['text_chars'], "deny 12: {$name}: text_chars is the character count");
     $decoded = is_string($row['params'] ?? null) ? json_decode($row['params'], true) : [];
-    foreach (['prompt', 'message', 'title'] as $free) {
+    foreach (['prompt', 'message', 'title', 'no_task_reason'] as $free) {
         assert_true(!is_array($decoded) || !array_key_exists($free, $decoded), "deny 12: {$name}: params holds no {$free}");
     }
 }
