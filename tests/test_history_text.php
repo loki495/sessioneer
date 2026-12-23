@@ -2325,4 +2325,54 @@ foreach ([58000, 116000] as $size17) {
     }
 }
 
+echo "H18: raw block head after an unmatched quote, with a quote in its comment\n";
+// An unmatched " earlier on the line pairs with a " in the comment into a valid-looking JSON string around the head.
+// The JSON string reader skips the head, the decoded string holds no newline, and the line has no escaped break, so
+// the comment must still end at the raw line break that BLOCK_HEAD itself required.
+$S18 = 'Zq7mW2xR8v';
+$h18 = [];
+foreach (['x" ', 'say "hi ', 'a: "b" c" ', 'echo "a\\" '] as $pre18) {
+    foreach (['# see "doc"', '# "q"', '# a "b" c "d"', '#"', '# it"s'] as $com18) {
+        foreach (['LF' => "\n", 'CRLF' => "\r\n"] as $eol18 => $nl18) {
+            foreach (['|', '>-'] as $ind18) {
+                $doc18 = "{$pre18}password: {$ind18} {$com18}{$nl18}  {$S18}{$nl18}user: app{$nl18}";
+                // The head line's CR goes with the block, as for a plain "password: |" head.
+                $h18["raw {$pre18}{$com18} {$ind18} {$eol18}"] = [$doc18, "{$pre18}password: [redacted]\nuser: app{$nl18}"];
+                $h18["json {$pre18}{$com18} {$ind18} {$eol18}"] = [json_encode($doc18), null];
+                $h18["json2 {$pre18}{$com18} {$ind18} {$eol18}"] = [json_encode(json_encode($doc18)), null];
+            }
+        }
+    }
+}
+foreach ($h18 as $label => [$in, $expected]) {
+    $viaRedact = HistoryText::redact($in);
+    $viaInput = HistoryText::redact_input(['input' => $in])['input'];
+    foreach (['redact' => $viaRedact, 'clean' => HistoryText::clean($in, 50000)['text'], 'redact_input' => $viaInput] as $via => $out) {
+        assert_true(!str_contains($out, $S18), "H18 {$label}: {$via} removes the secret");
+        assert_true(str_contains($out, 'user: app'), "H18 {$label}: {$via} keeps the sibling");
+    }
+    if ($expected !== null) {
+        assert_equal($expected, $viaRedact, "H18 {$label}: redact removes only the comment and the body");
+    }
+    assert_equal($viaRedact, HistoryText::redact($viaRedact), "H18 {$label}: redact is idempotent");
+    assert_equal($viaInput, HistoryText::redact_input(['input' => $viaInput])['input'], "H18 {$label}: redact_input is idempotent");
+}
+foreach ([
+    'non-secret key' => "x\" note: | # see \"doc\"\n  plain text\nuser: app\n",
+    'marker-free comment line' => "x\" password is set # see \"doc\"\n  indented\nuser: app\n",
+] as $label => $in) {
+    assert_equal($in, HistoryText::redact($in), "H18 non-secret {$label}: redact preserves bytes");
+}
+$timed18 = 'ordinary useful ' . str_repeat("x\" password: | # see \"doc\"\n  {$S18}\nuser: app\n", 1300);
+assert_true(strlen($timed18) >= 58000, 'H18 timing: input is at least 58000 bytes');
+foreach ([
+    'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+    'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+] as $via => $call) {
+    [$secs, $stdout] = h16_child($timed18, $call);
+    assert_true($secs !== null && $secs < 2.0, "H18 timing via {$via}: under 2 seconds");
+    $result = json_decode($stdout, true);
+    assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H18 timing via {$via}: useful text survives");
+}
+
 test_exit();
