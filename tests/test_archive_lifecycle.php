@@ -53,6 +53,7 @@ use HostAgent\Attention\AttentionService;
 use HostAgent\Services\ParentNotifyService;
 use HostAgent\Stores\ParentNotifyStore;
 use HostAgent\Stores\PlanStallStore;
+use HostAgent\Stores\SessionStatusStore;
 use HostAgent\Stores\SidecarStore;
 
 const OK_KEYS = ['conversation_id', 'message', 'ok', 'outcome', 'owner', 'parent', 'plan_id', 'session', 'stalled', 'task_id'];
@@ -88,7 +89,8 @@ function world(array $o = []): void
 /** @return array<string, mixed> */
 function snapshot(string $name = 'cc-fin'): array
 {
-    return ['marks' => al_marks(), 'reports' => al_reports($name), 'title' => al_title($name), 'flag' => al_flag($name)];
+    return ['marks' => al_marks(), 'reports' => al_reports($name), 'title' => al_title($name), 'flag' => al_flag($name),
+        'flag_conversation' => al_key($name, 'finish_conversation_id'), 'kept' => al_key($name, 'kept_at')];
 }
 
 function refused(mixed $reply, string $reason, string $label, ?string $session = 'cc-fin'): void
@@ -645,6 +647,342 @@ al_group('C9 finish -> mark -> AttentionService shows the plan stalled', static 
     assert_true(str_starts_with((string)al_field(al_field($line, 'stall_mark'), 'marked_by'), AL_MARKED_BY), 'by the archive lifecycle');
     if ($mark !== null) {
         assert_equal($mark[1], al_field($line, 'reason'), "the line's reason is the lifecycle mark's reason");
+    }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Review addendum R1, R3, R4, R5 (finish side), R6 (finish side), R7.
+//
+// Intent:
+//  - R1 store: finish_conversation_id and kept_at are own columns next to finish_requested_at: set_finish_requested
+//    (name, ?at, ?conversationId) records the conversation (null clears both), set_kept(name, ?at) sets kept_at,
+//    read_sidecar and list_finish_requested expose them, task_bindings rows carry finish_requested_at and kept_at, and
+//    a write_sidecar rewrite keeps them.
+//  - R3 withdraw: SidecarStore::withdraw_finish clears the flag, its conversation and kept_at and strips one leading
+//    idle prefix from the custom title; SessionStatusStore::write_status and update_status call it when the stored
+//    status becomes working from anything else (idle, blocked, no row) and not on working -> working.
+//  - R4 finish outcomes: keep sets kept_at, clears any flag and titles; reported clears any flag; archive_when_idle
+//    flags with the conversation id.
+//  - R5 (finish side): finished or kept siblings do not own each other's plan and do not clear a lifecycle mark.
+//  - R6 (finish side): an OPEN task with an OPEN child is gated as the plan itself (plan_id = the task id) after the
+//    step_open check.
+//  - R7: a handoff is fresh from max(ledger first_seen_at, sidecar spawned_at).
+// Assumptions: a prefix-only custom title after stripping is not asserted; a task that has both an OPEN parent and an
+// OPEN child is not asserted; whether archive_when_idle clears an older kept_at is not asserted.
+// ---------------------------------------------------------------------------------------------------------------------
+function store_call(string $method, array $args): mixed
+{
+    return al_call(SidecarStore::class, $method, $args);
+}
+
+function bk(array $rows, string $name, string $key): mixed
+{
+    return array_key_exists($key, $rows[$name] ?? []) ? $rows[$name][$key] : '<missing>';
+}
+
+function is_missing(mixed $v): bool
+{
+    return is_array($v) && (isset($v['<missing>']) || isset($v['<threw>']));
+}
+
+al_group('R1 SidecarStore finish_conversation_id and kept_at', static function (): void {
+    al_fresh();
+    al_seed('cc-a', 'conv-a', ['task' => 903]);
+    al_seed('cc-b', 'conv-b');
+    assert_equal([null, null], [al_key('cc-a', 'finish_conversation_id'), al_key('cc-a', 'kept_at')], 'read_sidecar carries both keys, null by default');
+    SidecarStore::set_finish_requested('cc-a', 1700000000, 'conv-a');
+    assert_equal([1700000000, 'conv-a'], [al_flag('cc-a'), al_key('cc-a', 'finish_conversation_id')], 'set_finish_requested records the time and the conversation');
+    $listed = array_values(array_filter(SidecarStore::list_finish_requested(), static fn (array $r): bool => $r['session_name'] === 'cc-a'));
+    assert_equal('conv-a', $listed[0]['finish_conversation_id'] ?? '<missing>', 'list_finish_requested rows carry finish_conversation_id');
+    SidecarStore::set_finish_requested('cc-a', 1700000005);
+    assert_equal([1700000005, null], [al_flag('cc-a'), al_key('cc-a', 'finish_conversation_id')], 'a call without a conversation records none');
+    SidecarStore::set_finish_requested('cc-a', 1700000000, 'conv-a');
+    SidecarStore::write_sidecar('cc-a', ['workdir' => '/w/cc-a', 'spawned_at' => time(), 'agent_session_id' => 'conv-a', 'agent' => 'claude', 'runtime' => 'headless']);
+    assert_equal([1700000000, 'conv-a'], [al_flag('cc-a'), al_key('cc-a', 'finish_conversation_id')], 'a write_sidecar rewrite keeps both');
+    SidecarStore::set_finish_requested('cc-a', null);
+    assert_equal([null, null], [al_flag('cc-a'), al_key('cc-a', 'finish_conversation_id')], 'null clears the time and the conversation');
+
+    $r = store_call('set_kept', ['cc-a', 1700000100]);
+    assert_true(!is_missing($r), 'SidecarStore::set_kept is a public static method (got ' . al_dump($r) . ')');
+    assert_equal(1700000100, al_key('cc-a', 'kept_at'), 'set_kept stores the time');
+    assert_equal(null, al_key('cc-b', 'kept_at'), 'only that session');
+    SidecarStore::write_sidecar('cc-a', ['workdir' => '/w/cc-a', 'spawned_at' => time(), 'agent_session_id' => 'conv-a', 'agent' => 'claude', 'runtime' => 'headless']);
+    assert_equal(1700000100, al_key('cc-a', 'kept_at'), 'a write_sidecar rewrite keeps kept_at');
+    store_call('set_kept', ['cc-a', null]);
+    assert_equal(null, al_key('cc-a', 'kept_at'), 'null clears kept_at');
+
+    SidecarStore::set_finish_requested('cc-a', 1700000000, 'conv-a');
+    store_call('set_kept', ['cc-b', 1700000200]);
+    $rows = [];
+    foreach (SidecarStore::task_bindings() as $row) {
+        $rows[$row['name']] = $row;
+    }
+    assert_equal([903, 'conv-a', 1700000000, null], [bk($rows, 'cc-a', 'task_id'), bk($rows, 'cc-a', 'conversation_id'), bk($rows, 'cc-a', 'finish_requested_at'), bk($rows, 'cc-a', 'kept_at')], 'task_bindings rows carry finish_requested_at and kept_at');
+    assert_equal([null, 1700000200], [bk($rows, 'cc-b', 'finish_requested_at'), bk($rows, 'cc-b', 'kept_at')], 'and kept_at for a kept session');
+    $threw = null;
+    try {
+        SidecarStore::set_finish_requested('cc-nope', 1, 'conv-x');
+        store_call('set_kept', ['cc-nope', 1]);
+    } catch (Throwable $e) {
+        $threw = $e->getMessage();
+    }
+    assert_equal(null, $threw, 'an unknown session does not throw');
+});
+
+al_group('R3 SidecarStore::withdraw_finish', static function (): void {
+    al_fresh();
+    al_seed('cc-a', 'conv-a', ['title' => AL_IDLE_PREFIX . 'Parser work']);
+    SidecarStore::set_finish_requested('cc-a', 1700000000, 'conv-a');
+    store_call('set_kept', ['cc-a', 1700000050]);
+    $r = store_call('withdraw_finish', ['cc-a']);
+    assert_true(!is_missing($r), 'SidecarStore::withdraw_finish is a public static method (got ' . al_dump($r) . ')');
+    assert_equal([null, null, null], [al_flag('cc-a'), al_key('cc-a', 'finish_conversation_id'), al_key('cc-a', 'kept_at')], 'the flag, its conversation and kept_at are cleared');
+    assert_equal('Parser work', al_title('cc-a'), 'one leading idle prefix is stripped from the title');
+
+    al_seed('cc-b', 'conv-b', ['title' => 'My own title']);
+    SidecarStore::set_finish_requested('cc-b', 1700000000, 'conv-b');
+    store_call('withdraw_finish', ['cc-b']);
+    assert_equal([null, 'My own title'], [al_flag('cc-b'), al_title('cc-b')], 'a title with no prefix is unchanged');
+
+    al_seed('cc-c', 'conv-c', ['title' => 'About ' . AL_IDLE_PREFIX . 'something']);
+    store_call('withdraw_finish', ['cc-c']);
+    assert_equal('About ' . AL_IDLE_PREFIX . 'something', al_title('cc-c'), 'only a LEADING prefix is stripped');
+
+    al_seed('cc-d', 'conv-d');
+    store_call('withdraw_finish', ['cc-d']);
+    assert_equal(null, al_title('cc-d'), 'a session with no custom title stays without one');
+    $threw = null;
+    try {
+        store_call('withdraw_finish', ['cc-nope']);
+    } catch (Throwable $e) {
+        $threw = $e->getMessage();
+    }
+    assert_equal(null, $threw, 'an unknown session does not throw');
+});
+
+al_group('R3 a status that becomes working withdraws the finish', static function (): void {
+    $flagged = static function (string $name, ?string $status): void {
+        al_seed($name, 'conv-' . $name, ['status' => $status, 'title' => AL_IDLE_PREFIX . 'Work']);
+        SidecarStore::set_finish_requested($name, 1700000000, 'conv-' . $name);
+        store_call('set_kept', [$name, 1700000050]);
+    };
+    $withdrawn = static fn (string $name): bool => al_flag($name) === null && al_key($name, 'finish_conversation_id') === null && al_key($name, 'kept_at') === null && al_title($name) === 'Work';
+    $untouched = static fn (string $name): bool => al_flag($name) === 1700000000 && al_key($name, 'finish_conversation_id') === 'conv-' . $name && al_key($name, 'kept_at') === 1700000050 && al_title($name) === AL_IDLE_PREFIX . 'Work';
+
+    al_fresh();
+    foreach (['write_status' => static fn (string $n, string $st) => SessionStatusStore::write_status($n, ['status' => $st, 'mode' => 'default']),
+        'update_status' => static fn (string $n, string $st) => SessionStatusStore::update_status($n, ['status' => $st])] as $fn => $set) {
+        foreach (['idle', 'blocked'] as $from) {
+            $name = "cc-{$fn}-{$from}";
+            $flagged($name, $from);
+            $set($name, 'working');
+            assert_true($withdrawn($name), "{$fn}: {$from} -> working withdraws the flag, kept_at and the idle title");
+        }
+        $name = "cc-{$fn}-norow";
+        $flagged($name, null);
+        $set($name, 'working');
+        assert_true($withdrawn($name), "{$fn}: no status row -> working withdraws");
+
+        $name = "cc-{$fn}-ww";
+        $flagged($name, 'working');
+        $set($name, 'working');
+        assert_true($untouched($name), "{$fn}: working -> working changes nothing");
+
+        $name = "cc-{$fn}-ii";
+        $flagged($name, 'idle');
+        $set($name, 'idle');
+        assert_true($untouched($name), "{$fn}: idle -> idle changes nothing");
+
+        $name = "cc-{$fn}-ib";
+        $flagged($name, 'idle');
+        $set($name, 'blocked');
+        assert_true($untouched($name), "{$fn}: idle -> blocked changes nothing");
+
+        $name = "cc-{$fn}-wi";
+        $flagged($name, 'working');
+        $set($name, 'idle');
+        assert_true($untouched($name), "{$fn}: working -> idle changes nothing");
+    }
+
+    $name = 'cc-update-nostatus';
+    $flagged($name, 'idle');
+    SessionStatusStore::update_status($name, ['last_message' => 'hello']);
+    assert_true($untouched($name), 'update_status without a status field changes nothing');
+
+    $name = 'cc-write-unrelated';
+    $flagged($name, 'idle');
+    SessionStatusStore::write_status('cc-someone-else', ['status' => 'working', 'mode' => 'default']);
+    assert_true($untouched($name), "another session going working does not touch this one");
+});
+
+al_group('R3 end to end: a kept session that starts working is no longer kept', static function (): void {
+    world(['seed' => ['title' => 'Refactor']]);
+    succeeded(fin(['from' => 'cc-fin', 'keep' => true]), 'keep');
+    assert_equal(AL_IDLE_PREFIX . 'Refactor', al_title('cc-fin'), 'fixture: prefixed');
+    SessionStatusStore::write_status('cc-fin', ['status' => 'working', 'mode' => 'default']);
+    assert_equal(['Refactor', null], [al_title('cc-fin'), al_key('cc-fin', 'kept_at')], 'the next job strips the prefix and clears kept_at');
+
+    world();
+    succeeded(fin(['from' => 'cc-fin', 'keep' => false]), 'archive_when_idle');
+    assert_true(is_int(al_flag('cc-fin')), 'fixture: flagged');
+    SessionStatusStore::update_status('cc-fin', ['status' => 'working']);
+    assert_equal([null, null], [al_flag('cc-fin'), al_key('cc-fin', 'finish_conversation_id')], 'a new prompt withdraws the pending archive');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R4 finish keep records kept_at and clears an earlier flag', static function (): void {
+    world(['seed' => ['title' => 'Refactor the parser']]);
+    SidecarStore::set_finish_requested('cc-fin', time() - 500, 'conv-fin');
+    $before = time();
+    $reply = fin(['from' => 'cc-fin', 'keep' => true]);
+    $after = time();
+    succeeded($reply, 'keep over an earlier flag');
+    $kept = al_key('cc-fin', 'kept_at');
+    assert_true(is_int($kept) && $kept >= $before && $kept <= $after, 'kept_at is now (got ' . var_export($kept, true) . ')');
+    assert_equal([null, null], [al_flag('cc-fin'), al_key('cc-fin', 'finish_conversation_id')], 'the earlier flag and its conversation are cleared');
+    assert_equal(AL_IDLE_PREFIX . 'Refactor the parser', al_title('cc-fin'), 'and the title is prefixed');
+
+    world();
+    succeeded(fin(['from' => 'cc-fin', 'keep' => true]), 'keep, nothing flagged before');
+    assert_equal([null, true], [al_flag('cc-fin'), is_int(al_key('cc-fin', 'kept_at'))], 'kept: no flag, kept_at set');
+});
+
+al_group('R4 a reported finish clears an earlier flag', static function (): void {
+    world(['before' => static fn () => al_seed('cc-par', 'conv-par'), 'seed' => ['parent' => 'cc-par']]);
+    SidecarStore::set_finish_requested('cc-fin', time() - 500, 'conv-fin');
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'reported over an earlier flag')) {
+        assert_equal('reported', $reply['outcome'], 'outcome reported');
+    }
+    assert_equal([null, null], [al_flag('cc-fin'), al_key('cc-fin', 'finish_conversation_id')], 'the earlier flag and its conversation are cleared');
+    assert_equal(null, al_key('cc-fin', 'kept_at'), 'a reported finish is not kept');
+});
+
+al_group('R4 archive_when_idle records the conversation', static function (): void {
+    world();
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    succeeded($reply, 'archive_when_idle');
+    assert_equal('conv-fin', al_key('cc-fin', 'finish_conversation_id'), 'the flag carries the conversation id');
+    $listed = SidecarStore::list_finish_requested();
+    assert_equal('conv-fin', $listed[0]['finish_conversation_id'] ?? '<missing>', 'and list_finish_requested returns it');
+    assert_equal(null, al_key('cc-fin', 'kept_at'), 'not kept');
+});
+
+al_group('R4 refusals leave an earlier flag and kept_at alone', static function (): void {
+    world(['seed' => ['title' => 'Mine'], 'docs' => [902 => ['exit' => 2]]]);
+    SidecarStore::set_finish_requested('cc-fin', 1700000000, 'conv-fin');
+    $before = snapshot();
+    refused(fin(['from' => 'cc-fin', 'keep' => true]), 'dibs_unreadable', 'refused keep');
+    assert_equal($before, snapshot(), 'the flag, its conversation and kept_at are unchanged');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R5 finished and kept siblings do not own each other\'s plan', static function (): void {
+    world(['before' => static function (): void {
+        al_seed('cc-sib', 'conv-sib', ['task' => 903]);
+        SidecarStore::set_finish_requested('cc-sib', time() - 30, 'conv-sib');
+    }]);
+    PlanStallStore::mark(900, 'earlier lifecycle mark', AL_MARKED_BY . ': cc-old', time() - 100);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'sibling finished')) {
+        assert_equal([null, true], [$reply['owner'], $reply['stalled']], 'a sibling that asked to be archived does not own the plan: stalled');
+    }
+    $mark = al_mark(900);
+    assert_true($mark !== null && str_contains((string)$mark[2], 'cc-fin'), 'the lifecycle mark is not cleared, it now names cc-fin');
+
+    world(['before' => static function (): void {
+        al_seed('cc-sib', 'conv-sib', ['task' => 903]);
+        SidecarStore::set_kept('cc-sib', time() - 30);
+    }]);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'sibling kept')) {
+        assert_equal([null, true], [$reply['owner'], $reply['stalled']], 'a kept sibling does not own the plan: stalled');
+    }
+    assert_true(al_mark(900) !== null, 'the plan is marked');
+
+    world(['before' => static function (): void {
+        al_seed('cc-sib', 'conv-sib', ['task' => 903]);
+        al_seed('cc-live', 'conv-live', ['task' => 903]);
+        SidecarStore::set_finish_requested('cc-sib', time() - 30, 'conv-sib');
+    }]);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'sibling finished, another live')) {
+        assert_equal('cc-live', al_field($reply['owner'], 'session_name'), 'a live session still owns the plan');
+    }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R6 finish: an OPEN task with an OPEN child is gated as the plan', static function (): void {
+    $docs = static fn (array $task = []): array => [902 => al_doc(902, 'OPEN', null, [903 => 'OPEN', 904 => 'CLOSED'], [al_comment(1, "Handoff: parts done\nNEXT: 903", time() - 30)], 'Task body') + $task];
+
+    world(['docs' => $docs()]);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'no owner')) {
+        assert_equal([902, 902, null, true], [$reply['task_id'], $reply['plan_id'], $reply['owner'], $reply['stalled']], 'plan_id is the task id, no owner, stalled');
+    }
+    $mark = al_mark(902);
+    assert_true($mark !== null, 'the task is marked as the plan');
+    if ($mark !== null) {
+        assert_equal(AL_MARKED_BY . ': cc-fin', $mark[2], 'marked by the lifecycle');
+        assert_contains('903', $mark[1], 'the reason names the next step');
+    }
+
+    world(['before' => static fn () => al_seed('cc-owner', 'conv-owner', ['task' => 903]), 'docs' => $docs()]);
+    PlanStallStore::mark(902, 'earlier', AL_MARKED_BY . ': cc-old', time() - 100);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'owner on the child')) {
+        assert_equal([902, 'cc-owner', false], [$reply['plan_id'], al_field($reply['owner'], 'session_name'), $reply['stalled']], 'a session on the OPEN child owns the task-plan');
+    }
+    assert_equal(null, al_mark(902), 'the lifecycle mark is cleared');
+
+    world(['docs' => [902 => al_doc(902, 'OPEN', null, [903 => 'OPEN'], [al_comment(1, 'Handoff: x', time() - 30)], "Task\nAuto-continue: on")]]);
+    $before = snapshot();
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    refused($reply, 'successor_needed', 'auto-continue on the task');
+    assert_contains('903', (string)al_field($reply, 'message'), 'the message names the next step');
+    assert_equal($before, snapshot(), 'nothing changed');
+
+    world(['docs' => [902 => al_doc(902, 'OPEN', null, [903 => 'OPEN'], [])]]);
+    $before = snapshot();
+    refused(fin(['from' => 'cc-fin', 'keep' => false]), 'step_open', 'no handoff: step_open still applies first');
+    assert_equal([], al_marks(), 'no mark');
+    assert_equal($before, snapshot(), 'step_open changed nothing');
+
+    world(['docs' => [902 => al_doc(902, 'OPEN', null, [904 => 'CLOSED'], [al_comment(1, 'Handoff: x', time() - 30)])]]);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'OPEN task, only CLOSED children')) {
+        assert_equal([null, false], [$reply['plan_id'], $reply['stalled']], 'not a plan: plan_id null, not stalled');
+    }
+
+    world(['docs' => [902 => al_doc(902, 'CLOSED', null, [903 => 'OPEN'])]]);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    if (succeeded($reply, 'CLOSED task with an OPEN child')) {
+        assert_equal([null, false], [$reply['plan_id'], $reply['stalled']], 'a CLOSED task is never gated as the plan');
+    }
+    assert_equal([], al_marks(), 'no mark');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R7 handoff freshness is the later of first_seen_at and spawned_at', static function (): void {
+    $now = time();
+    $cases = [
+        'spawned later than first seen, handoff between them' => [$now - 7200, $now - 100, $now - 500, true],
+        'spawned later than first seen, handoff exactly at spawned_at' => [$now - 7200, $now - 100, $now - 100, false],
+        'spawned later than first seen, handoff after spawned_at' => [$now - 7200, $now - 100, $now - 50, false],
+        'first seen later than spawned, handoff between them' => [$now - 100, $now - 7200, $now - 500, true],
+        'first seen later than spawned, handoff exactly at first_seen_at' => [$now - 100, $now - 7200, $now - 100, false],
+        'first seen later than spawned, handoff after first_seen_at' => [$now - 100, $now - 7200, $now - 50, false],
+    ];
+    foreach ($cases as $label => [$first, $spawned, $handoffAt, $refuses]) {
+        world(['task_state' => 'OPEN', 'task_comments' => [al_comment(1, 'Handoff: here', $handoffAt)], 'seed' => ['first_seen' => $first, 'spawned_at' => $spawned]]);
+        $before = snapshot();
+        $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+        if ($refuses) {
+            refused($reply, 'step_open', $label);
+            assert_equal($before, snapshot(), "{$label}: nothing changed");
+        } else {
+            succeeded($reply, $label);
+        }
     }
 });
 

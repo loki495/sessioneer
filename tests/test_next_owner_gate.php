@@ -13,7 +13,7 @@ declare(strict_types=1);
  *    {ok:false, reason:'dibs_unreadable', message}.
  *  - C2 order, one rule per group and their precedence: 1 closed plan, 2 no OPEN child (finished), 3 a tracked session
  *    not excluded bound to the plan or an OPEN child (first by name; a CLOSED child does not count), 4 a scheduled or
- *    running wake naming a plan id or bound to a tracked session's conversation (excluded sessions count here),
+ *    running wake naming a plan id or bound to the conversation of a tracked session that is not excluded (R5),
  *    unreadable wakes skip the rule with warning 'wakes unreadable', 5 a NEXT: line (newest Handoff: comment, else the
  *    last body NEXT:) whose first | segment names Andres, label = that line, 6 otherwise owner null, next_step = first
  *    OPEN child and auto_continue from FlowService::auto_continue_on(body).
@@ -244,7 +244,7 @@ al_group('C2 rule 4: wakes', static function (): void {
     assert_true(kind_of($reply) !== 'wake', 'a wake naming an unrelated task does not own the plan');
 
     $reply = gate(900, ['cc-me'], gdeps([sess('cc-me', 902, 'conv-me')], [wake(8, 'scheduled', 'continue', 'resume', 'conv-me')]));
-    assert_equal('wake', kind_of($reply), 'a wake on the conversation of an EXCLUDED session bound to 902 owns the plan');
+    assert_true(kind_of($reply) !== 'wake', 'a wake on the conversation of an EXCLUDED session does not own the plan (R5: only sessions not excluded count)');
     $reply = gate(900, [], gdeps([sess('cc-x', 555, 'conv-x')], [wake(8, 'scheduled', 'continue', 'resume', 'conv-x')]));
     assert_true(kind_of($reply) !== 'wake', 'a wake on the conversation of a session bound elsewhere does not own it');
     $reply = gate(900, [], gdeps([], [wake(8, 'scheduled', 'continue', 'resume', 'conv-untracked')]));
@@ -415,6 +415,82 @@ al_group('C2b default deps: inferred task for a sidecar with no task_id', static
     al_seed('cc-ev', 'conv-ev', ['task' => null, 'task_events' => [['903', time() - 10]]]);
     $reply = gate(900, ['cc-ev']);
     assert_equal(null, al_field($reply, 'owner'), 'an excluded session with an inferred task is still not an owner');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Review addendum R5.
+//
+// Intent: a session that asked to be archived (finish_requested_at) or is kept for reuse (kept_at) is finished, so it is
+// not a session owner; a wake bound to the conversation of a bound session counts only when that session is not
+// excluded and has no finish_requested_at (a kept session's wake still counts). Two finished siblings therefore do not
+// own each other's plan. Session rows carry finish_requested_at and kept_at (SidecarStore::task_bindings); absent keys
+// mean not set.
+// ---------------------------------------------------------------------------------------------------------------------
+/** @return array<string, mixed> */
+function fsess(string $name, ?int $task, ?int $finish = null, ?int $kept = null): array
+{
+    return sess($name, $task) + ['finish_requested_at' => $finish, 'kept_at' => $kept];
+}
+
+al_group('R5 finished and kept sessions are not owners', static function (): void {
+    al_fresh();
+    plan('Plain body');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903, time() - 10)]));
+    assert_equal(null, al_field($reply, 'owner'), 'a session with finish_requested_at is not an owner');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903, null, time() - 10)]));
+    assert_equal(null, al_field($reply, 'owner'), 'a kept session is not an owner');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903, time() - 10), fsess('cc-b', 902, null, time() - 10)]));
+    assert_equal(null, al_field($reply, 'owner'), 'two finished siblings do not own each other\'s plan');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903, time() - 10), fsess('cc-b', 902)]));
+    assert_equal('cc-b', al_field(al_field($reply, 'owner'), 'session_name'), 'a live sibling still owns it');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 900, time() - 10)]));
+    assert_equal(null, al_field($reply, 'owner'), 'also for a session bound to the plan id itself');
+    $reply = gate(900, [], gdeps([sess('cc-a', 903)]));
+    assert_equal('cc-a', al_field(al_field($reply, 'owner'), 'session_name'), 'rows without the new keys are live sessions');
+});
+
+al_group('R5 wake matching by conversation', static function (): void {
+    al_fresh();
+    plan('Plain body');
+    $wakes = [wake(8, 'scheduled', 'continue', 'resume', 'conv-cc-a')];
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903, time() - 10)], $wakes));
+    assert_true(kind_of($reply) !== 'wake', 'a wake on the conversation of a session with finish_requested_at does not own the plan');
+    $reply = gate(900, ['cc-a'], gdeps([fsess('cc-a', 903)], $wakes));
+    assert_true(kind_of($reply) !== 'wake', 'nor one on the conversation of an excluded session');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903, null, time() - 10)], $wakes));
+    assert_equal('wake', kind_of($reply), 'a wake on the conversation of a kept session still owns the plan');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903)], $wakes));
+    assert_equal('session', kind_of($reply), 'a live session outranks its wake');
+    $reply = gate(900, [], gdeps([fsess('cc-a', 903, time() - 10)], [wake(9, 'scheduled', 'Start task 903')]));
+    assert_equal('wake', kind_of($reply), 'a wake naming the open child still owns the plan, whoever is bound');
+});
+
+al_group('R5 default deps read the flags from the sidecars', static function (): void {
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-fin', 'conv-fin', ['task' => 903]);
+    al_seed('cc-kept', 'conv-kept', ['task' => 902]);
+    SidecarStore::set_finish_requested('cc-fin', time() - 10, 'conv-fin');
+    al_call(SidecarStore::class, 'set_kept', ['cc-kept', time() - 10]);
+    $reply = gate(900);
+    if (ok_reply($reply, 'default deps, finished and kept')) {
+        assert_equal(null, $reply['owner'], 'a finish-requested and a kept sidecar own nothing');
+    }
+    al_seed('cc-live', 'conv-live', ['task' => 902]);
+    $reply = gate(900);
+    assert_equal('cc-live', al_field(al_field($reply, 'owner'), 'session_name'), 'a live sidecar on the same plan owns it');
+
+    $wakes = static fn (): array => [wake(8, 'scheduled', 'continue', 'resume', 'conv-kept'), wake(9, 'scheduled', 'continue', 'resume', 'conv-fin')];
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-fin', 'conv-fin', ['task' => 903]);
+    SidecarStore::set_finish_requested('cc-fin', time() - 10, 'conv-fin');
+    $reply = gate(900, [], ['wakes' => static fn (): array => [wake(9, 'scheduled', 'continue', 'resume', 'conv-fin')]]);
+    assert_true(kind_of($reply) !== 'wake', 'default sessions: a wake on a finish-requested conversation does not own the plan');
+    al_seed('cc-kept', 'conv-kept', ['task' => 902]);
+    al_call(SidecarStore::class, 'set_kept', ['cc-kept', time() - 10]);
+    $reply = gate(900, [], ['wakes' => $wakes]);
+    assert_equal('wake', kind_of($reply), 'default sessions: a wake on a kept conversation owns the plan');
 });
 
 test_exit();

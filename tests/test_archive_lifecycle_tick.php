@@ -307,7 +307,7 @@ al_group('C6 (a) finish-requested sessions', static function (): void {
     al_seed('cc-plain', 'conv-plain');
     SidecarStore::set_pinned('cc-pin', true);
     foreach (['cc-idle', 'cc-work', 'cc-block', 'cc-pin'] as $name) {
-        SidecarStore::set_finish_requested($name, $now - 60);
+        al_request_finish($name, $now - 60);
     }
     $rig = new Rig();
     $result = tick($rig);
@@ -325,7 +325,7 @@ al_group('C6 (a) finish-requested sessions', static function (): void {
 al_group('C6 (a) a refused kill waits with its message', static function (): void {
     al_fresh();
     al_seed('cc-idle', 'conv-idle');
-    SidecarStore::set_finish_requested('cc-idle', time() - 60);
+    al_request_finish('cc-idle', time() - 60);
     $rig = new Rig();
     $rig->killReply = ['ok' => false, 'needs_archive_confirm' => true, 'message' => 'Not archived: cc-idle has open work'];
     $result = tick($rig);
@@ -339,8 +339,8 @@ al_group('C6 (a) a flag older than 24 h is dropped', static function (): void {
     al_fresh();
     al_seed('cc-stuck', 'conv-stuck', ['status' => 'working']);
     al_seed('cc-young', 'conv-young', ['status' => 'working']);
-    SidecarStore::set_finish_requested('cc-stuck', time() - DAY - 3600);
-    SidecarStore::set_finish_requested('cc-young', time() - DAY + 3600);
+    al_request_finish('cc-stuck', time() - DAY - 3600);
+    al_request_finish('cc-young', time() - DAY + 3600);
     $rig = new Rig();
     $result = tick($rig);
     assert_equal(null, al_flag('cc-stuck'), 'the old flag is cleared');
@@ -353,7 +353,7 @@ al_group('C6 (a) a flag older than 24 h is dropped', static function (): void {
 al_group('C6 (a) the 24 h limit applies only to a session that could not be archived', static function (): void {
     al_fresh();
     al_seed('cc-old-idle', 'conv-old-idle');
-    SidecarStore::set_finish_requested('cc-old-idle', time() - DAY - 3600);
+    al_request_finish('cc-old-idle', time() - DAY - 3600);
     $rig = new Rig();
     $result = tick($rig);
     assert_equal(['cc-old-idle'], $rig->killed(), 'an idle session with a flag older than 24 h is still killed');
@@ -361,7 +361,7 @@ al_group('C6 (a) the 24 h limit applies only to a session that could not be arch
 
     al_fresh();
     al_seed('cc-old-refused', 'conv-old-refused');
-    SidecarStore::set_finish_requested('cc-old-refused', time() - DAY - 3600);
+    al_request_finish('cc-old-refused', time() - DAY - 3600);
     $rig = new Rig();
     $rig->killReply = ['ok' => false, 'message' => 'Not archived: open work'];
     $result = tick($rig);
@@ -373,7 +373,7 @@ al_group('C6 (a) the 24 h limit applies only to a session that could not be arch
     al_fresh();
     al_seed('cc-old-pin', 'conv-old-pin');
     SidecarStore::set_pinned('cc-old-pin', true);
-    SidecarStore::set_finish_requested('cc-old-pin', time() - DAY - 3600);
+    al_request_finish('cc-old-pin', time() - DAY - 3600);
     $rig = new Rig();
     $result = tick($rig);
     assert_equal([], $rig->killed(), 'a pinned session is never killed');
@@ -524,18 +524,14 @@ al_group('C6 (b) at most 10 checks per tick, oldest first', static function (): 
         archived(sprintf('cc-b%02d', $i), sprintf('conv-b%02d', $i));
         set_queued_at(sprintf('conv-b%02d', $i), $base + (11 - $i) * 10);
     }
-    al_dibs([]);
+    plan_docs();
     tick(new Rig());
-    $attempts = [];
+    $left = [];
     foreach (checks() ?? [] as $row) {
-        $attempts[$row['conversation_id']] = (int)$row['attempts'];
+        $left[$row['conversation_id']] = (int)$row['attempts'];
     }
-    ksort($attempts);
-    $expected = [];
-    for ($i = 0; $i < 12; $i++) {
-        $expected[sprintf('conv-b%02d', $i)] = $i <= 1 ? 0 : 1;
-    }
-    assert_equal($expected, $attempts, 'the 10 oldest checks were tried, the 2 newest were left for the next tick');
+    ksort($left);
+    assert_equal(['conv-b00' => 0, 'conv-b01' => 0], $left, 'the 10 oldest checks were processed and deleted, the 2 newest were left untouched for the next tick');
 });
 
 al_group('C6 nothing to do', static function (): void {
@@ -546,6 +542,266 @@ al_group('C6 nothing to do', static function (): void {
     assert_true(is_array($result) && !isset($result['<missing>']) && !isset($result['<threw>']), 'an empty tick returns an array without throwing');
     assert_equal([], $rig->killed(), 'nothing killed');
     assert_equal(null, al_flag('cc-plain'), 'no flag set');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Review addendum R2, R6, R8, R9.
+//
+// Intent:
+//  - R2: before it kills, the tick re-verifies a flagged session in this order: the flag's conversation is not the
+//    session's current one -> flag cleared, outcome withdrawn (no kill); pinned or not idle -> waiting; the claims
+//    command says the conversation still holds claims (false) or cannot be read (null) -> waiting, no kill; only a
+//    clear conversation is killed. The 24 h drop applies to every waiting outcome, never to a withdrawn one.
+//  - R6: a stall check whose task is OPEN with an OPEN child gates that task as the plan (plan_id = the task id).
+//  - R8: the stall loop stops once the Dibs reader has failed; unreached checks keep their attempts; the store lists
+//    checks by attempts, queued_at, conversation_id so a permanently unreadable check cannot starve the others.
+//  - R9: delete_sidecar removes the row before it queues the stall check, so a debug rethrow leaves no sidecar behind.
+// Assumptions: a flag recorded with no conversation id is not exercised (al_request_finish records the session's own);
+// the waiting message for held claims mentions 'claims', for unreadable claims mentions 'claims' and 'read'.
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R2 a flag for another conversation is withdrawn, never killed', static function (): void {
+    al_fresh();
+    $now = time();
+    al_seed('cc-m', 'conv-new');
+    al_request_finish('cc-m', $now - 60, 'conv-old');
+    $rig = new Rig();
+    $result = tick($rig);
+    assert_equal([], $rig->killed(), 'an idle session whose flag names another conversation is not killed');
+    assert_equal('withdrawn', outcome_of($result, 'cc-m'), 'outcome withdrawn');
+    assert_equal(null, al_flag('cc-m'), 'the flag is cleared');
+    assert_equal(null, al_key('cc-m', 'finish_conversation_id'), 'and so is the recorded conversation');
+
+    al_fresh();
+    al_seed('cc-m', 'conv-new');
+    al_request_finish('cc-m', $now - DAY - 3600, 'conv-old');
+    $result = tick(new Rig());
+    assert_equal('withdrawn', outcome_of($result, 'cc-m'), 'a mismatch with a flag older than 24 h is withdrawn, not dropped');
+
+    al_fresh();
+    al_seed('cc-m', 'conv-new');
+    SidecarStore::set_pinned('cc-m', true);
+    al_request_finish('cc-m', $now - 60, 'conv-old');
+    $rig = new Rig();
+    assert_equal('withdrawn', outcome_of(tick($rig), 'cc-m'), 'a mismatch comes before the pinned check');
+    assert_equal(null, al_flag('cc-m'), 'and clears the flag');
+
+    al_fresh();
+    al_seed('cc-m', 'conv-new');
+    al_claims('[{"id":902}]');
+    al_request_finish('cc-m', $now - 60, 'conv-old');
+    $rig = new Rig();
+    assert_equal('withdrawn', outcome_of(tick($rig), 'cc-m'), 'a mismatch comes before the claims check');
+    assert_equal([], $rig->killed(), 'nothing killed');
+
+    al_fresh();
+    al_seed('cc-ok', 'conv-same');
+    al_request_finish('cc-ok', $now - 60, 'conv-same');
+    $rig = new Rig();
+    assert_equal('archived', outcome_of(tick($rig), 'cc-ok'), 'a matching conversation is archived as before');
+});
+
+al_group('R2 claims are re-checked with the session conversation before the kill', static function (): void {
+    al_fresh();
+    $now = time();
+    al_seed('cc-clear', 'conv-clear');
+    al_request_finish('cc-clear', $now - 60);
+    $rig = new Rig();
+    $result = tick($rig);
+    assert_equal(['conv-clear'], al_claims_log(), 'the claims command ran with the conversation id');
+    assert_equal(['cc-clear'], $rig->killed(), 'no claims: killed');
+    assert_equal('archived', outcome_of($result, 'cc-clear'), 'outcome archived');
+
+    foreach ([['held', '[{"id":902}]', 0], ['object', '{"claims":[{"id":902}]}', 0]] as [$label, $stdout, $exit]) {
+        al_fresh();
+        al_seed('cc-held', 'conv-held');
+        al_claims($stdout, $exit);
+        al_request_finish('cc-held', $now - 60);
+        $rig = new Rig();
+        $result = tick($rig);
+        assert_equal([], $rig->killed(), "claims {$label}: not killed");
+        assert_equal('waiting', outcome_of($result, 'cc-held'), "claims {$label}: waiting");
+        assert_true(stripos((string)al_field(outcome_entry($result, 'cc-held'), 'message'), 'claims') !== false, "claims {$label}: the message mentions Dibs claims");
+        assert_true(is_int(al_flag('cc-held')), "claims {$label}: the flag is kept");
+        assert_equal(['conv-held'], al_claims_log(), "claims {$label}: asked with the conversation id");
+    }
+
+    $unreadable = [
+        'command fails' => static fn () => al_claims('[]', 1),
+        'not JSON' => static fn () => al_claims('no claims here'),
+        'command unset' => static fn () => al_claims_off(),
+    ];
+    $messages = [];
+    foreach ($unreadable as $label => $setup) {
+        al_fresh();
+        al_seed('cc-unk', 'conv-unk');
+        $setup();
+        al_request_finish('cc-unk', $now - 60);
+        $rig = new Rig();
+        $result = tick($rig);
+        assert_equal([], $rig->killed(), "claims {$label}: not killed");
+        assert_equal('waiting', outcome_of($result, 'cc-unk'), "claims {$label}: waiting");
+        $message = (string)al_field(outcome_entry($result, 'cc-unk'), 'message');
+        assert_true(stripos($message, 'claims') !== false && stripos($message, 'read') !== false, "claims {$label}: the message says the claims could not be read (got '{$message}')");
+        assert_true(is_int(al_flag('cc-unk')), "claims {$label}: the flag is kept");
+        $messages[] = $message;
+    }
+
+    al_fresh();
+    al_seed('cc-held', 'conv-held');
+    al_claims('[{"id":902}]');
+    al_request_finish('cc-held', $now - 60);
+    $held = (string)al_field(outcome_entry(tick(new Rig()), 'cc-held'), 'message');
+    assert_true($held !== '' && $held !== $messages[0], 'held and unreadable claims give different messages');
+});
+
+al_group('R2 pinned and not idle come before the claims check', static function (): void {
+    al_fresh();
+    $now = time();
+    al_seed('cc-pin', 'conv-pin');
+    SidecarStore::set_pinned('cc-pin', true);
+    al_seed('cc-work', 'conv-work', ['status' => 'working']);
+    al_claims('[{"id":902}]');
+    al_request_finish('cc-pin', $now - 60);
+    al_request_finish('cc-work', $now - 60);
+    $rig = new Rig();
+    $result = tick($rig);
+    assert_equal([], $rig->killed(), 'nothing killed');
+    assert_contains('pinned', (string)al_field(outcome_entry($result, 'cc-pin'), 'message'), 'a pinned session waits because it is pinned');
+    assert_contains('not idle', (string)al_field(outcome_entry($result, 'cc-work'), 'message'), 'a working session waits because it is not idle');
+});
+
+al_group('R2 the 24 h drop applies to every waiting outcome', static function (): void {
+    $now = time();
+    foreach ([['claims held', static fn () => al_claims('[{"id":902}]')], ['claims unreadable', static fn () => al_claims('[]', 1)]] as [$label, $setup]) {
+        al_fresh();
+        al_seed('cc-old', 'conv-old');
+        $setup();
+        al_request_finish('cc-old', $now - DAY - 3600);
+        $rig = new Rig();
+        $result = tick($rig);
+        assert_equal([], $rig->killed(), "{$label}: not killed");
+        assert_equal('dropped', outcome_of($result, 'cc-old'), "{$label}: a flag older than 24 h is dropped");
+        assert_equal(null, al_flag('cc-old'), "{$label}: and cleared");
+        assert_true($rig->logged('cc-old'), "{$label}: and logged with the session name");
+
+        al_fresh();
+        al_seed('cc-young', 'conv-young');
+        $setup();
+        al_request_finish('cc-young', $now - DAY + 3600);
+        assert_equal('waiting', outcome_of(tick(new Rig()), 'cc-young'), "{$label}: a flag under 24 h keeps waiting");
+        assert_true(is_int(al_flag('cc-young')), "{$label}: and stays flagged");
+    }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R6 a stall check on an OPEN task with an OPEN child gates the task as the plan', static function (): void {
+    $docs = static fn (string $body = 'Task 902'): array => [902 => al_doc(902, 'OPEN', null, [903 => 'OPEN', 904 => 'CLOSED'], [], $body)];
+
+    al_fresh();
+    archived('cc-gone', 'conv-gone', ['task' => 902]);
+    al_dibs($docs());
+    $result = tick(new Rig());
+    assert_equal('stalled', outcome_of($result, 'conv-gone', 'cc-gone'), 'no owner: stalled');
+    assert_equal(902, al_field(outcome_entry($result, 'cc-gone'), 'plan_id'), 'plan_id is the task id');
+    $mark = al_mark(902);
+    assert_true($mark !== null, 'the task is marked as the plan');
+    if ($mark !== null) {
+        assert_contains('903', $mark[1], 'the reason names the next step');
+        assert_true(str_starts_with((string)$mark[2], AL_MARKED_BY), 'marked by the archive lifecycle');
+    }
+    assert_equal(null, check_row('conv-gone'), 'the check is deleted');
+
+    al_fresh();
+    archived('cc-gone', 'conv-gone', ['task' => 902]);
+    al_seed('cc-owner', 'conv-owner', ['task' => 903]);
+    PlanStallStore::mark(902, 'earlier', AL_MARKED_BY . ': cc-old', time() - 100);
+    al_dibs($docs());
+    assert_equal('owned', outcome_of(tick(new Rig()), 'conv-gone', 'cc-gone'), 'a session on the OPEN child owns it');
+    assert_equal(null, al_mark(902), 'the lifecycle mark is cleared');
+
+    al_fresh();
+    archived('cc-gone', 'conv-gone', ['task' => 902]);
+    al_dibs([902 => al_doc(902, 'OPEN', null, [904 => 'CLOSED'])]);
+    assert_equal('no_plan', outcome_of(tick(new Rig()), 'conv-gone', 'cc-gone'), 'an OPEN task with only CLOSED children is not a plan: no_plan');
+
+    al_fresh();
+    archived('cc-gone', 'conv-gone', ['task' => 902]);
+    al_dibs([902 => al_doc(902, 'CLOSED', null, [903 => 'OPEN'])]);
+    assert_equal('no_plan', outcome_of(tick(new Rig()), 'conv-gone', 'cc-gone'), 'a CLOSED task is never the plan itself: no_plan');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R8 the stall loop stops after the first Dibs failure', static function (): void {
+    al_fresh();
+    $base = time() - 5000;
+    archived('cc-x', 'conv-x', ['task' => 902]);
+    archived('cc-y', 'conv-y', ['task' => 950]);
+    archived('cc-z', 'conv-z', ['task' => 902]);
+    archived('cc-w', 'conv-w', ['task' => 902]);
+    foreach (['conv-x', 'conv-y', 'conv-z', 'conv-w'] as $i => $conv) {
+        set_queued_at($conv, $base + $i * 10);
+    }
+    plan_docs();
+    $rig = new Rig();
+    $result = tick($rig);
+    assert_equal('stalled', outcome_of($result, 'conv-x', 'cc-x'), 'the check before the failure is processed');
+    assert_equal(null, check_row('conv-x'), 'and deleted');
+    assert_equal(1, (int)(check_row('conv-y')['attempts'] ?? -1), 'the failing check is retried once');
+    assert_equal([0, 0], [(int)(check_row('conv-z')['attempts'] ?? -1), (int)(check_row('conv-w')['attempts'] ?? -1)], 'the unreached checks stay queued with attempts unchanged');
+    assert_equal('<no entry', substr((string)outcome_of($result, 'conv-z', 'cc-z'), 0, 9), 'and report no outcome');
+
+    // The next tick reaches the unread ones first (attempts order) and only then the failing one.
+    $result = tick($rig);
+    assert_equal(null, check_row('conv-z'), 'next tick: conv-z is processed');
+    assert_equal(null, check_row('conv-w'), 'next tick: conv-w is processed');
+    assert_equal(2, (int)(check_row('conv-y')['attempts'] ?? -1), 'next tick: the failing check is retried last, attempts 2');
+});
+
+al_group('R8 a plan the gate cannot read also stops the loop', static function (): void {
+    al_fresh();
+    $base = time() - 5000;
+    archived('cc-p', 'conv-p', ['task' => 902]);
+    archived('cc-q', 'conv-q', ['task' => 902]);
+    set_queued_at('conv-p', $base);
+    set_queued_at('conv-q', $base + 10);
+    plan_docs([900 => ['exit' => 2]]);
+    tick(new Rig());
+    assert_equal([1, 0], [(int)(check_row('conv-p')['attempts'] ?? -1), (int)(check_row('conv-q')['attempts'] ?? -1)], 'the unreadable plan is retried once, the next check is not tried');
+});
+
+al_group('R8 LifecycleStallCheckStore::oldest orders by attempts, queued_at, conversation_id', static function (): void {
+    al_fresh();
+    $store = 'HostAgent\Stores\LifecycleStallCheckStore';
+    foreach ([['conv-b', 100], ['conv-a', 100], ['conv-c', 50], ['conv-d', 10]] as [$conv, $at]) {
+        $store::queue('claude', $conv, 'cc-' . $conv, 902, 'killed', $at);
+    }
+    $store::retry('claude', 'conv-d');
+    $ids = static fn (int $limit): array => array_column($store::oldest($limit), 'conversation_id');
+    assert_equal(['conv-c', 'conv-a', 'conv-b', 'conv-d'], $ids(10), 'attempts first (a retried check goes last), then queued_at, then conversation_id');
+    assert_equal(['conv-c', 'conv-a'], $ids(2), 'the limit applies after that order');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+al_group('R9 delete_sidecar deletes the row before it queues the stall check', static function (): void {
+    al_fresh();
+    al_seed('cc-d', 'conv-d', ['task' => 902]);
+    $pdo = al_ledger_pdo();
+    $pdo->exec('CREATE TABLE IF NOT EXISTS lifecycle_stall_checks (agent TEXT NOT NULL, conversation_id TEXT NOT NULL, session_name TEXT, task_id INTEGER, reason TEXT, queued_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (agent, conversation_id))');
+    $pdo->exec("CREATE TRIGGER IF NOT EXISTS al_sabotage BEFORE INSERT ON lifecycle_stall_checks BEGIN SELECT RAISE(ABORT, 'sabotaged by the test'); END");
+    $log = al_root() . '/php-error-r9.log';
+    $previous = ini_get('error_log');
+    ini_set('error_log', $log);
+    putenv('SESSIONEER_DEBUG=1');
+    $threw = null;
+    try {
+        SidecarStore::delete_sidecar('cc-d', 'killed');
+    } catch (Throwable $e) {
+        $threw = $e;
+    }
+    putenv('SESSIONEER_DEBUG');
+    ini_set('error_log', (string)$previous);
+    assert_true($threw !== null, 'debug: the queue failure is rethrown');
+    assert_equal(null, SidecarStore::read_sidecar('cc-d'), 'but the sidecar row is already gone');
 });
 
 test_exit();

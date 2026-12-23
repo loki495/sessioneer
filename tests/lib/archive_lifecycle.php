@@ -256,6 +256,24 @@ function al_flag(string $name): mixed
     return array_key_exists('finish_requested_at', $row) ? $row['finish_requested_at'] : '<missing key>';
 }
 
+/** One read_sidecar key, '<missing key>' when absent, '<no sidecar>' without a row. */
+function al_key(string $name, string $key): mixed
+{
+    $row = SidecarStore::read_sidecar($name);
+    if ($row === null) {
+        return '<no sidecar>';
+    }
+
+    return array_key_exists($key, $row) ? $row[$key] : '<missing key>';
+}
+
+/** Flags $name for archiving with the conversation it currently holds (what finish() records). */
+function al_request_finish(string $name, int $at, ?string $conversation = null): void
+{
+    $conversation ??= (string)(SidecarStore::read_sidecar($name)['agent_session_id'] ?? '');
+    SidecarStore::set_finish_requested($name, $at, $conversation);
+}
+
 function al_title(string $name): ?string
 {
     return SidecarStore::custom_titles()[$name] ?? null;
