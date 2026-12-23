@@ -60,6 +60,7 @@ class SidecarStore
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'task_id', 'INTEGER');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'launcher', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'launcher_id', 'TEXT');
+        SqliteDb::add_column_if_missing($pdo, 'sidecars', 'no_task_reason', 'TEXT');
         $pdo->exec('CREATE TABLE IF NOT EXISTS launch_ancestry (agent TEXT NOT NULL, conversation_id TEXT NOT NULL, parent TEXT NOT NULL, PRIMARY KEY (agent, conversation_id))');
 
         return $pdo;
@@ -78,11 +79,11 @@ class SidecarStore
     }
 
     /**
-     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, launcher:?string, launcher_id:?string, starred:bool, pinned:bool}|null
+     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, launcher:?string, launcher_id:?string, no_task_reason:?string, starred:bool, pinned:bool}|null
      */
     public static function read_sidecar(string $sessionName): ?array
     {
-        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model, starred, pinned, task_id, launcher, launcher_id FROM sidecars WHERE session_name = ?');
+        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, spawned_by, waiting_on, tags, model, starred, pinned, task_id, launcher, launcher_id, no_task_reason FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -136,6 +137,7 @@ class SidecarStore
                 'task_id' => $row['task_id'] !== null ? (int)$row['task_id'] : null,
                 'launcher' => $row['launcher'],
                 'launcher_id' => $row['launcher_id'],
+                'no_task_reason' => $row['no_task_reason'],
                 'starred' => $row['starred'] !== null,
                 // Its own column, like starred: a pinned session is left alone by every
                 // automatic reaper (the 12h idle cleanup and the rotation reaper).
@@ -252,6 +254,13 @@ class SidecarStore
     {
         $stmt = self::db()->prepare('UPDATE sidecars SET launcher = ?, launcher_id = ? WHERE session_name = ? AND launcher IS NULL');
         $stmt->execute([$kind, $id, $sessionName]);
+        self::mirror_to_ledger($sessionName);
+    }
+
+    public static function set_no_task_reason(string $sessionName, ?string $reason): void
+    {
+        $stmt = self::db()->prepare('UPDATE sidecars SET no_task_reason = ? WHERE session_name = ?');
+        $stmt->execute([$reason, $sessionName]);
         self::mirror_to_ledger($sessionName);
     }
 
@@ -659,6 +668,7 @@ class SidecarStore
             'task_id' => $row['task_id'],
             'launcher' => $row['launcher'] ?? null,
             'launcher_id' => $row['launcher_id'] ?? null,
+            'no_task_reason' => $row['no_task_reason'] ?? null,
             'tags' => $row['tags'],
             'parent' => $row['spawned_by'] ?? null,
             'title' => self::custom_title_of($sessionName) ?? $row['title'] ?? null,

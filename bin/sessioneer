@@ -97,6 +97,8 @@ function usage(): string
                         takes dontAsk, which denies anything not pre-approved by
                         --allowed-tools; not offered for ollama or opencode)
       --task ID         bind a Claude session to a Dibs step
+      --no-task REASON  record why a new session has no Dibs task or plan (any agent;
+                        a new Claude session without --task or --no-task prints a warning)
       --profile NAME    account profile (default: the one matching this shell's
                         CLAUDE_CONFIG_DIR, else the default account)
       --task-tools      enable the task tools in a new session
@@ -354,6 +356,7 @@ function ledger_detail_text(array $row, array $events, ?array $results = null): 
     $out .= 'Workdir: ' . $or($row['workdir'] ?? null) . "\n";
     $out .= 'Task: ' . $or($row['task_id'] ?? null) . "\n";
     $out .= 'Launcher: ' . $or($row['launcher'] ?? null) . ((string)($row['launcher_id'] ?? '') !== '' ? ' ' . plain_text((string)$row['launcher_id']) : '') . "\n";
+    if ((string)($row['no_task_reason'] ?? '') !== '') $out .= 'No task: ' . plain_text((string)$row['no_task_reason']) . "\n";
     $out .= 'First seen: ' . $time($row['first_seen_at'] ?? null) . "\n";
     $out .= 'Last seen: ' . $time($row['last_seen_at'] ?? null) . "\n";
     $out .= 'Archived: ' . ($archived !== null ? $time($archived) . ((string)($row['end_reason'] ?? '') !== '' ? ' (' . plain_text((string)$row['end_reason']) . ')' : '') : '-') . "\n";
@@ -513,7 +516,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:', 'no-task:'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -528,6 +531,9 @@ foreach ($argv as $arg) {
 $optionNames = array_map(static fn (string $arg): string => explode('=', $arg, 2)[0], $argv);
 if (in_array('--send', $optionNames, true) && in_array('--task', $optionNames, true)) {
     fail('--task only applies to launching or resuming a session');
+}
+if (in_array('--send', $optionNames, true) && in_array('--no-task', $optionNames, true)) {
+    fail('--no-task only applies to launching or resuming a session');
 }
 
 // Some actions take operands before options; collect the options before calling getopt.
@@ -603,6 +609,14 @@ if (isset($opts['task']) || in_array('--task', $argv, true)) {
     }
     $agent = $opts['agent'] ?? 'claude';
     if (!isset($opts['ledger']) && !isset($opts['history-search']) && is_string($agent) && in_array($agent, ['codex', 'ollama', 'opencode'], true)) fail("--task has no meaning for --agent {$agent}: only Claude sessions can be bound to a Dibs step");
+}
+
+if (isset($opts['no-task']) || in_array('--no-task', $argv, true)) {
+    if (isset($opts['task']) || in_array('--task', $argv, true)) fail('--task and --no-task cannot be combined');
+    if (!is_string($opts['no-task'] ?? null) || trim($opts['no-task']) === '') fail('--no-task needs a reason of 1 to 200 characters');
+    foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'auto-wake', 'resets', 'child-report', 'list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped', 'resume-packet', 'adopt', 'ledger', 'history-search', 'loose-ends'] as $flag) {
+        if (isset($opts[$flag])) fail('--no-task only applies to launching or resuming a session');
+    }
 }
 
 $positional = array_slice($argv, $restIndex);
@@ -1883,6 +1897,7 @@ $reply = AgentClient::agent_call(array_filter([
     'starting_mode' => $opt('mode'),
     'profile' => $opt('profile'),
     'task_id' => $opt('task'),
+    'no_task_reason' => $opt('no-task'),
     'caller_config_dir' => $opt('profile') === null ? (getenv('CLAUDE_CONFIG_DIR') ?: null) : null,
     'enable_task_tools' => isset($opts['task-tools']) ? true : null,
     'no_tools' => isset($opts['no-tools']) ? true : null,
@@ -1906,6 +1921,11 @@ if (isset($reply['tags_error'])) fwrite(STDERR, (string)$reply['tags_error'] . "
 if ($ok && $action === 'launch' && isset($opts['replaces']) && is_string($reply['name'] ?? null)) {
     $link = AgentClient::agent_call(['action' => 'flow_replaces', 'receiver' => $reply['name'], 'source' => $opts['replaces'], 'launched' => true]);
     if (($link['ok'] ?? false) !== true) fwrite(STDERR, '--replaces ' . $opts['replaces'] . ': ' . (string)($link['message'] ?? 'failed') . "\n");
+}
+
+// --wait prints it after the session name: packages/sessioneer-client reads the name from stderr line 1.
+if ($ok && $action === 'launch' && is_string($reply['warning'] ?? null) && !isset($opts['json']) && !isset($opts['wait'])) {
+    fwrite(STDERR, 'sessioneer: warning: ' . plain_text($reply['warning']) . "\n");
 }
 
 if (isset($opts['wait'])) {
@@ -1941,6 +1961,9 @@ if (isset($opts['wait'])) {
     $timeout = $opt('timeout');
     $deadline = $timeout !== null ? time() + (int)$timeout : null;
     fwrite(STDERR, $name . "\n");
+    if (is_string($reply['warning'] ?? null)) {
+        fwrite(STDERR, 'sessioneer: warning: ' . plain_text($reply['warning']) . "\n");
+    }
 
     // The launch reply is only sent once the prompt was accepted, so the turn
     // has started; idle after that means it finished.

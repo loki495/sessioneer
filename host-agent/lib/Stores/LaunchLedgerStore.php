@@ -17,7 +17,7 @@ class LaunchLedgerStore
 {
     private const TEXT_FIELDS = [
         'session_name', 'workdir', 'runtime', 'model', 'effort', 'profile',
-        'launcher', 'launcher_id', 'title', 'previous_conversation_id', 'transcript_path',
+        'launcher', 'launcher_id', 'title', 'previous_conversation_id', 'transcript_path', 'no_task_reason',
     ];
 
     private const FILTERS =['agent', 'task_id', 'workdir', 'archived', 'since'];
@@ -28,6 +28,7 @@ class LaunchLedgerStore
     {
         $pdo = SqliteDb::connect(Config::ledger_sqlite_path(), SqliteDb::ledger_schema());
         SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'end_state', 'TEXT');
+        SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'no_task_reason', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'launch_ledger', 'pinned_at', 'INTEGER');
 
         return $pdo;

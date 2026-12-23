@@ -22,7 +22,9 @@ switch ($request['action'] ?? '') {
 
         file_put_contents($state . '-launches', ($request['prompt'] ?? '') . "\n", FILE_APPEND);
         file_put_contents($state, '0');
-        echo json_encode(['ok' => true, 'name' => $request['prompt'], 'message' => 'started']);
+        // A prompt starting with "warn" gets the no-task warning on the launch reply, as the host agent does for a new Claude session.
+        echo json_encode(['ok' => true, 'name' => $request['prompt'], 'message' => 'started']
+            + (str_starts_with((string)($request['prompt'] ?? ''), 'warn') ? ['warning' => 'No Dibs task or plan is bound to this session: give a task id (--task) or a reason for having none (--no-task).'] : []));
         break;
 
     case 'launch_show':

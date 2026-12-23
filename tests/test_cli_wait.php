@@ -69,6 +69,27 @@ try {
     assert_equal("final answer\n", $out, '--wait: stdout is only the final assistant text');
     assert_contains('ok', $err, '--wait: the session name goes to stderr');
 
+    // Step 17: the launch warning goes to stderr; stdout and the --wait --json envelope keep their shape.
+    $warnText = 'No Dibs task or plan is bound to this session: give a task id (--task) or a reason for having none (--no-task).';
+    [$code, $out, $err] = run_cli([$bin, '--wait', '--workdir', '/tmp', 'warn-ok'], $socketPath);
+    assert_equal(0, $code, '--wait with a launch warning: exit 0');
+    assert_equal("final answer\n", $out, '--wait with a launch warning: stdout is still only the final text');
+    assert_contains('sessioneer: warning: ' . $warnText . "\n", $err, '--wait with a launch warning: the warning line is on stderr');
+    assert_equal('warn-ok', explode("\n", $err)[0], '--wait with a launch warning: stderr line 1 is still the session name');
+    assert_equal('sessioneer: warning: ' . $warnText, explode("\n", $err)[1] ?? null, '--wait with a launch warning: the warning line follows the name');
+
+    [$code, $out, $err] = run_cli([$bin, '--wait', '--json', '--workdir', '/tmp', 'warn-ok'], $socketPath);
+    assert_equal('warn-ok', explode("\n", $err)[0], '--wait --json with a launch warning: stderr line 1 is still the session name');
+    $env = envelope($out);
+    [$plainCode, $plainOut] = run_cli([$bin, '--wait', '--json', '--workdir', '/tmp', 'ok'], $socketPath);
+    $plainEnv = envelope($plainOut);
+    assert_equal(0, $code, '--wait --json with a launch warning: exit 0');
+    assert_equal(array_keys($plainEnv), array_keys($env), '--wait --json with a launch warning: the envelope keys are unchanged');
+    assert_true(!array_key_exists('warning', $env), '--wait --json with a launch warning: no warning key in the envelope');
+    assert_contains('sessioneer: warning: ' . $warnText, $err, '--wait --json with a launch warning: the warning is on stderr');
+    [, , $err] = run_cli([$bin, '--wait', '--workdir', '/tmp', 'ok'], $socketPath);
+    assert_true(!str_contains($err, 'warning:'), '--wait without a launch warning: no warning line');
+
     [$code, $out] = run_cli([$bin, '--agent', 'codex', '--wait', '--workdir', '/tmp', 'late'], $socketPath);
     assert_equal(0, $code, '--wait with codex: exit 0');
     assert_equal("final answer\n", $out, '--wait with codex: an idle thread whose last message is still the user\'s is not done');

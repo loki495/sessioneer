@@ -28,6 +28,35 @@ class LaunchService
         'opencode' => OpenCodeSessionLauncher::class,
     ];
 
+    public const NO_TASK_WARNING = 'No Dibs task or plan is bound to this session: give a task id (--task) or a reason for having none (--no-task).';
+
+    /** @param array<string, mixed> $request */
+    public static function no_task_reason_error(array $request): ?string
+    {
+        if (!array_key_exists('no_task_reason', $request) || $request['no_task_reason'] === null) {
+            return null;
+        }
+        $reason = $request['no_task_reason'];
+
+        if (!is_string($reason) || mb_strlen(trim($reason)) < 1 || mb_strlen(trim($reason)) > 200) {
+            return '--no-task needs a reason of 1 to 200 characters';
+        }
+        // Format and line-separator characters can reorder or split terminal output; invalid UTF-8 fails the match.
+        if (preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', trim($reason)) !== 0) {
+            return '--no-task reason must be valid UTF-8 with no control or format characters';
+        }
+
+        return ($request['task_id'] ?? null) !== null ? '--task and --no-task cannot be combined' : null;
+    }
+
+    /** @param array<string, mixed> $request */
+    public static function task_warning(string $agent, array $request): ?string
+    {
+        return $agent === 'claude' && ($request['task_id'] ?? null) === null && ($request['no_task_reason'] ?? null) === null
+            ? self::NO_TASK_WARNING
+            : null;
+    }
+
     /** @param array<string, mixed> $request */
     public static function task_error(array $request, string $agent): ?string
     {
@@ -49,6 +78,11 @@ class LaunchService
      */
     public static function launch(array $request): array
     {
+        $invalid = self::no_task_reason_error($request);
+        if ($invalid !== null) {
+            return ['ok' => false, 'message' => $invalid];
+        }
+
         $launcher = self::launcher_for($request);
 
         if (!$launcher instanceof SessionLauncher) {
@@ -63,6 +97,13 @@ class LaunchService
             }
             if (($reply['ok'] ?? false) === true && in_array($reply['action'] ?? null, ['created', 'resumed'], true)) {
                 self::record_launcher($reply['name'], $request, $parent);
+                self::record_no_task_reason($reply['name'], $request);
+            }
+        }
+        if (($reply['ok'] ?? false) === true && ($reply['action'] ?? null) === 'created') {
+            $warning = self::task_warning(is_string($request['agent'] ?? null) ? $request['agent'] : 'claude', $request);
+            if ($warning !== null) {
+                $reply['warning'] = $warning;
             }
         }
         $title = is_string($request['set_name'] ?? null) ? trim($request['set_name']) : '';
@@ -112,6 +153,28 @@ class LaunchService
             SidecarStore::set_launcher($name, $kind, $id);
         } catch (\Throwable $e) {
             error_log('Sessioneer could not record the launcher: ' . $e->getMessage());
+            if (Config::debug()) {
+                throw $e;
+            }
+        }
+    }
+
+    /**
+     * Stores the reason the launch gave for having no task. A failure here
+     * never fails the launch.
+     *
+     * @param array<string, mixed> $request
+     */
+    public static function record_no_task_reason(string $name, array $request): void
+    {
+        if (!is_string($request['no_task_reason'] ?? null)) {
+            return;
+        }
+
+        try {
+            SidecarStore::set_no_task_reason($name, trim($request['no_task_reason']));
+        } catch (\Throwable $e) {
+            error_log('Sessioneer could not record the no-task reason: ' . $e->getMessage());
             if (Config::debug()) {
                 throw $e;
             }

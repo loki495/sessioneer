@@ -56,7 +56,7 @@ final class McpRunService
      */
     private static function launch(array $args, string $client): array
     {
-        $bad = self::problem($args, ['agent' => ['agent', true], 'workdir' => ['string', true], 'prompt' => ['text', true], 'mode' => ['mode', false], 'title' => ['title', false], 'profile' => ['profile', false], 'model' => ['model', false], 'effort' => ['effort', false], 'task_id' => ['task', false]]);
+        $bad = self::problem($args, ['agent' => ['agent', true], 'workdir' => ['string', true], 'prompt' => ['text', true], 'mode' => ['mode', false], 'title' => ['title', false], 'profile' => ['profile', false], 'model' => ['model', false], 'effort' => ['effort', false], 'task_id' => ['task', false], 'no_task_reason' => ['title', false]]);
 
         if ($bad !== null) {
             return self::refuse($bad);
@@ -78,6 +78,7 @@ final class McpRunService
             'profile' => $args['profile'] ?? null,
             'set_name' => $args['title'] ?? null,
             'task_id' => $args['task_id'] ?? null,
+            'no_task_reason' => $args['no_task_reason'] ?? null,
             'launcher' => 'mcp',
             'launcher_id' => $client,
         ]));

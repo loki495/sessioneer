@@ -458,6 +458,32 @@ assert_equal('plan', $modeAt === false ? null : ($tunedArgv[$modeAt + 1] ?? null
 $effortAt = array_search('--effort', $tunedArgv, true);
 assert_equal('high', $effortAt === false ? null : ($tunedArgv[$effortAt + 1] ?? null), 'the process starts with --effort high');
 
+echo "launch_session: no_task_reason and the no-task warning (step 17)\n";
+$noTaskWarning = 'No Dibs task or plan is bound to this session: give a task id (--task) or a reason for having none (--no-task).';
+$t = token();
+$reply = run_tool('launch_session', $launchBase("{$t} bare"));
+remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'a launch with no task and no reason succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_equal($noTaskWarning, $reply['warning'] ?? null, 'a new Claude session with no task or reason: the warning reaches the client');
+$t = token();
+$reply = run_tool('launch_session', $launchBase("{$t} reasoned", ['no_task_reason' => '  throwaway spike ']));
+$reasoned = remember($reply);
+assert_equal(true, $reply['ok'] ?? null, 'a launch with no_task_reason succeeds' . (($reply['ok'] ?? false) === true ? '' : ' - got ' . json_encode($reply)));
+assert_true(!isset($reply['warning']), 'and carries no warning');
+assert_equal('throwaway spike', $reasoned === '' ? null : (SidecarStore::read_sidecar($reasoned)['no_task_reason'] ?? null), 'the trimmed reason is on the sidecar');
+$t = token();
+$reply = run_tool('launch_session', $launchBase("{$t} task", ['task_id' => 43]));
+remember($reply);
+assert_true(($reply['ok'] ?? null) === true && !isset($reply['warning']), 'a launch with a task_id carries no warning');
+$before = tracked_names();
+foreach (['blank' => '   ', 'empty' => '', 'a control character' => "r\x1b[2J", '201 characters' => str_repeat('r', 201), 'an array' => ['r']] as $label => $bad) {
+    refused(run_tool('launch_session', $launchBase('nt ' . token(), ['no_task_reason' => $bad])), "no_task_reason {$label}");
+}
+$combined = run_tool('launch_session', $launchBase('nt ' . token(), ['task_id' => 43, 'no_task_reason' => 'r']));
+refused($combined, 'a task_id with a no_task_reason');
+assert_equal('--task and --no-task cannot be combined', $combined['message'] ?? null, 'the combination is refused with the exact message');
+assert_equal($before, tracked_names(), 'no refusal launched anything');
+
 echo "launch_session: the realpath is forwarded\n";
 $t = token();
 $reply = run_tool('launch_session', ['agent' => 'claude', 'workdir' => $root . '/work/alias', 'prompt' => "{$t} via alias"]);

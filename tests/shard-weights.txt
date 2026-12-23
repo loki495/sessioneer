@@ -293,3 +293,6 @@ test_ui_loose_ends.php 2
 test_webhook_service.php 30
 test_text_scrubber.php 1
 test_push_trigger_webhook.php 12
+test_cli_no_task.php 4
+test_launch_no_task_guardrail.php 6
+test_ui_new_session_task.php 3

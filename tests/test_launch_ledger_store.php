@@ -52,7 +52,7 @@ LaunchLedgerStore::upsert('claude', 'conv-1', [
 ], 100);
 $row = LaunchLedgerStore::read('claude', 'conv-1');
 assert_true(is_array($row), 'an inserted row reads back');
-$columns = ['agent', 'conversation_id', 'session_name', 'workdir', 'runtime', 'model', 'effort', 'profile', 'task_id', 'launcher', 'launcher_id', 'parent', 'title', 'tags', 'previous_conversation_id', 'transcript_path', 'first_seen_at', 'last_seen_at', 'archived_at', 'end_reason', 'end_state', 'pinned_at'];
+$columns = ['agent', 'conversation_id', 'session_name', 'workdir', 'runtime', 'model', 'effort', 'profile', 'task_id', 'launcher', 'launcher_id', 'parent', 'title', 'tags', 'previous_conversation_id', 'transcript_path', 'first_seen_at', 'last_seen_at', 'archived_at', 'end_reason', 'end_state', 'pinned_at', 'no_task_reason'];
 $keys = array_keys($row ?? []);
 sort($keys);
 $expected = $columns;

@@ -748,6 +748,12 @@ function sessioneer_dispatch_action(array $request): array
                     return ['ok' => false, 'message' => "Headless runtime unavailable for {$agentId}"];
                 }
 
+                $invalid = LaunchService::task_error($request, $agentId) ?? LaunchService::no_task_reason_error($request);
+
+                if ($invalid !== null) {
+                    return ['ok' => false, 'message' => $invalid];
+                }
+
                 $result = $headless->create(['workdir' => $workdir, 'model' => $modelId]);
                 $createdId = ($result['ok'] === true) && is_string($result['id'] ?? null) ? $result['id'] : null;
 
@@ -771,6 +777,8 @@ function sessioneer_dispatch_action(array $request): array
                         'runtime' => RuntimeType::HEADLESS,
                         'title' => is_string($createdSession['title'] ?? null) && $createdSession['title'] !== '' ? $createdSession['title'] : null,
                     ]);
+
+                    LaunchService::record_no_task_reason($createdId, $request);
 
                     // Apply model selection if specified - the serve creates
                     // sessions with no model by default; set_model POSTs to
@@ -811,18 +819,31 @@ function sessioneer_dispatch_action(array $request): array
                     return ['ok' => false, 'message' => 'Headless runtime unavailable for claude'];
                 }
 
+                $invalid = LaunchService::task_error($request, 'claude') ?? LaunchService::no_task_reason_error($request);
+
+                if ($invalid !== null) {
+                    return ['ok' => false, 'message' => $invalid];
+                }
+
                 $result = $headless->create([
                     'workdir' => $workdir,
                     'model' => $modelId,
                     'starting_mode' => is_string($startingMode) && $startingMode !== '' ? $startingMode : null,
                     'enable_task_tools' => (bool)($request['enable_task_tools'] ?? false),
                     'profile' => $profile,
+                    'task_id' => isset($request['task_id']) ? (int)$request['task_id'] : null,
                 ]);
 
                 // Same create_agent_session() shape callers expect: a `name`
                 // for the redirect to session.php?session=name.
                 if ($result['ok'] === true && is_string($result['name'] ?? null)) {
                     $result['session'] = $result['name'];
+                    LaunchService::record_no_task_reason($result['name'], $request);
+                    $warning = LaunchService::task_warning('claude', $request);
+
+                    if ($warning !== null) {
+                        $result['warning'] = $warning;
+                    }
                 }
 
                 return $result;

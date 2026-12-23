@@ -182,7 +182,7 @@ tag select filters cards by one tag; its options are rebuilt from each poll's
 listed sessions and the selected value is retained. The details sheet includes
 a Tags row and **Edit tags** action, which replaces the list using
 comma-separated input. The New Session form accepts optional comma-separated
-tags and sends them with the create request. `POST /session_tags.php` accepts
+tags and sends them with the create request. For Claude it also has **Dibs task** (digits only, `task_id`) and **No task reason** (up to 200 characters, `no_task_reason`); a new Claude session with neither shows the no-task warning as a toast on the session page. Reviewer launches never warn. `POST /session_tags.php` accepts
 `csrf_token`, `session`, `mode` (`add`, `remove` or `set`) and `tags[]`, returns
 the host agent's JSON result, and forwards to `tags_set`; `POST /action` with
 `action=tags` uses the same operation.

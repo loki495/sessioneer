@@ -1231,6 +1231,10 @@
     if (!promptEl.disabled && promptEl.value.trim()) { p.prompt = promptEl.value.trim(); }
     var tools = document.getElementById('ui-new-tasktools');
     if (!tools.disabled && tools.checked) { p.enable_task_tools = '1'; }
+    var taskEl = document.getElementById('ui-new-task');
+    if (!taskEl.disabled && taskEl.value.trim()) { p.task_id = taskEl.value.trim(); }
+    var noTaskEl = document.getElementById('ui-new-no-task');
+    if (!noTaskEl.disabled && noTaskEl.value.trim()) { p.no_task_reason = noTaskEl.value.trim(); }
     submitBtn.disabled = true;
     if (reviewLaunch) {
       reviewPending = true;
