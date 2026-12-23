@@ -148,7 +148,7 @@ class SessionStatusStore
         // OR IGNORE is enough, it only ever adds an all-NULL row when one
         // doesn't already exist yet.
         $db = self::db();
-        $turnStarts = ($fields['status'] ?? null) === 'working' && self::stored_status($db, $sessionName) !== 'working';
+        $turnStarts = ($fields['status'] ?? null) === 'working' && self::is_turn_start(self::stored_status($db, $sessionName));
         $db->prepare('INSERT OR IGNORE INTO session_status (session_name) VALUES (?)')->execute([$sessionName]);
 
         $sets = [];
@@ -201,9 +201,15 @@ class SessionStatusStore
     }
 
     /**
-     * A turn starting (any status other than working becoming working) is new work: a `sessioneer --finish` request
-     * or keep made before it no longer holds. A working-to-working write is the same turn and leaves them.
+     * Working after idle (or after no status at all) is a new turn. Blocked to working is the same turn resuming after
+     * an answered prompt, and working to working is a tool call inside it: a finish made earlier in that turn holds.
      */
+    private static function is_turn_start(?string $stored): bool
+    {
+        return $stored === null || $stored === 'idle';
+    }
+
+    /** A new turn is new work: a `sessioneer --finish` request or keep made before it no longer holds. */
     private static function withdraw_finish(string $sessionName): void
     {
         try {
@@ -236,7 +242,7 @@ class SessionStatusStore
     public static function write_status(string $sessionName, array $data): void
     {
         $db = self::db();
-        $turnStarts = ($data['status'] ?? null) === 'working' && self::stored_status($db, $sessionName) !== 'working';
+        $turnStarts = ($data['status'] ?? null) === 'working' && self::is_turn_start(self::stored_status($db, $sessionName));
         $stmt = $db->prepare(
             'INSERT INTO session_status (session_name, status, blocked_json, mode, last_message, updated_at)
              VALUES (:session_name, :status, :blocked_json, :mode, :last_message, :updated_at)

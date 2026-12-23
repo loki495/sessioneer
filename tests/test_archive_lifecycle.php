@@ -760,7 +760,7 @@ al_group('R3 SidecarStore::withdraw_finish', static function (): void {
     assert_equal(null, $threw, 'an unknown session does not throw');
 });
 
-al_group('R3 a status that becomes working withdraws the finish', static function (): void {
+al_group('R3 a status that starts a turn (idle or no row -> working) withdraws the finish', static function (): void {
     $flagged = static function (string $name, ?string $status): void {
         al_seed($name, 'conv-' . $name, ['status' => $status, 'title' => AL_IDLE_PREFIX . 'Work']);
         SidecarStore::set_finish_requested($name, 1700000000, 'conv-' . $name);
@@ -772,12 +772,15 @@ al_group('R3 a status that becomes working withdraws the finish', static functio
     al_fresh();
     foreach (['write_status' => static fn (string $n, string $st) => SessionStatusStore::write_status($n, ['status' => $st, 'mode' => 'default']),
         'update_status' => static fn (string $n, string $st) => SessionStatusStore::update_status($n, ['status' => $st])] as $fn => $set) {
-        foreach (['idle', 'blocked'] as $from) {
-            $name = "cc-{$fn}-{$from}";
-            $flagged($name, $from);
-            $set($name, 'working');
-            assert_true($withdrawn($name), "{$fn}: {$from} -> working withdraws the flag, kept_at and the idle title");
-        }
+        $name = "cc-{$fn}-idle";
+        $flagged($name, 'idle');
+        $set($name, 'working');
+        assert_true($withdrawn($name), "{$fn}: idle -> working withdraws the flag, kept_at and the idle title");
+
+        $name = "cc-{$fn}-bw";
+        $flagged($name, 'blocked');
+        $set($name, 'working');
+        assert_true($untouched($name), "{$fn}: blocked -> working (same turn resuming after a prompt) keeps the flag, kept_at and the title");
         $name = "cc-{$fn}-norow";
         $flagged($name, null);
         $set($name, 'working');
@@ -813,6 +816,17 @@ al_group('R3 a status that becomes working withdraws the finish', static functio
     $flagged($name, 'idle');
     SessionStatusStore::write_status('cc-someone-else', ['status' => 'working', 'mode' => 'default']);
     assert_true($untouched($name), "another session going working does not touch this one");
+});
+
+al_group("R3' a prompt in the finishing turn does not lose the flag", static function (): void {
+    world(['seed' => ['status' => 'working']]);
+    succeeded(fin(['from' => 'cc-fin', 'keep' => false]), 'archive_when_idle');
+    $flag = al_flag('cc-fin');
+    assert_true(is_int($flag), 'fixture: flagged during a working turn');
+    SessionStatusStore::write_status('cc-fin', ['status' => 'blocked', 'mode' => 'default']);
+    SessionStatusStore::update_status('cc-fin', ['status' => 'working']);
+    SessionStatusStore::write_status('cc-fin', ['status' => 'idle', 'mode' => 'default']);
+    assert_equal([$flag, 'conv-fin'], [al_flag('cc-fin'), al_key('cc-fin', 'finish_conversation_id')], 'blocked then working then idle: the flag and its conversation still hold');
 });
 
 al_group('R3 end to end: a kept session that starts working is no longer kept', static function (): void {
