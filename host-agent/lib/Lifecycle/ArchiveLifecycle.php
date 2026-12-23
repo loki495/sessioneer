@@ -82,7 +82,8 @@ final class ArchiveLifecycle
                 return $refuse('dibs_unreadable', "Task {$taskId} could not be read from Dibs (SESSIONEER_STEP_CMD)");
             }
             if ($task['state'] === 'OPEN') {
-                $since = is_int($row['first_seen_at'] ?? null) ? $row['first_seen_at'] : (is_int($sidecar['spawned_at'] ?? null) ? $sidecar['spawned_at'] : 0);
+                // The later start: a resumed conversation's ledger row predates this run, whose handoff is the one asked for.
+                $since = max(is_int($row['first_seen_at'] ?? null) ? $row['first_seen_at'] : 0, is_int($sidecar['spawned_at'] ?? null) ? $sidecar['spawned_at'] : 0);
                 if (!self::has_handoff_since($task['comments'], $since)) {
                     return $refuse('step_open', "Task {$taskId} is still open and has no Handoff: comment written since {$name} started: complete it or write a handoff first");
                 }
@@ -91,7 +92,7 @@ final class ArchiveLifecycle
                 $facts[] = "task {$taskId} closed";
             }
 
-            $parent = $task['parent'];
+            $parent = self::plan_of($task);
             if ($parent !== null && $parent['state'] === 'OPEN') {
                 $planId = $parent['id'];
                 $gate = NextOwnerGate::check($planId, $dibs, [$name]);
@@ -126,15 +127,15 @@ final class ArchiveLifecycle
             $title = SidecarStore::custom_titles()[$name] ?? $name;
             $title = str_starts_with($title, self::IDLE_PREFIX) ? $title : self::IDLE_PREFIX . $title;
             SidecarStore::set_custom_title($name, mb_substr($title, 0, self::TITLE_MAX, 'UTF-8'));
+            SidecarStore::set_kept($name, $now);
             $summary .= '; kept for reuse';
         }
         if ($parentName !== null) {
             ParentNotifyStore::save_report($name, 'done', $summary, $now);
         }
         $outcome = $keep ? 'kept' : ($parentName !== null ? 'reported' : 'archive_when_idle');
-        if ($outcome === 'archive_when_idle') {
-            SidecarStore::set_finish_requested($name, $now);
-        }
+        // Only the last finish holds: a kept or reported session must not be archived by an earlier request.
+        SidecarStore::set_finish_requested($name, $outcome === 'archive_when_idle' ? $now : null, $id);
         $message = match ($outcome) {
             'kept' => "{$name} is kept for its next job ({$summary})",
             'reported' => "{$name} reported done to {$parentName} ({$summary}); end the turn with your final status line",
@@ -163,7 +164,7 @@ final class ArchiveLifecycle
 
         foreach (SidecarStore::list_finish_requested() as $request) {
             try {
-                $out['finish'][] = self::archive_requested($request['session_name'], $request['finish_requested_at'], $now, $deps);
+                $out['finish'][] = self::archive_requested($request, $now, $deps);
             } catch (\Throwable $e) {
                 $deps['log']("ArchiveLifecycle: finish request of {$request['session_name']} skipped - " . $e->getMessage());
                 if (Config::debug()) {
@@ -174,6 +175,10 @@ final class ArchiveLifecycle
 
         $dibs = new LooseEndsDibsReader(self::MAX_DIBS_READ_SECONDS);
         foreach (LifecycleStallCheckStore::oldest(self::CHECKS_PER_TICK) as $check) {
+            // Dibs failing once makes every later read wait out its timeout too, holding up the push passes after this.
+            if ($dibs->failed()) {
+                break;
+            }
             try {
                 $out['stall_checks'][] = self::stall_check($check, $dibs, $now, $deps);
             } catch (\Throwable $e) {
@@ -188,17 +193,33 @@ final class ArchiveLifecycle
     }
 
     /**
+     * Re-verifies a finish request before archiving: the request was for one conversation, and its claims were clear
+     * then, not necessarily now.
+     *
+     * @param array{session_name: string, finish_requested_at: int, finish_conversation_id: ?string} $request
      * @param array<string, mixed> $deps
      * @return array{session: string, outcome: string, message: string}
      */
-    private static function archive_requested(string $name, int $requestedAt, int $now, array $deps): array
+    private static function archive_requested(array $request, int $now, array $deps): array
     {
+        $name = $request['session_name'];
+        $requestedAt = $request['finish_requested_at'];
         $sidecar = SidecarStore::read_sidecar($name);
+        $id = is_string($sidecar['agent_session_id'] ?? null) ? $sidecar['agent_session_id'] : '';
+        if ($id === '' || $id !== $request['finish_conversation_id']) {
+            SidecarStore::set_finish_requested($name, null);
+
+            return ['session' => $name, 'outcome' => 'withdrawn', 'message' => "{$name} is now on conversation " . ($id === '' ? '(none)' : $id) . ', not ' . ($request['finish_conversation_id'] ?? '(none)') . ' that asked to finish'];
+        }
         $idle = (SessionStatusStore::read_status($name)['status'] ?? null) === 'idle';
         $message = match (true) {
             !empty($sidecar['pinned']) => "{$name} is pinned",
             !$idle => "{$name} is not idle",
-            default => null,
+            default => match (ClaimsCheck::clear($id)) {
+                true => null,
+                false => "{$name} holds Dibs claims",
+                null => "{$name}'s Dibs claims could not be read",
+            },
         };
         if ($message === null) {
             $killed = ($deps['kill'])(['target' => $name]);
@@ -247,7 +268,7 @@ final class ArchiveLifecycle
         if ($task === null) {
             return $retry(null, "task {$check['task_id']} could not be read");
         }
-        $parent = $task['parent'];
+        $parent = self::plan_of($task);
         if ($parent === null || $parent['state'] !== 'OPEN') {
             return $done('no_plan', $parent['id'] ?? null);
         }
@@ -268,6 +289,26 @@ final class ArchiveLifecycle
         PlanStallStore::mark($planId, self::cap("No next owner after {$who} was archived ({$check['reason']}) on task {$check['task_id']}; {$step}{$auto}"), self::MARKED_BY . ': ' . $who, $now);
 
         return $done('stalled', $planId);
+    }
+
+    /**
+     * The plan a task's owner check runs on: the task itself while it is open with an open step (an orchestrator bound
+     * to its plan), else its parent.
+     *
+     * @param array<string, mixed> $task a LooseEndsDibsReader document
+     * @return array{id: int, state: string}|null
+     */
+    private static function plan_of(array $task): ?array
+    {
+        if ($task['state'] === 'OPEN') {
+            foreach ($task['children'] as $child) {
+                if ($child['state'] === 'OPEN') {
+                    return ['id' => $task['id'], 'state' => 'OPEN'];
+                }
+            }
+        }
+
+        return $task['parent'];
     }
 
     /** @param list<array{id: int, body: string, created_at: int}> $comments */

@@ -15,7 +15,8 @@ use HostAgent\Stores\SidecarStore;
  * Answers whether an open plan has a next owner: a tracked session on the plan or one of its open steps, a scheduled
  * wake, or a NEXT: line waiting on Andres. A plan with none is the one a finished session must not leave silently.
  *
- * $deps: sessions (): list<{name, task_id, conversation_id}>, wakes (): ?list (null when the queue cannot be read).
+ * $deps: sessions (): list<{name, task_id, conversation_id, finish_requested_at?, kept_at?}>, wakes (): ?list (null when
+ * the queue cannot be read).
  */
 final class NextOwnerGate
 {
@@ -47,9 +48,12 @@ final class NextOwnerGate
 
         $sessions = ($deps['sessions'])();
         usort($sessions, static fn (array $a, array $b): int => strcmp($a['name'], $b['name']));
-        $bound = array_values(array_filter($sessions, static fn (array $s): bool => in_array($s['task_id'] ?? null, $ids, true)));
+        // A session that ran --finish is done with the plan whether or not it is still alive, and a kept one waits for
+        // a new job: neither owns the next step. A wake on a kept session's conversation does give it that job.
+        $bound = array_values(array_filter($sessions, static fn (array $s): bool => in_array($s['task_id'] ?? null, $ids, true)
+            && !in_array($s['name'], $exclude, true) && ($s['finish_requested_at'] ?? null) === null));
         foreach ($bound as $session) {
-            if (!in_array($session['name'], $exclude, true)) {
+            if (($session['kept_at'] ?? null) === null) {
                 return $result(self::owner('session', $session['name'], $session['name']));
             }
         }
