@@ -18,7 +18,16 @@ declare(strict_types=1);
  *    an arrow (`'password' => '...'`, `$cfg['api_key'] => "..."`), and a non-token key loses a numeric value;
  *  - a token count is not a key (`input_tokens: 1234`, `maxOutputTokens: 8192`); without `=` or `:` a keyword inside a
  *    word is left alone (`tokens used 500`);
- *  - 200 KB inputs, including adversarial repeats (`a://a`, `token=`, `\"`, `=> `), scrub in under a second;
+ *  - a complete quoted value wins over an auth-scheme word: `password: "Bearer abc def"` (also single quotes, escaped
+ *    JSON, a compound key, and the dedicated authorization rule) loses every word and the text after the quote stays;
+ *  - URL userinfo has no length cap (300+ character punctuation passwords, passwords with `/` and `@`, username-only
+ *    tokens) and an `@` inside the username (`bob@corp.com:s3cret@db`) is swallowed too; a URL with an email in its
+ *    query may be redacted (fail closed, not asserted); `https://example.com:8080/path` is left alone;
+ *  - a scheme word before a quoted value (`password: Bearer "abc def"`) loses the whole value; a URL glued to `-`, `.`,
+ *    `+` or a digit is still found; userinfo with a quote or angle character is redacted; the no-path variants of the
+ *    userinfo cases keep the host (`@db`), proving the URL rule and not the path rule did the work;
+ *  - 200-400 KB inputs, including adversarial repeats (`a://a`, `token=`, `\"`, `=> `, `a://b@`, `x://bob@corp:`,
+ *    `password: "Bearer `), scrub in under a second (linear time);
  *  - harmless text passes through unchanged;
  *  - QuickPromptService still scrubs to 240 (one reflection check lives here).
  * Assumption: a cut text may end with an ellipsis, so only the length bound is asserted.
@@ -109,6 +118,88 @@ inbox_group('text that only resembles a secret key is kept', static function ():
     assert_true(str_contains(TextScrubber::scrub('maxOutputTokens: 8192 exceeded', 300), '8192 exceeded'), 'a camelCase plural token counter is not a key');
 });
 
+inbox_group('quoted values win over auth schemes, long userinfo, @ in username', static function (): void {
+    $quoted = [
+        'double quoted Bearer' => ['password: "Bearer abc def" end', 'end'],
+        'single quoted Basic' => ["password: 'Basic abc def' end", 'end'],
+        'escaped json Bearer' => ['sent {\"password\": \"Bearer abc def\"} rejected', 'rejected'],
+        'compound key Token' => ['clientSecret: "Token abc def" end', 'end'],
+        'authorization quoted' => ['authorization: "Bearer abc def" end', 'end'],
+        'json authorization quoted' => ['{"authorization": "Bearer abc def"} rejected', 'rejected'],
+    ];
+
+    foreach ($quoted as $label => [$input, $tail]) {
+        $out = TextScrubber::scrub($input, 300);
+        assert_true(!str_contains($out, 'abc'), "{$label}: abc is gone from '{$out}'");
+        assert_true(!str_contains($out, 'def'), "{$label}: def is gone from '{$out}'");
+        assert_true(!str_contains($out, 'def"'), "{$label}: no stray def\" tail in '{$out}'");
+        assert_true(str_contains($out, $tail), "{$label}: the text after the value remains in '{$out}'");
+    }
+
+    $unquoted = TextScrubber::scrub('authToken: Basic dXNlcjpwYXNz rejected', 300);
+    assert_true(!str_contains($unquoted, 'dXNlcjpwYXNz') && str_contains($unquoted, 'rejected'), 'an unquoted scheme value is still redacted');
+
+    $long = [
+        'long punctuation password' => ['https://user:' . str_repeat('p!#$%^&*()=+', 30) . '@host/x failed', 'p!#$'],
+        'long password with / and @' => ['https://user:' . str_repeat('ab/c@d', 60) . '@host/x failed', 'ab/c@d'],
+        'long password with / and @ (fragment)' => ['https://user:' . str_repeat('ab/c@d', 60) . '@host/x failed', 'c@dab'],
+        'long username-only token' => ['https://' . str_repeat('t.k-', 80) . '@host/x failed', 't.k-t.k-'],
+        '@ in username with password' => ['postgres://bob@corp.com:s3cret@db/x failed', 's3cret'],
+        '@ in username (host part)' => ['postgres://bob@corp.com:s3cret@db/x failed', 'corp.com'],
+        '@ in username without password' => ['https://bob@corp.com@host/x failed', 'corp.com'],
+    ];
+
+    foreach ($long as $label => [$input, $secret]) {
+        $out = TextScrubber::scrub($input, 1000);
+        assert_true(!str_contains($out, $secret), "{$label}: the secret is gone from '{$out}'");
+        assert_true(str_contains($out, 'failed'), "{$label}: the text after the URL remains in '{$out}'");
+    }
+
+    $port = TextScrubber::scrub('https://example.com:8080/path ok', 300);
+    assert_true(str_contains($port, 'example.com:8080') && str_contains($port, 'ok'), "a URL with a port and no userinfo is kept: '{$port}'");
+});
+
+inbox_group('scheme before quote, glued URLs, quote characters in userinfo, no-path userinfo', static function (): void {
+    foreach (['password: Bearer "abc def" end', "token: Basic 'abc def' end", 'Authorization: Bearer "abc def" end'] as $input) {
+        $out = TextScrubber::scrub($input, 300);
+        assert_true(!str_contains($out, 'abc') && !str_contains($out, 'def'), "scheme then quoted value is gone from '{$out}'");
+        assert_true(str_contains($out, 'end'), "the tail remains in '{$out}'");
+    }
+
+    $glued = [
+        ['see -https://user:s3cret@db end', 's3cret'],
+        ['see ...postgres://u:s3cret@db end', 's3cret'],
+        ['see .https://tok3n@db end', 'tok3n'],
+        ['see 1https://user:s3cret@db end', 's3cret'],
+        ["postgres://u:pa'ss@db end", "pa'ss"],
+        ['postgres://u:p>ss@db end', 'p>ss'],
+        ['https://tok"en@db end', 'tok"en'],
+    ];
+
+    foreach ($glued as [$input, $secret]) {
+        $out = TextScrubber::scrub($input, 300);
+        assert_true(!str_contains($out, $secret), "'{$input}': the secret is gone from '{$out}'");
+        assert_true(str_contains($out, 'end'), "'{$input}': the tail remains in '{$out}'");
+    }
+
+    $noPath = [
+        ['postgres://bob@corp.com:s3cret@db failed', ['s3cret', 'corp.com'], '@db'],
+        ['https://bob@corp.com@host failed', ['corp.com'], '@host'],
+        ['https://user:' . str_repeat('ab/c@d', 60) . '@host failed', ['ab/c@d', 'c@dab'], '@host'],
+        ['https://' . str_repeat('t.k-', 80) . '@host failed', ['t.k-t.k-'], '@host'],
+    ];
+
+    foreach ($noPath as [$input, $secrets, $host]) {
+        $out = TextScrubber::scrub($input, 1000);
+
+        foreach ($secrets as $secret) {
+            assert_true(!str_contains($out, $secret), "no path: '{$secret}' is gone from '{$out}'");
+        }
+
+        assert_true(str_contains($out, $host) && str_contains($out, 'failed'), "no path: the host {$host} and the tail remain in '{$out}'");
+    }
+});
+
 inbox_group('large input stays fast', static function (): void {
     $inputs = [
         'a' => str_repeat('a', 200 * 1024),
@@ -118,14 +209,24 @@ inbox_group('large input stays fast', static function (): void {
         'token=' => str_repeat('token=', 35 * 1024),
         'escaped quote' => str_repeat('\\"', 100 * 1024),
         'arrow' => str_repeat('=> ', 70 * 1024),
+        '400 KB a then colon' => str_repeat('a', 400 * 1024) . ':',
+        'a://b@' => str_repeat('a://b@', 60 * 1024),
+        'x://bob@corp:' => str_repeat('x://bob@corp:', 30 * 1024),
+        'a://' => str_repeat('a://', 100 * 1024),
+        'a:// then @' => 'a://' . str_repeat('@', 400 * 1024),
+        'a://u: then p@' => 'a://u:' . str_repeat('p@', 200 * 1024),
+        'password: "Bearer ' => str_repeat('password: "Bearer ', 20 * 1024),
+        "password: '" => str_repeat("password: '", 35 * 1024),
+        '-https://u:p' => str_repeat('-https://u:p', 30 * 1024),
+        "a://u:p'" => str_repeat("a://u:p'", 40 * 1024),
     ];
 
     foreach ($inputs as $label => $input) {
         $start = microtime(true);
         $out = TextScrubber::scrub($input, 300);
         $elapsed = microtime(true) - $start;
-        assert_true($elapsed < 1.0, "200 KB of '{$label}' scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
-        assert_true(mb_strlen($out) <= 300, "200 KB of '{$label}' still respects the bound");
+        assert_true($elapsed < 1.0, "large '{$label}' scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
+        assert_true(mb_strlen($out) <= 300, "large '{$label}' still respects the bound");
     }
 });
 
