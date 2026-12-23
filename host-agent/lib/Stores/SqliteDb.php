@@ -330,6 +330,16 @@ class SqliteDb
                 marked_by TEXT,
                 marked_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS lifecycle_stall_checks (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                session_name TEXT,
+                task_id INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                queued_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (agent, conversation_id)
+            );
             CREATE TABLE IF NOT EXISTS retention_approvals (
                 agent TEXT NOT NULL, conversation_id TEXT NOT NULL, approved_at INTEGER NOT NULL,
                 PRIMARY KEY (agent, conversation_id)

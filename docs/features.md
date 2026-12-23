@@ -176,6 +176,12 @@ plan newer than its last turn) unless you confirm on the dashboard or pass
 `sessioneer --kill TARGET --force-archive REASON`; the reason is kept on the ledger. See
 docs/cli.md, "Archive guard".
 
+A session that is done runs `sessioneer --finish`: Sessioneer checks that it holds no claim,
+that its step is closed or handed off and that its plan has a next owner, then tells its
+launcher it is done, or archives it once idle when it has no launcher. `--keep` renames it
+"[idle: waiting for next job]" instead. A plan left with no next owner, by a finish or any
+other archive, is marked stalled on the attention page. See docs/cli.md, "Archive lifecycle".
+
 ### Launch from the command line
 
 `bin/sessioneer` starts a headless Claude (or, with `--agent codex`, Codex, or

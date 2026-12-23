@@ -49,6 +49,7 @@ function usage(): string
       Who am I:          sessioneer --whoami
       Peer sessions:     sessioneer --peers [--json]
       Spawned sessions:  sessioneer --spawned [--json]  |  sessioneer --reap [--json]
+      Finish this one:   sessioneer --finish [--keep] [--json]
       Usage stats:       sessioneer --usage
       Quota resets:      sessioneer --resets [--json]
       Early reset wake:  sessioneer --auto-wake TARGET [--json]
@@ -188,6 +189,10 @@ function usage(): string
       --spawned         list the sessions the calling session launched (direct children only)
       --reap            archive the calling session's own spawned sessions that are idle and
                         hold no Dibs claim; never forced, one result line per child
+      --finish [--keep] the calling session is done: checks its claims, its Dibs step and its
+                        plan's next owner (marking the plan stalled when there is none), then
+                        reports done to its launcher, or is archived once idle when it has none.
+                        --keep renames it "[idle: waiting for next job] ..." instead of archiving
       --dropped         list Dibs tasks that were started and left (needs SESSIONEER_DROPPED_CMD), with
                         workdir, git state and a resume command. Read-only; with --json prints the host reply.
       --resume-packet ID
@@ -523,7 +528,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:', 'no-task:', 'force-archive:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:', 'no-task:', 'force-archive:', 'finish', 'keep'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -603,6 +608,19 @@ if (isset($opts['h']) || isset($opts['help'])) {
 
 if (!isset($opts['auto-wake']) && in_array('--auto-wake', $argv, true)) {
     fail('--auto-wake takes one session name or conversation id');
+}
+
+// Before every other option check, so a stray option is refused as not applying to --finish.
+if (isset($opts['keep']) && !isset($opts['finish'])) {
+    fail('--keep only applies to --finish');
+}
+
+if (isset($opts['finish'])) {
+    foreach (array_unique([...array_keys($opts), ...array_map(static fn (string $o): string => ltrim($o, '-'), array_filter($optionNames, static fn (string $o): bool => str_starts_with($o, '--') && $o !== '--'))]) as $given) {
+        if (!in_array($given, ['finish', 'keep', 'json'], true)) {
+            fail("--{$given} does not apply to --finish");
+        }
+    }
 }
 
 if (isset($opts['task']) || in_array('--task', $argv, true)) {
@@ -799,6 +817,23 @@ if (getenv('SESSIONEER_AGENT_SOCKET') === false || getenv('SESSIONEER_AGENT_SOCK
 
 // A Codex session carries no SESSIONEER_SELF; its thread id is its session name.
 $self = getenv('SESSIONEER_SELF') ?: getenv('CODEX_THREAD_ID') ?: null;
+
+if (isset($opts['finish'])) {
+    trim($prompt) === '' || fail('--finish takes no prompt');
+    $self !== null || fail('--finish must run inside a tracked session');
+    $reply = AgentClient::agent_call(['action' => 'lifecycle_finish', 'from' => $self, 'keep' => isset($opts['keep'])]);
+    $ok = ($reply['ok'] ?? false) === true;
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif ($ok) {
+        echo plain_text((string)($reply['message'] ?? 'Finished.')), "\n";
+    } else {
+        fwrite(STDERR, 'sessioneer: ' . plain_text((string)($reply['message'] ?? 'finish failed')) . "\n");
+    }
+
+    exit($ok ? 0 : 1);
+}
 
 $packetId = $opts['resume-packet'] ?? null;
 

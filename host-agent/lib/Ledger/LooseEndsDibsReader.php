@@ -37,7 +37,7 @@ final class LooseEndsDibsReader
     /**
      * The document, or null when it could not be read (then failed() is true).
      *
-     * @return array{id: int, state: string, title: ?string, parent: ?array{id: int, state: string}, children: list<array{id: int, state: string}>, comments: list<array{id: int, body: string, created_at: int}>}|null
+     * @return array{id: int, state: string, title: ?string, body: ?string, parent: ?array{id: int, state: string}, children: list<array{id: int, state: string}>, comments: list<array{id: int, body: string, created_at: int}>}|null
      */
     public function read(int $id): ?array
     {
@@ -62,7 +62,7 @@ final class LooseEndsDibsReader
     /**
      * A document already read in this call, without running the command.
      *
-     * @return array{id: int, state: string, title: ?string, parent: ?array{id: int, state: string}, children: list<array{id: int, state: string}>, comments: list<array{id: int, body: string, created_at: int}>}|null
+     * @return array{id: int, state: string, title: ?string, body: ?string, parent: ?array{id: int, state: string}, children: list<array{id: int, state: string}>, comments: list<array{id: int, body: string, created_at: int}>}|null
      */
     public function cached(int $id): ?array
     {
@@ -81,7 +81,7 @@ final class LooseEndsDibsReader
         return $result['exit'] === 0 ? json_decode($result['stdout'], true) : null;
     }
 
-    /** @return array{id: int, state: string, title: ?string, parent: ?array{id: int, state: string}, children: list<array{id: int, state: string}>, comments: list<array{id: int, body: string, created_at: int}>}|null */
+    /** @return array{id: int, state: string, title: ?string, body: ?string, parent: ?array{id: int, state: string}, children: list<array{id: int, state: string}>, comments: list<array{id: int, body: string, created_at: int}>}|null */
     private static function parse(int $id, mixed $doc): ?array
     {
         if (!is_array($doc) || ($doc['id'] ?? null) !== $id || !self::is_state($doc['state'] ?? null)) {
@@ -119,6 +119,7 @@ final class LooseEndsDibsReader
             'id' => $id,
             'state' => $doc['state'],
             'title' => is_string($doc['title'] ?? null) ? $doc['title'] : null,
+            'body' => is_string($doc['body'] ?? null) ? $doc['body'] : null,
             'parent' => $parent,
             'children' => $children,
             'comments' => $comments,

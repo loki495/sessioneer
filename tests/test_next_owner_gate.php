@@ -21,6 +21,9 @@ declare(strict_types=1);
  *    line says on and at least one exists.
  *  - C2 defaults: null deps read tracked sessions from SidecarStore (task_id) and wakes from SessionWakeService, which
  *    is unreadable here (AT_BIN points at a missing binary), so the warning is reported.
+ *  - C2b (designer addition) default sessions with no sidecar task_id are bound to their own newest ledger task event,
+ *    else (rotated_from set) to the source's ledger task_id (find_by_session_name), else the source's newest task event;
+ *    a sidecar task_id wins over events; a receiver whose source has no task is not an owner.
  *
  * Assumptions (not fixed by the Contract):
  *  - next_step.title is a string or null; only next_step.id is asserted.
@@ -365,6 +368,53 @@ al_group('C2 default deps: SidecarStore sessions and the live wake list', static
         assert_true(in_array('wakes unreadable', $reply['warnings'], true), 'the live wake list is unreadable here, so it is warned');
     }
     assert_equal(['cc-live' => 903, 'cc-other' => 555], array_intersect_key(SidecarStore::tasks_by_session(), ['cc-live' => 1, 'cc-other' => 1]), 'fixture: sidecar task ids are stored');
+});
+
+al_group('C2b default deps: inferred task for a sidecar with no task_id', static function (): void {
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-ev', 'conv-ev', ['task' => null, 'task_events' => [['555', time() - 100], ['903', time() - 10]]]);
+    $reply = gate(900);
+    assert_equal(['session', 'cc-ev'], [kind_of($reply), al_field(al_field($reply, 'owner'), 'session_name')], 'no sidecar task: its own newest task event (903) owns the plan');
+
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-src', 'conv-src', ['task' => 903]);
+    al_seed('cc-recv', 'conv-recv', ['task' => null]);
+    SidecarStore::set_rotation('cc-recv', 'cc-src', null);
+    SidecarStore::delete_sidecar('cc-src', 'removed');
+    $reply = gate(900);
+    assert_equal(['session', 'cc-recv'], [kind_of($reply), al_field(al_field($reply, 'owner'), 'session_name')], 'a rotation receiver with no event inherits the source ledger task_id after the source sidecar is gone');
+
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-src', 'conv-src', ['task' => null, 'task_events' => [['902', time() - 10]]]);
+    al_seed('cc-recv', 'conv-recv', ['task' => null]);
+    SidecarStore::set_rotation('cc-recv', 'cc-src', null);
+    SidecarStore::delete_sidecar('cc-src', 'removed');
+    $reply = gate(900);
+    assert_equal(['session', 'cc-recv'], [kind_of($reply), al_field(al_field($reply, 'owner'), 'session_name')], 'with no source task_id the source newest task event is inherited');
+
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-side', 'conv-side', ['task' => 555, 'task_events' => [['903', time() - 10]]]);
+    $reply = gate(900);
+    assert_equal(null, al_field($reply, 'owner'), 'a sidecar task_id (555) wins over a task event naming 903: no owner');
+
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-src', 'conv-src', ['task' => null]);
+    al_seed('cc-recv', 'conv-recv', ['task' => null]);
+    SidecarStore::set_rotation('cc-recv', 'cc-src', null);
+    SidecarStore::delete_sidecar('cc-src', 'removed');
+    $reply = gate(900);
+    assert_equal(null, al_field($reply, 'owner'), 'a receiver whose source has no task is not an owner');
+
+    al_fresh();
+    plan('Plain body');
+    al_seed('cc-ev', 'conv-ev', ['task' => null, 'task_events' => [['903', time() - 10]]]);
+    $reply = gate(900, ['cc-ev']);
+    assert_equal(null, al_field($reply, 'owner'), 'an excluded session with an inferred task is still not an owner');
 });
 
 test_exit();

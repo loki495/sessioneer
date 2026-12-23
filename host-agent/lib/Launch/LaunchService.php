@@ -303,13 +303,7 @@ class LaunchService
 
     private static function claims_clear(string $id): bool
     {
-        $command = trim(Config::sessioneer_config('SESSIONEER_CLAIMS_CMD', ''));
-        if ($command === '') return false;
-        $result = ProcessRunner::run_process(['timeout', '-k', '5', '15', 'sh', '-c', $command . ' "$1"', 'sh', $id]);
-        if ($result['exit'] !== 0) return false;
-        $decoded = json_decode($result['stdout']);
-        if (is_array($decoded)) return $decoded === [];
-        return is_object($decoded) && array_keys(get_object_vars($decoded)) === ['claims'] && is_array($decoded->claims) && $decoded->claims === [];
+        return ClaimsCheck::clear($id) === true;
     }
 
     /**

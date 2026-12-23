@@ -209,6 +209,12 @@ final class FlowService
         return [$body, null];
     }
 
+    /** True only when the body has at least one unfenced `Auto-continue:` line and every one of them says `on`. */
+    public static function auto_continue_on(string $body): bool
+    {
+        return self::autoContinueSetting($body, null)['auto_continue'] === true;
+    }
+
     /**
      * Reads the plan's `Auto-continue: on` line; null (with a note) when the plan could not be read.
      *
