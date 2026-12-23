@@ -27,6 +27,8 @@ declare(strict_types=1);
  *  - H5: PHP concatenation after =>, a function argument or = is redacted.
  *  - H6: a value-first unquoted value holding a comma, and a numeric JSON value.
  *  - H7: 58000-character adversarial inputs for H1 to H6 finish under 2 s, unwiped.
+ *  - H13: block scalars and concatenation under JSON-in-JSON, grep/ripgrep prefixes, JSON-escaped ANSI,
+ *    value-first long bodies and an echoed escaped string; idempotence and linear time.
  *
  * Only pure functions and env; no database, no tmux, no network.
  */
@@ -1478,6 +1480,849 @@ foreach ([
     'ANSI coloured diff' => ["{$ansiE}+password: |{$ansiR}\n+  Zq7mW2xR8v\n+user: app\n", '+user: app'],
 ] as $label => [$in, $keep]) {
     n12_redacted("H12 {$label}", $in, ['Zq7mW2xR8v'], [$keep]);
+}
+
+echo "H13: long tail\n";
+$S13 = 'Zq7mW2xR8v';
+$j1 = static fn (string $t): string => json_encode($t);
+$j2 = static fn (string $t): string => json_encode(json_encode($t));
+$filler15 = str_repeat("    line of filler text here\n", 15);
+$filler150 = str_repeat("    line of filler text here\n", 150);
+$h13 = [
+    'C1 json in json' => [$j2("password: |\n  {$S13}\nuser: app\n"), 'user: app'],
+    'C1 three levels' => [json_encode(json_encode(json_encode("password: |\n  {$S13}\nuser: app\n"))), 'user: app'],
+    'C1 crlf' => [$j2("password: |\r\n  {$S13}\r\nuser: app\r\n"), 'user: app'],
+    'C1 cat -n gutter' => [$j2("     3\tpassword: |\n     4\t  {$S13}\n     5\tuser: app\n"), 'user: app'],
+    'C2 grep context raw' => ["f.yml-3-password: |\nf.yml-4-  {$S13}\nf.yml-5-user: app\n", 'f.yml-5-user: app'],
+    'C2 grep context json' => [$j1("f.yml-3-password: |\nf.yml-4-  {$S13}\nf.yml-5-user: app\n"), 'f.yml-5-user: app'],
+    'C2 grep match line raw' => ["f.yml:3:password: |\nf.yml-4-  {$S13}\n", null],
+    'C2 grep match line json' => [$j1("f.yml:3:password: |\nf.yml-4-  {$S13}\n"), null],
+    'C2 no line numbers raw' => ["f.yml:password: |\nf.yml-  {$S13}\nf.yml-user: app\n", 'f.yml-user: app'],
+    'C2 no line numbers json' => [$j1("f.yml:password: |\nf.yml-  {$S13}\nf.yml-user: app\n"), 'f.yml-user: app'],
+    'C2 ripgrep raw' => ["3:password: |\n4-  {$S13}\n5-user: app\n", '5-user: app'],
+    'C2 ripgrep json' => [$j1("3:password: |\n4-  {$S13}\n5-user: app\n"), '5-user: app'],
+    'C2 dashed filename raw' => ["my-app2.yml-3-password: |\nmy-app2.yml-4-  {$S13}\nmy-app2.yml-5-user: app\n", 'my-app2.yml-5-user: app'],
+    'C2 dashed filename json' => [$j1("my-app2.yml-3-password: |\nmy-app2.yml-4-  {$S13}\nmy-app2.yml-5-user: app\n"), 'my-app2.yml-5-user: app'],
+    'C2 blank context line raw' => ["f.yml:3:password: |\nf.yml-4-\nf.yml-5-  {$S13}\nf.yml-6-user: app\n", 'f.yml-6-user: app'],
+    'C2 blank context line json' => [$j1("f.yml:3:password: |\nf.yml-4-\nf.yml-5-  {$S13}\nf.yml-6-user: app\n"), 'f.yml-6-user: app'],
+    'C2 two-line body raw' => ["f.yml-3-password: |\nf.yml-4-  abc\nf.yml-5-  {$S13}\nf.yml-6-user: app\n", 'f.yml-6-user: app'],
+    'C2 two-line body json' => [$j1("f.yml-3-password: |\nf.yml-4-  abc\nf.yml-5-  {$S13}\nf.yml-6-user: app\n"), 'f.yml-6-user: app'],
+    'C3 escaped ANSI key' => [$j1("\x1b[33mpassword:\x1b[0m |\n  {$S13}\nuser: app\n"), 'user: app'],
+    'C3 escaped ANSI diff' => [$j1("\x1b[33m+password: |\x1b[0m\n+  {$S13}\n+user: app\n"), '+user: app'],
+    'C3 doubly escaped ANSI' => [$j2("\x1b[33mpassword:\x1b[0m |\n  {$S13}\nuser: app\n"), 'user: app'],
+    'C4 array concat' => [$j1("'password' => 'abc' .\n    '{$S13}',\n'user' => 'app',\n"), "'user' => 'app'"],
+    'C4 variable concat' => [$j1("\$password = \$a .\n  '{$S13}';\n\$next = 1;\n"), '$next = 1'],
+    'C4 define concat' => [$j1("define('DB_PASSWORD', 'a'\n . '{$S13}');"), 'define('],
+    'C4 crlf tab concat' => [$j1("'password' => \$a\r\n\t. \"{$S13}\","), "'password'"],
+    'C4 escaped double-quoted terms' => [$j1("'token' => \"a\" . \"{$S13}\""), "'token'"],
+    'C5 value-first raw 15' => ["- value: |\n" . $filler15 . "    {$S13}\n  name: DB_PASSWORD\n", 'name: DB_PASSWORD'],
+    'C5 value-first json 15' => [$j1("- value: |\n" . $filler15 . "    {$S13}\n  name: DB_PASSWORD\n"), 'name: DB_PASSWORD'],
+    'C5 value-first raw 150' => ["- value: |\n" . $filler150 . "    {$S13}\n  name: DB_PASSWORD\n", 'name: DB_PASSWORD'],
+    'C5 value-first json 150' => [$j1("- value: |\n" . $filler150 . "    {$S13}\n  name: DB_PASSWORD\n"), 'name: DB_PASSWORD'],
+    'C6 echoed escaped string' => ["foo\necho 'password: |\\n  {$S13}\\nuser: app'", 'foo'],
+];
+foreach ($h13 as $label => [$in, $keep]) {
+    n12_redacted("H13 {$label}", $in, [$S13], $keep === null ? [] : [$keep]);
+    $once = HistoryText::redact($in);
+    assert_true(HistoryText::redact($once) === $once, "H13 {$label}: redact(redact(x)) equals redact(x)");
+}
+
+$ansiOk = $j1("\x1b[32mok\x1b[0m build passed");
+$ansiOut = (string) hredact($ansiOk);
+assert_true(str_contains($ansiOut, 'ok') && str_contains($ansiOut, 'build passed'), 'H13 C3 escaped ANSI around ordinary text keeps its words');
+
+foreach ([
+    'grep context non-secret YAML' => "f.yml-3-description: |\nf.yml-4-  some text\nf.yml-5-user: app\n",
+    'value-first body, name: username' => "- value: |\n" . $filler15 . "  name: username\n",
+    'prose with " . "' => 'Use a . b to join, then c . d here.',
+    'doubly encoded plain block scalar' => $j2("note: |\n  plain text\nuser: app\n"),
+] as $label => $in) {
+    n12_kept("H13 {$label}", $in, [$in]);
+}
+
+$unitTrim = static fn (string $encoded): string => substr($encoded, 1, -1);
+$h13t = [
+    'grep head repeated' => [n12_fill("f.yml-3-password: |\n"), 'password'],
+    'doubly escaped head repeated' => [n12_fill($unitTrim($j2("\npassword: |\n  x"))), 'password'],
+    'value-first heads with bodies repeated' => [n12_fill("- value: |\n    filler line\n"), 'filler'],
+    'escaped concat chain repeated' => [n12_fill("'password' => \$a .\\n  "), 'password'],
+    'escaped ANSI repeated' => [n12_fill('\u001b[33mok '), 'ok'],
+    'many escaped quotes, one escaped block last' => [str_repeat('\"a', 20000) . '\npassword: |\n  Zq7mW2xR8v\nuser: app', 'a'],
+    'three-level quotes, one doubly escaped block last' => [str_repeat('\\\\\"a', 12000) . '\\\\npassword: |\\\\n  Zq7mW2xR8v\\\\nuser: app', 'a'],
+    'value-first block with 8000 body lines' => ["  value: |\n" . str_repeat("    line\n", 8000) . "  name: DB_PASSWORD\n", 'value'],
+    'deep quoted heads' => [str_repeat('\"password: |\\\\n  x\"', 3000), 'password'],
+];
+foreach ($h13t as $label => [$timed, $word]) {
+    assert_true(strlen($timed) >= 58000, "H13 precondition: {$label} has at least 58000 characters");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null, "H13 {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H13 %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $res = json_decode($stdout, true);
+        assert_true(is_array($res) && ($res['wiped'] ?? true) === false, "H13 {$label} via {$via}: the result is not just [redacted]");
+        assert_true(is_array($res) && str_contains((string) ($res['text'] ?? ''), $word), "H13 {$label} via {$via}: '{$word}' survives in the first 400 characters");
+    }
+}
+
+
+foreach (['many escaped quotes, one escaped block last', 'three-level quotes, one doubly escaped block last'] as $label) {
+    $direct = (string) (HistoryText::clean($h13t[$label][0], HistoryText::TEXT_MAX_CHARS)['text'] ?? '');
+    assert_true(!str_contains($direct, 'Zq7mW2xR8v'), "H13 {$label}: the secret is gone from a direct clean() call");
+    assert_true(!str_contains((string) HistoryText::redact($h13t[$label][0]), 'Zq7mW2xR8v'), "H13 {$label}: the secret is gone from a direct redact() call");
+}
+$bodyOut = (string) HistoryText::redact($h13t['value-first block with 8000 body lines'][0]);
+assert_true(str_contains($bodyOut, 'name: DB_PASSWORD'), 'H13 value-first 8000-line body: name: DB_PASSWORD stays in redact() output');
+assert_true(!str_contains($bodyOut, "    line\n"), 'H13 value-first 8000-line body: the body lines are gone from redact() output');
+
+echo "H14: review regression shapes\n";
+$h14 = [];
+foreach (['newline' => '\\n', 'crlf' => '\\r\\n', 'tab' => '\\t'] as $spaceLabel => $space) {
+    $h14["arrow {$spaceLabel}"] = ["'password' =>{$space}  'a' . '{$S13}'; user: app", 'user: app'];
+    $h14["equals {$spaceLabel}"] = ["\$password ={$space}  'a' . '{$S13}'; user: app", 'user: app'];
+    $h14["argument {$spaceLabel}"] = ["define('DB_PASSWORD',{$space}  'a' . '{$S13}'); user: app", 'user: app'];
+}
+$long14 = str_repeat('a', 330);
+foreach (['name' => 'name: ordinary', 'value' => 'value: ordinary', 'quoted' => 'text "ordinary" here', 'literal backslash n' => 'text \\n literal'] as $label => $bodyLine) {
+    $raw = "- value: |\n    {$long14}\n    {$bodyLine}\n    {$S13}\n  name: DB_PASSWORD\n  user: app\n";
+    $h14["long body {$label} raw"] = [$raw, 'name: DB_PASSWORD'];
+    $h14["long body {$label} json"] = [$j1($raw), 'name: DB_PASSWORD'];
+}
+foreach ([2, 3] as $depth) {
+    $encode14 = static function (string $s) use ($depth): string {
+        for ($i = 0; $i < $depth; $i++) {
+            $s = (string) json_encode($s);
+        }
+        return $s;
+    };
+    $h14["quoted diff depth {$depth}"] = [$encode14("+\"password\": |\n+  {$S13}\n+user: app\n"), '+user: app'];
+    $h14["quoted indentation depth {$depth}"] = [$encode14("  \"password\": |\n    {$S13}\n  user: app\n"), 'user: app'];
+    $h14["unquoted diff depth {$depth}"] = [$encode14("+password: |\n+  {$S13}\n+user: app\n"), '+user: app'];
+    $h14["unquoted indentation depth {$depth}"] = [$encode14("  password: |\n    {$S13}\n  user: app\n"), 'user: app'];
+    $h14["tab depth {$depth}"] = [$encode14("password: |\t\n  {$S13}\nuser: app\n"), 'user: app'];
+    $h14["comment depth {$depth}"] = [$encode14("password: | # note\n  {$S13}\nuser: app\n"), 'user: app'];
+    $h14["tab and comment diff depth {$depth}"] = [$encode14("+password: |\t # note\n+  {$S13}\n+user: app\n"), '+user: app'];
+    $h14["tab and comment quoted indentation depth {$depth}"] = [$encode14("  \"password\": |\t # note\n    {$S13}\n  user: app\n"), 'user: app'];
+}
+$grep14 = "my app-2.yml:3:password: |\nmy app-2.yml-4-  {$S13}\nmy app-2.yml-5-user: app\n";
+$h14['grep spaced path raw'] = [$grep14, 'my app-2.yml-5-user: app'];
+$h14['grep spaced path json'] = [$j1($grep14), 'my app-2.yml-5-user: app'];
+foreach (["\n" => 'LF', "\r\n" => 'CRLF'] as $newline => $ending) {
+    foreach (['double comment' => '# "context', 'single comment' => "# 'context", 'double prose' => 'ordinary "context', 'single prose' => "ordinary 'context"] as $label => $prefix) {
+        $encoded = "{$prefix}{$newline}password: | # literal \\n more{$newline}  {$S13}{$newline}user: app{$newline}";
+        foreach (range(0, 3) as $depth) {
+            if ($depth > 0) {
+                $encoded = (string) json_encode($encoded);
+            }
+            $h14["unmatched prior quote {$label} {$ending} depth {$depth}"] = [$encoded, 'user: app'];
+        }
+    }
+}
+foreach (["\n" => 'LF', "\r\n" => 'CRLF'] as $newline => $ending) {
+    foreach ([
+        'same head quote' => "password: | # \"context \\n more{$newline}  {$S13}{$newline}user: app{$newline}",
+        'invalid escape' => "\"context\\q{$newline}password: | # literal \\n more{$newline}  {$S13}{$newline}user: app{$newline}",
+        'invalid unicode' => "\"context\\u12xz{$newline}password: | # literal \\n more{$newline}  {$S13}{$newline}user: app{$newline}",
+        'unescaped control' => "\"context\x01{$newline}password: | # literal \\n more{$newline}  {$S13}{$newline}user: app{$newline}",
+        'closed double quote' => "ordinary \"context\"{$newline}password: | # literal \\n more{$newline}  {$S13}{$newline}user: app{$newline}",
+        'closed single quote' => "ordinary 'context'{$newline}password: | # literal \\n more{$newline}  {$S13}{$newline}user: app{$newline}",
+    ] as $label => $raw) {
+        $encoded = $raw;
+        foreach (range(0, 3) as $depth) {
+            if ($depth > 0) {
+                $encoded = (string) json_encode($encoded);
+                assert_true(json_decode($encoded) !== null && json_last_error() === JSON_ERROR_NONE, "H14 {$label} {$ending} depth {$depth}: valid JSON wrapper");
+            }
+            $h14["boundary {$label} {$ending} depth {$depth}"] = [$encoded, 'user: app'];
+        }
+    }
+}
+$mapping14 = "password: | # café \"snow 雪\" \\n note\n  {$S13}\nuser: app\n";
+$encodedMapping14 = $mapping14;
+foreach (range(1, 3) as $depth) {
+    $encodedMapping14 = (string) json_encode($encodedMapping14);
+    assert_true(json_decode($encodedMapping14) !== null && json_last_error() === JSON_ERROR_NONE, "H14 mapping wrapper depth {$depth} is valid JSON");
+    $h14["boundary valid escaped quotes and unicode depth {$depth}"] = [$encodedMapping14, 'user: app'];
+}
+$surrogate14 = '"password: | # music \\ud834\\udd1e \\\\n note\\n  ' . $S13 . '\\nuser: app\\n"';
+assert_true(json_decode($surrogate14) !== null && json_last_error() === JSON_ERROR_NONE, 'H14 surrogate pair wrapper is valid JSON');
+$h14['boundary valid surrogate pair'] = [$surrogate14, 'user: app'];
+$sameLine14 = '"ordinary [redacted]| # \\\\n text" password: | # literal \\n more' . "\n  {$S13}\nuser: app\n";
+$h14['boundary valid interval then outside marker'] = [$sameLine14, 'user: app'];
+assert_true(str_contains((string) HistoryText::redact($sameLine14), 'ordinary [redacted]| # \\\\n text'), 'H14 boundary valid interval then outside marker: inside quoted text stays');
+$prefix14 = substr((string) json_encode("password: | # literal \\n more\n  {$S13}\nuser: app\nordinary "), 0, -1);
+foreach (['unfinished slash' => '\\', 'unfinished unicode' => '\\u12'] as $label => $tail) {
+    $h14["boundary EOF {$label}"] = [$prefix14 . $tail, 'user: app'];
+}
+foreach (['literal n' => '\\n', 'literal r' => '\\r'] as $label => $literal) {
+    foreach ([
+        'plain' => ["password: | # example {$literal} here\n  {$S13}\nuser: app\n", 'user: app'],
+        'quoted comment' => ["password: | # example \"ordinary {$literal} text\" here\n  {$S13}\nuser: app\n", 'user: app'],
+        'diff' => ["+password: | # example {$literal} here\n+  {$S13}\n+user: app\n", '+user: app'],
+        'quoted key' => ["  \"password\": | # example {$literal} here\n    {$S13}\n  user: app\n", 'user: app'],
+    ] as $shape => [$raw, $keep]) {
+        $h14["head comment {$label} {$shape} raw"] = [$raw, $keep];
+        $encoded = $raw;
+        foreach ([1, 2, 3] as $depth) {
+            $encoded = (string) json_encode($encoded);
+            $h14["head comment {$label} {$shape} depth {$depth}"] = [$encoded, $keep];
+        }
+    }
+}
+foreach (["\n" => 'LF', "\r\n" => 'CRLF'] as $newline => $ending) {
+    $raw = "password: | # café \\n note{$newline}  {$S13}{$newline}user: app{$newline}token: | # 雪 \\r note{$newline}  {$S2}{$newline}after: done{$newline}";
+    $encoded = $raw;
+    foreach (range(0, 3) as $depth) {
+        if ($depth > 0) {
+            $encoded = (string) json_encode($encoded, JSON_UNESCAPED_UNICODE);
+        }
+        n12_redacted("H14 multiple commented blocks {$ending} depth {$depth}", $encoded, [$S13, $S2], ['user: app', 'after: done']);
+        $inputOut = (string) (HistoryText::redact_input(['input' => $encoded])['input'] ?? '');
+        assert_true(!str_contains($inputOut, $S13) && !str_contains($inputOut, $S2), "H14 multiple commented blocks {$ending} depth {$depth}: redact_input removes secrets");
+        assert_true(str_contains($inputOut, 'user: app') && str_contains($inputOut, 'after: done'), "H14 multiple commented blocks {$ending} depth {$depth}: redact_input preserves siblings");
+        assert_equal($inputOut, HistoryText::redact_input(['input' => $inputOut])['input'], "H14 multiple commented blocks {$ending} depth {$depth}: redact_input is idempotent");
+    }
+}
+foreach ($h14 as $label => [$in, $keep]) {
+    n12_redacted("H14 {$label}", $in, [$S13], [$keep]);
+    $inputOut = (string) (HistoryText::redact_input(['input' => $in])['input'] ?? '');
+    assert_true(!str_contains($inputOut, $S13), "H14 {$label}: redact_input removes the secret");
+    assert_true(str_contains($inputOut, $keep), "H14 {$label}: redact_input preserves the sibling");
+    assert_equal($inputOut, HistoryText::redact_input(['input' => $inputOut])['input'], "H14 {$label}: redact_input is idempotent");
+}
+foreach ([
+    'long non-secret raw' => "- value: |\n    {$long14}\n    name: ordinary\n    value: ordinary\n  name: username\n  user: app\n",
+    'long non-secret json' => $j1("- value: |\n    {$long14}\n    name: ordinary\n    value: ordinary\n  name: username\n  user: app\n"),
+    'spaced grep non-secret' => "my app-2.yml:3:description: |\nmy app-2.yml-4-  ordinary\nmy app-2.yml-5-user: app\n",
+    'deep non-secret quoted block' => $j2("+\"description\": |\n+  ordinary\n+user: app\n"),
+    'ordinary concatenation' => "'description' =>\\n  'a' . 'ordinary'; user: app",
+] as $label => $in) {
+    n12_kept("H14 {$label}", $in, [$in]);
+    assert_equal($in, HistoryText::redact_input(['input' => $in])['input'], "H14 {$label}: redact_input preserves ordinary content");
+}
+foreach (['\\n', '\\r'] as $literal) {
+    $ordinary = "description: | # café {$literal} note\n  ordinary text\nuser: app\n";
+    foreach (range(0, 3) as $depth) {
+        if ($depth > 0) {
+            $ordinary = (string) json_encode($ordinary, JSON_UNESCAPED_UNICODE);
+        }
+        assert_equal($ordinary, HistoryText::redact($ordinary), "H14 non-secret head comment {$literal} depth {$depth}: redact preserves bytes");
+        assert_equal($ordinary, HistoryText::clean($ordinary, HistoryText::TEXT_MAX_CHARS)['text'], "H14 non-secret head comment {$literal} depth {$depth}: clean preserves bytes");
+        assert_equal($ordinary, HistoryText::redact_input(['input' => $ordinary])['input'], "H14 non-secret head comment {$literal} depth {$depth}: redact_input preserves bytes");
+    }
+}
+foreach (['# "context', "# 'context", 'ordinary "context', "ordinary 'context"] as $prefix) {
+    $ordinary = "{$prefix}\ndescription: | # literal \\n more\n  ordinary text\nuser: app\n";
+    foreach (range(0, 3) as $depth) {
+        if ($depth > 0) {
+            $ordinary = (string) json_encode($ordinary);
+        }
+        assert_equal($ordinary, HistoryText::redact($ordinary), "H14 unmatched prior quote non-secret depth {$depth}: redact preserves bytes");
+        assert_equal($ordinary, HistoryText::clean($ordinary, HistoryText::TEXT_MAX_CHARS)['text'], "H14 unmatched prior quote non-secret depth {$depth}: clean preserves bytes");
+        assert_equal($ordinary, HistoryText::redact_input(['input' => $ordinary])['input'], "H14 unmatched prior quote non-secret depth {$depth}: redact_input preserves bytes");
+    }
+}
+$longCommentRaw14 = "password: | # example \\n here\n  {$S13}\nuser: app\n" . str_repeat('ordinary filler ', 5000);
+$longCommentEncoded14 = (string) json_encode($longCommentRaw14);
+assert_true(strlen($longCommentEncoded14) > 58000, 'H14 long encoded comment input exceeds 58000 characters');
+foreach ([
+    'clean' => (string) (HistoryText::clean($longCommentEncoded14, HistoryText::TEXT_MAX_CHARS)['text'] ?? ''),
+    'redact_input' => (string) (HistoryText::redact_input(['input' => $longCommentEncoded14])['input'] ?? ''),
+    'redact' => (string) HistoryText::redact($longCommentEncoded14),
+] as $via => $out) {
+    assert_true(!str_contains($out, $S13), "H14 long encoded comment via {$via}: secret is gone");
+    assert_true(str_contains($out, 'user: app'), "H14 long encoded comment via {$via}: sibling survives");
+    assert_equal($out, HistoryText::redact($out), "H14 long encoded comment via {$via}: output is idempotent");
+}
+$unmatchedLong14 = (string) json_encode("# \"context\npassword: | # literal \\n more\n  {$S13}\nuser: app\n" . str_repeat('ordinary filler ', 5000));
+assert_true(strlen($unmatchedLong14) > 58000, 'H14 unmatched prior quote long encoded input exceeds 58000 characters');
+foreach ([
+    'clean' => (string) (HistoryText::clean($unmatchedLong14, HistoryText::TEXT_MAX_CHARS)['text'] ?? ''),
+    'redact_input' => (string) (HistoryText::redact_input(['input' => $unmatchedLong14])['input'] ?? ''),
+    'redact' => (string) HistoryText::redact($unmatchedLong14),
+] as $via => $out) {
+    assert_true(!str_contains($out, $S13), "H14 unmatched prior quote long encoded via {$via}: secret is gone");
+    assert_true(str_contains($out, 'user: app'), "H14 unmatched prior quote long encoded via {$via}: sibling survives");
+    assert_equal($out, HistoryText::redact($out), "H14 unmatched prior quote long encoded via {$via}: output is idempotent");
+}
+foreach ([
+    'long bodies with misleading fields' => [n12_fill("- value: |\n    name: ordinary\n    value: ordinary\n"), 'ordinary'],
+    'deep quoted diff heads' => [n12_fill(substr($j2("+\"password\": |\n+  x\n"), 1, -1)), 'password'],
+    'spaced grep heads' => [n12_fill("my app-2.yml:3:password: |\n"), 'password'],
+    'escaped separator' => [n12_fill("'password' =>\\n  'a' . "), 'password'],
+    'deep literal comment heads' => [n12_fill(substr((string) json_encode(json_encode(json_encode("password: | # \\n \\r note\n  x\nuser: app\n"))), 1, -1)), 'password'],
+] as $label => [$timed, $word]) {
+    assert_true(strlen($timed) >= 58000, "H14 {$label}: at least 58000 characters");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null && $secs < 2.0, sprintf('H14 %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $result = json_decode($stdout, true);
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), $word), "H14 {$label} via {$via}: useful content survives");
+    }
+}
+
+foreach (['EOF' => '[redacted]| # ', 'near miss' => '[redacted]| ? ', 'quoted' => '"[redacted]| # " '] as $shape => $unit) {
+    $previous = [];
+    foreach ([58000, 87000] as $size) {
+        $timed = 'ordinary ' . n12_fill($unit, $size - 9);
+        assert_true(strlen($timed) >= 58000, "H14 boundary {$shape} {$size}: input is at least 58000 bytes");
+        foreach ([
+            'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs, $stdout] = n12_child($timed, $call);
+            assert_true($secs !== null && $secs < 2.0, "H14 boundary {$shape} {$size} via {$via}: under 2 seconds");
+            $result = json_decode($stdout, true);
+            assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary'), "H14 boundary {$shape} {$size} via {$via}: useful text survives");
+            if (isset($previous[$via]) && $secs !== null) {
+                assert_true($secs < 4 * $previous[$via] + 0.25, "H14 boundary {$shape} via {$via}: bounded growth from 58000 to 87000 bytes");
+            }
+            $previous[$via] = $secs;
+        }
+    }
+}
+
+foreach (['|', '>'] as $indicator) {
+    foreach (['plain' => ' comment', 'slash run' => ' \\\\', 'escaped r and slash run' => ' \\r\\\\'] as $ending => $tail) {
+        $raw = "ordinary useful [redacted]{$indicator}#{$tail}";
+        foreach (['clean', 'redact_input'] as $via) {
+            try {
+                $out = $via === 'clean'
+                    ? (string) (HistoryText::clean($raw, HistoryText::TEXT_MAX_CHARS)['text'] ?? '')
+                    : (string) (HistoryText::redact_input(['input' => $raw])['input'] ?? '');
+                assert_true(str_contains($out, 'ordinary useful'), "H14 compact marker {$indicator} {$ending} via {$via}: ordinary text survives");
+                assert_equal($out, HistoryText::redact($out), "H14 compact marker {$indicator} {$ending} via {$via}: output is idempotent");
+            } catch (Throwable $e) {
+                assert_true(false, "H14 compact marker {$indicator} {$ending} via {$via}: returns without an exception");
+            }
+        }
+    }
+    foreach (['EOF' => "[redacted]{$indicator}# ", 'near miss' => "[redacted]{$indicator}? "] as $shape => $unit) {
+        $previous = [];
+        foreach ([58000, 87000] as $size) {
+            $timed = 'ordinary useful ' . n12_fill($unit, $size - 16);
+            assert_true(strlen($timed) >= 58000, "H14 compact marker {$indicator} {$shape} {$size}: input is at least 58000 bytes");
+            foreach ([
+                'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+                'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+            ] as $via => $call) {
+                [$secs, $stdout] = n12_child($timed, $call);
+                assert_true($secs !== null, "H14 compact marker {$indicator} {$shape} {$size} via {$via}: returns without an exception");
+                assert_true($secs !== null && $secs < 2.0, "H14 compact marker {$indicator} {$shape} {$size} via {$via}: under 2 seconds");
+                $result = json_decode($stdout, true);
+                assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H14 compact marker {$indicator} {$shape} {$size} via {$via}: useful text survives");
+                if (isset($previous[$via]) && $secs !== null) {
+                    assert_true($secs < 4 * $previous[$via] + 0.25, "H14 compact marker {$indicator} {$shape} via {$via}: bounded growth");
+                }
+                $previous[$via] = $secs;
+            }
+        }
+    }
+}
+
+echo "H15: unattributed block heads\n";
+// Intent: a marked head whose trailing `# comment` sits in an escaped fragment that is not a valid
+// double-quoted JSON string must still lose its body (the secret), keep the sibling `user: app`, and be
+// idempotent through redact(), clean() and redact_input(). The same shapes under `description` stay
+// byte for byte. R1 (head inside a quoted YAML string on its own line) is an accepted limit and is not tested.
+$esc15 = static fn (string $s): string => substr((string) json_encode($s), 1, -1);
+$bs15 = chr(92);
+$lit15 = $bs15 . 'n';
+$litR15 = $bs15 . 'r';
+$comments15 = [
+    'P1 P2 P4b P8 P17 literal n' => 'see ' . $lit15 . ' docs',
+    'P18 escaped quote' => 'it"s',
+    'P20 two literal n' => 'a ' . $lit15 . ' b ' . $lit15 . ' c',
+    'P15 literal r' => 'a ' . $litR15 . ' b',
+    'R2 literal r before break' => 'ends ' . $litR15,
+    'R3 path escapes' => 'C:' . $bs15 . 'new' . $bs15 . 'a' . $bs15 . 'b' . $bs15 . 'c' . $bs15 . 'd' . $bs15 . 'e' . $bs15 . 'f' . $bs15 . 'g',
+    'R3 20 non-break escapes after early literal n' => 'early ' . $lit15 . ' ' . str_repeat('"' . "\t" . $bs15, 7),
+];
+$wrappers15 = [
+    'P1 py-repr' => static fn (string $raw): string => "'" . $esc15($raw) . "'",
+    'P2 unquoted' => static fn (string $raw): string => 'out: ' . $esc15($raw),
+    'P4b json broken by backslash-quote' => static fn (string $raw): string => '"x ' . $bs15 . "' y " . $esc15($raw) . '"',
+    'P8 depth 2 unquoted' => static fn (string $raw): string => $esc15($esc15($raw)),
+    'P17 depth 2 py-repr' => static fn (string $raw): string => "'" . $esc15($esc15($raw)) . "'",
+];
+$keys15 = ['plain' => ['', '  ', ''], 'indented' => ['  ', '    ', '  '], 'list item' => ['- ', '    ', '  ']];
+$build15 = static function (string $key, string $head, string $nl, string $ind, string $comment, string $body) use ($keys15): string {
+    [$pre, $bodyPad, $sibPad] = $keys15[$head];
+    return "{$pre}{$key}: {$ind} # {$comment}{$nl}{$bodyPad}{$body}{$nl}{$sibPad}user: app{$nl}";
+};
+$h15 = [];
+$h15ok = [];
+$h15keep = [];
+foreach ($comments15 as $cLabel => $comment) {
+    $isMulti = $cLabel === 'P1 P2 P4b P8 P17 literal n';
+    foreach (['LF' => "\n", 'CRLF' => "\r\n"] as $nlLabel => $nl) {
+        foreach (['|' => '|', '>' => '>'] as $ind) {
+            foreach (array_keys($keys15) as $head) {
+                $rawSecret = $build15('password', $head, $nl, $ind, $comment, $S13);
+                $rawOrdinary = $build15('description', $head, $nl, $ind, $comment, 'ordinary text');
+                foreach ($wrappers15 as $wLabel => $wrap) {
+                    if (!$isMulti && !in_array($wLabel, ['P2 unquoted', 'P1 py-repr'], true)) {
+                        continue;
+                    }
+                    $name = "{$cLabel} / {$wLabel} / {$nlLabel} / {$ind} / {$head}";
+                    $h15[$name] = $wrap($rawSecret);
+                    $h15ok[$name] = $wrap($rawOrdinary);
+                    // An indented or list-item head sits after the wrapper's prefix on its physical line, so the
+                    // sibling's indentation no longer says whether it belongs to the block: only a column-0 head keeps it.
+                    $h15keep[$name] = $head === 'plain' ? ['user: app'] : [];
+                }
+            }
+        }
+    }
+}
+// R3 plain and P15/P18/P20 also as direct, unwrapped depth-2 escaped text
+foreach (['P18 escaped quote', 'P20 two literal n', 'R2 literal r before break', 'R3 path escapes'] as $cLabel) {
+    $raw = $build15('password', 'plain', "\n", '|', $comments15[$cLabel], $S13);
+    $h15["{$cLabel} / depth 2 / LF / | / plain"] = $esc15($esc15($raw));
+    $h15ok["{$cLabel} / depth 2 / LF / | / plain"] = $esc15($esc15($build15('description', 'plain', "\n", '|', $comments15[$cLabel], 'ordinary text')));
+    $h15keep["{$cLabel} / depth 2 / LF / | / plain"] = ['user: app'];
+}
+// R2 variant: a literal \r in the comment right before an escaped CRLF break
+foreach (['unquoted' => 'out: ', 'py-repr' => "'"] as $wLabel => $pre) {
+    foreach (['|', '>'] as $ind) {
+        foreach (['password' => [&$h15, $S13], 'description' => [&$h15ok, 'ordinary text']] as $key => [&$bucket, $bodyText]) {
+            $raw = "{$key}: {$ind} # ends {$litR15}\r\n  {$bodyText}\r\nuser: app\r\n";
+            $bucket["R2 literal r before escaped CRLF / {$wLabel} / {$ind}"] = $pre . $esc15($raw) . ($pre === "'" ? "'" : '');
+            $h15keep["R2 literal r before escaped CRLF / {$wLabel} / {$ind}"] = ['user: app'];
+        }
+        unset($bucket);
+    }
+}
+assert_true(count($h15) === count($h15ok) && count($h15) > 100, 'H15 precondition: the case matrix is built');
+foreach ($h15 as $label => $in) {
+    n12_redacted("H15 {$label}", $in, [$S13], $h15keep[$label]);
+    $inputOut = (string) (HistoryText::redact_input(['input' => $in])['input'] ?? '');
+    assert_true(!str_contains($inputOut, $S13), "H15 {$label}: redact_input removes the secret");
+    foreach ($h15keep[$label] as $keep15) {
+        assert_true(str_contains($inputOut, $keep15), "H15 {$label}: redact_input preserves the sibling");
+    }
+    assert_equal($inputOut, HistoryText::redact_input(['input' => $inputOut])['input'], "H15 {$label}: redact_input is idempotent");
+}
+foreach ($h15ok as $label => $in) {
+    assert_equal($in, HistoryText::redact($in), "H15 non-secret {$label}: redact preserves bytes");
+    assert_equal($in, HistoryText::clean($in, HistoryText::TEXT_MAX_CHARS)['text'], "H15 non-secret {$label}: clean preserves bytes");
+    assert_equal($in, HistoryText::redact_input(['input' => $in])['input'], "H15 non-secret {$label}: redact_input preserves bytes");
+}
+
+// Timing: at least 58000 bytes, each under 2 s, useful text kept.
+$bs300 = str_repeat($bs15, 300);
+foreach ([
+    'a many unquoted heads, literal n, one physical line' => 'password: | # see ' . $bs15 . $lit15 . ' docs ',
+    'a many unquoted heads, literal n and escaped break, one physical line' => 'out: password: | # see ' . $bs15 . $lit15 . ' docs' . $lit15 . '  x' . $lit15 . 'user: app' . $lit15,
+    'b comments with 300 backslash runs then n' => 'password: | # ' . $bs300 . 'n x ',
+    'b comments with 300 backslash runs then x' => 'password: | # ' . $bs300 . 'x ',
+    'b 300 backslash runs then an escaped break' => 'password: | # ' . $bs300 . 'n x' . $lit15 . '  y' . $lit15,
+    'c many non-break escapes, single n-run between heads' => 'password: | # ' . str_repeat($bs15 . '"' . $bs15 . 't', 40) . $lit15 . ' ',
+    'c many path escapes, single n-run between heads' => 'password: | # C:' . str_repeat($bs15 . $bs15 . 'a', 40) . $lit15 . ' ',
+    'd one head then no line break before EOF' => 'password: | # ' . str_repeat('word ' . $bs15 . '" ', 400),
+    'd heads with no line break before EOF' => 'password: | # x ' . $bs15 . $lit15 . ' y ',
+] as $label => $unit) {
+    $timed = 'ordinary useful ' . ($label[0] === 'd' && str_starts_with($label, 'd one') ? $unit . n12_fill($unit, 58000 - 16 - strlen($unit)) : n12_fill($unit, 58000 - 16));
+    assert_true(strlen($timed) >= 58000, "H15 timing {$label}: input is at least 58000 bytes");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null, "H15 timing {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H15 timing %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $result = json_decode($stdout, true);
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H15 timing {$label} via {$via}: useful text survives");
+    }
+}
+
+echo "H16: block-head comment with many literal escaped line breaks\n";
+// Intent: a `password: | # comment` head inside an escaped fragment the JSON string reader cannot place may
+// carry any number of literal escaped breaks (one escape level above the real break) in its comment. The
+// real break ends the comment even when 8 or more literal breaks precede it, so the secret body is
+// removed and the `user: app` sibling stays; unfinished runs fail closed (more removed, never a leak).
+// The same text under a non-secret key stays byte for byte. Fewer than 8 literal breaks keep working as before.
+$lit16 = $bs15 . 'n';
+$litCR16 = $bs15 . 'r' . $bs15 . 'n';
+$wrap16 = [
+    'unquoted' => static fn (string $s): string => 'out: ' . $s,
+    'py-repr' => static fn (string $s): string => "'" . $s . "'",
+    'broken string' => static fn (string $s): string => '"x ' . $bs15 . 'q ' . $s . '"',
+];
+// $comment16 builds a comment from K literal breaks; $nl is the real break; $depth is how often the text is JSON-escaped.
+$raw16 = static function (string $key, string $ind, string $comment, string $nl, string $body): string {
+    return "{$key}: {$ind} # {$comment}{$nl}  {$body}{$nl}user: app{$nl}";
+};
+$escN16 = static function (string $s, int $depth) use ($esc15): string {
+    for ($i = 0; $i < $depth; $i++) {
+        $s = $esc15($s);
+    }
+    return $s;
+};
+// Precondition: the generic builder reproduces the Contract's literal reproducer for K = 9.
+$repro16 = "out: password: | # " . str_repeat("\\\\n ", 9) . "\\n  Zq7mW2xR8v\\nuser: app\\n";
+assert_equal($repro16, 'out: ' . $escN16($raw16('password', '|', str_repeat($lit16 . ' ', 9), "\n", $S13), 1), 'H16 precondition: the builder equals the Contract reproducer (K=9, depth 1)');
+assert_true(substr_count($repro16, "\\\\n") === 9 && substr_count($repro16, 'Zq7mW2xR8v') === 1, 'H16 precondition: the reproducer has 9 literal breaks and the secret');
+
+$h16 = [];
+$h16ok = [];
+$add16 = static function (string $name, string $secretIn, string $okIn) use (&$h16, &$h16ok): void {
+    $h16[$name] = $secretIn;
+    $h16ok[$name] = $okIn;
+};
+// 1. Depth 1: K literal breaks, every wrapper, both indicators, LF and CRLF.
+foreach ([1, 3, 7, 8, 9, 12, 40, 200] as $k16) {
+    foreach ($wrap16 as $wl => $w) {
+        foreach (['|', '>'] as $ind) {
+            foreach (['LF' => ["\n", $lit16], 'CRLF' => ["\r\n", $litCR16]] as $nll => [$nl, $litBreak]) {
+                if ($ind === '>' && !in_array($k16, [8, 9, 12, 40], true)) {
+                    continue;
+                }
+                $comment = str_repeat($litBreak . ' ', $k16);
+                $add16("K={$k16} / {$wl} / {$nll} / {$ind} / depth 1",
+                    $w($escN16($raw16('password', $ind, $comment, $nl, $S13), 1)),
+                    $w($escN16($raw16('description', $ind, $comment, $nl, 'ordinary text'), 1)));
+            }
+        }
+    }
+}
+// 2. Depths 2 and 3: the real break is \\n, \\\\n; the literal break is one escape level above it.
+foreach ([2, 3] as $depth16) {
+    foreach ([8, 9, 12] as $k16) {
+        foreach ($wrap16 as $wl => $w) {
+            foreach (['|', '>'] as $ind) {
+                foreach (['LF' => ["\n", $lit16], 'CRLF' => ["\r\n", $litCR16]] as $nll => [$nl, $litBreak]) {
+                    $comment = str_repeat($litBreak . ' ', $k16);
+                    $add16("K={$k16} / {$wl} / {$nll} / {$ind} / depth {$depth16}",
+                        $w($escN16($raw16('password', $ind, $comment, $nl, $S13), $depth16)),
+                        $w($escN16($raw16('description', $ind, $comment, $nl, 'ordinary text'), $depth16)));
+                }
+            }
+        }
+    }
+}
+// 3. A literal \r mixed into the comment, with and without spaces between the breaks.
+foreach ([8, 9, 12, 40] as $k16) {
+    foreach ($wrap16 as $wl => $w) {
+        foreach (['LF' => ["\n", $lit16], 'CRLF' => ["\r\n", $litCR16]] as $nll => [$nl, $litBreak]) {
+            foreach (['literal r mix' => str_repeat($bs15 . 'r ' . $litBreak . ' ', $k16), 'literal r then breaks' => $bs15 . 'r ' . str_repeat($litBreak, $k16), 'no spaces' => str_repeat($litBreak, $k16)] as $mixLabel => $comment) {
+                $add16("K={$k16} / {$wl} / {$nll} / | / {$mixLabel}",
+                    $w($escN16($raw16('password', '|', $comment, $nl, $S13), 1)),
+                    $w($escN16($raw16('description', '|', $comment, $nl, 'ordinary text'), 1)));
+            }
+        }
+    }
+}
+// 4. Eight or more non-break escapes, alone and mixed with 9 literal breaks.
+foreach ($wrap16 as $wl => $w) {
+    foreach (['|', '>'] as $ind) {
+        foreach ([
+            'non-break escapes only' => str_repeat($bs15 . '"' . ' ' . $bs15 . 't ', 10),
+            'non-break escapes with 9 breaks' => str_repeat($bs15 . '" ' . $bs15 . 't ' . $lit16 . ' ', 9),
+            'non-break escapes then 9 breaks' => str_repeat($bs15 . '"' . $bs15 . 't', 8) . str_repeat(' ' . $lit16, 9),
+        ] as $escLabel => $comment) {
+            $add16("{$escLabel} / {$wl} / LF / {$ind} / depth 1",
+                $w($escN16($raw16('password', $ind, $comment, "\n", $S13), 1)),
+                $w($escN16($raw16('description', $ind, $comment, "\n", 'ordinary text'), 1)));
+        }
+    }
+}
+// The Contract's literal reproducer family in plain PHP strings.
+foreach ([7, 8, 9, 12, 40, 200] as $k16) {
+    $secretIn = "out: password: | # " . str_repeat("\\\\n ", $k16) . "\\n  Zq7mW2xR8v\\nuser: app\\n";
+    $add16("reproducer K={$k16} literal text", $secretIn, str_replace('password', 'description', str_replace('Zq7mW2xR8v', 'ordinary text', $secretIn)));
+    $add16("reproducer K={$k16} literal text, single-quoted", "'" . $secretIn . "'", "'" . str_replace('password', 'description', str_replace('Zq7mW2xR8v', 'ordinary text', $secretIn)) . "'");
+    $add16("reproducer K={$k16} literal text, >", str_replace('| #', '> #', $secretIn), str_replace('password: | #', 'description: > #', str_replace('Zq7mW2xR8v', 'ordinary text', $secretIn)));
+}
+assert_true(count($h16) === count($h16ok) && count($h16) > 200, 'H16 precondition: the case matrix is built (' . count($h16) . ' cases)');
+foreach ($h16 as $label => $in) {
+    assert_true(str_contains($in, $S13), "H16 {$label}: precondition: the input holds the secret");
+    n12_redacted("H16 {$label}", $in, [$S13], ['user: app']);
+    $inputOut = (string) (HistoryText::redact_input(['input' => $in])['input'] ?? '');
+    assert_true(!str_contains($inputOut, $S13), "H16 {$label}: redact_input removes the secret");
+    assert_true(str_contains($inputOut, 'user: app'), "H16 {$label}: redact_input preserves the sibling");
+    assert_equal($inputOut, HistoryText::redact_input(['input' => $inputOut])['input'], "H16 {$label}: redact_input is idempotent");
+}
+foreach ($h16ok as $label => $in) {
+    assert_equal($in, HistoryText::redact($in), "H16 non-secret {$label}: redact preserves bytes");
+    assert_equal($in, HistoryText::clean($in, HistoryText::TEXT_MAX_CHARS)['text'], "H16 non-secret {$label}: clean preserves bytes");
+    assert_equal($in, HistoryText::redact_input(['input' => $in])['input'], "H16 non-secret {$label}: redact_input preserves bytes");
+}
+
+/** Like n12_child(), but hands the payload over on stdin so it may exceed the argument-size limit (doubled inputs). */
+function h16_child(string $payload, string $code): array
+{
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . '; use HostAgent\\History\\HistoryText; '
+        . '$x = stream_get_contents(STDIN); ' . $code . ' echo json_encode(["wiped" => $t === "[redacted]", "text" => mb_substr((string) $t, 0, 400)]);';
+    $t = hrtime(true);
+    $proc = proc_open(['timeout', '-k', '1', '20', 'php', '-r', $script], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return [null, ''];
+    }
+    fwrite($pipes[0], $payload);
+    fclose($pipes[0]);
+    $stdout = (string) stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    $exit = proc_close($proc);
+    $secs = (hrtime(true) - $t) / 1e9;
+
+    return [$exit === 0 ? $secs : null, $stdout];
+}
+
+// Timing: at least 58000 bytes, each under 2 s, useful prefix text kept (not reduced to the marker).
+$eq9 = str_repeat($bs15 . $lit16 . ' ', 9);
+$real16 = $lit16 . '  x' . $lit16 . 'user: app' . $lit16;
+$h16timing = [
+    'a many heads, 9 equal literal breaks, no shorter break before EOF' => n12_fill('password: | # ' . $eq9, 58000 - 16),
+    'a many unquoted heads, 9 equal literal breaks, no shorter break' => n12_fill('out: password: | # ' . $eq9, 58000 - 16),
+    'b one head, 20000 equal literal breaks, then the real break' => 'out: password: | # ' . str_repeat($bs15 . $lit16 . ' ', 20000) . $real16,
+    'b one head, 20000 equal literal breaks, no real break' => 'out: password: | # ' . str_repeat($bs15 . $lit16 . ' ', 20000),
+    'c heads each with 9 literal breaks and a real break' => n12_fill('password: | # ' . $eq9 . $real16, 58000 - 16),
+    'c unquoted heads each with 9 literal breaks and a real break' => n12_fill('out: password: | # ' . $eq9 . $real16, 58000 - 16),
+];
+foreach ($h16timing as $label => $body) {
+    $timed = 'ordinary useful ' . $body;
+    assert_true(strlen($timed) >= 58000, "H16 timing {$label}: input is at least 58000 bytes");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = n12_child($timed, $call);
+        assert_true($secs !== null, "H16 timing {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H16 timing %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $result = json_decode($stdout, true);
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H16 timing {$label} via {$via}: useful text survives");
+    }
+}
+// Growth under 4x when the (a) input doubles.
+foreach (['a many heads, 9 equal literal breaks, no shorter break before EOF' => 'password: | # ', 'a many unquoted heads, 9 equal literal breaks, no shorter break' => 'out: password: | # '] as $label => $head) {
+    $previous = [];
+    foreach ([58000, 116000] as $size) {
+        $timed = 'ordinary useful ' . n12_fill($head . $eq9, $size - 16);
+        foreach ([
+            'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs, $stdout] = h16_child($timed, $call);
+            assert_true($secs !== null && $secs < 2.0, "H16 growth {$label} {$size} via {$via}: under 2 seconds");
+            $result = json_decode($stdout, true);
+            assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H16 growth {$label} {$size} via {$via}: useful text survives");
+            if (isset($previous[$via]) && $secs !== null) {
+                assert_true($secs < 4 * $previous[$via] + 0.25, "H16 growth {$label} via {$via}: bounded growth when the input doubles");
+            }
+            $previous[$via] = $secs;
+        }
+    }
+}
+
+echo "H17: block-head comment ends at the first break with the shortest backslash run\n";
+// Intent: in an escaped fragment the JSON string reader cannot place, the comment of `password: | # ...` ends at the
+// FIRST line break having the SHORTEST run of backslashes among all escaped breaks up to the end of the physical
+// line. (A) A plain comment (no literal escapes) followed by body and many sibling lines must lose only the secret
+// body: everything after the block stays, also with 5 and 1500 heads on one physical line. (B) A comment whose
+// first break run is longer than the later literal breaks (one escape level above the real break) must not leak:
+// the real, shortest-run break ends it, whatever the number of literal breaks. The same texts under `description`
+// stay byte for byte. Timing covers one physical line of 58000+ bytes through clean() and redact_input().
+$a17 = static function (string $key, string $ind, string $nl, string $body): string {
+    return "{$key}: {$ind} # note{$nl}  {$body}{$nl}user: app{$nl}" . str_repeat("k: v{$nl}", 10) . "tail: end{$nl}";
+};
+// Precondition: the generic builder reproduces the Contract's (A) reproducer.
+$reproA17 = "out: " . substr((string) json_encode("password: | # note\n  Zq7mW2xR8v\nuser: app\n" . str_repeat("k: v\n", 10) . "tail: end\n"), 1, -1);
+assert_equal($reproA17, 'out: ' . $escN16($a17('password', '|', "\n", $S13), 1), 'H17 precondition: the (A) builder equals the Contract reproducer');
+$expectA17 = "out: password: [redacted]\\nuser: app\\n" . str_repeat("k: v\\n", 10) . "tail: end\\n";
+assert_equal($expectA17, HistoryText::redact($reproA17), 'H17 A reproducer: redact() removes only the secret body and keeps every sibling');
+
+$h17 = [];
+$h17ok = [];
+$h17keep = [];
+$add17 = static function (string $name, string $secretIn, string $okIn, array $keep) use (&$h17, &$h17ok, &$h17keep): void {
+    $h17[$name] = $secretIn;
+    $h17ok[$name] = $okIn;
+    $h17keep[$name] = $keep;
+};
+// (A) plain comment, ten siblings after the block: every wrapper, indicator, line ending and depth 1 and 2.
+foreach ($wrap16 as $wl => $w) {
+    foreach (['|', '>'] as $ind) {
+        foreach (['LF' => "\n", 'CRLF' => "\r\n"] as $nll => $nl) {
+            foreach ([1, 2] as $depth17) {
+                $add17("A plain comment / {$wl} / {$nll} / {$ind} / depth {$depth17}",
+                    $w($escN16($a17('password', $ind, $nl, $S13), $depth17)),
+                    $w($escN16($a17('description', $ind, $nl, 'ordinary text'), $depth17)),
+                    ['user: app', 'tail: end']);
+            }
+        }
+    }
+}
+// (A) many heads on one physical line, literal backslash-n text.
+foreach ([5, 40, 1500] as $n17) {
+    $unit17 = "password: | # x\\n  Zq7mW2xR8v\\nuser: app\\n";
+    $add17("A {$n17} repeated heads / unquoted", 'out: ' . str_repeat($unit17, $n17), 'out: ' . str_repeat("description: | # x\\n  ordinary text\\nuser: app\\n", $n17), ['user: app']);
+}
+// (B) Contract reproducers in plain PHP strings: a 4-backslash first break, K 2-backslash literals, the real 1-backslash break.
+$b17 = static fn (int $k, string $key = 'password', string $body = 'Zq7mW2xR8v'): string => "out: {$key}: | # a\\\\\\\\n " . str_repeat("\\\\n ", $k) . "\\n  {$body}\\nuser: app\\n";
+$reproB17 = "out: password: | # a\\\\\\\\n " . str_repeat("\\\\n ", 7) . "\\n  Zq7mW2xR8v\\nuser: app\\n";
+assert_equal($reproB17, $b17(7), 'H17 precondition: the (B) helper equals the Contract reproducer');
+assert_true(substr_count($reproB17, $bs15 . $bs15 . $bs15 . $bs15 . 'n') === 1 && substr_count($reproB17, $bs15 . $bs15 . 'n') === 8 && substr_count($reproB17, 'Zq7mW2xR8v') === 1, 'H17 precondition: the reproducer has a 4-run break, 7 two-run literal breaks (plus the 4-run counted once more) and the secret');
+foreach ([7, 8, 20] as $k17) {
+    $add17("B reproducer K={$k17} literal text", $b17($k17), $b17($k17, 'description', 'ordinary text'), ['user: app']);
+    $add17("B reproducer K={$k17} literal text, single-quoted", "'" . $b17($k17) . "'", "'" . $b17($k17, 'description', 'ordinary text') . "'", ['user: app']);
+    $add17("B reproducer K={$k17} literal text, >", str_replace('| #', '> #', $b17($k17)), str_replace('| #', '> #', $b17($k17, 'description', 'ordinary text')), ['user: app']);
+}
+// (B) generated: raw first break is \\n (escapes to a 4-run), later literals are \n (2-run), the real break is the 1-run.
+$bRaw17 = static function (string $key, string $ind, int $k, string $nl, string $body, string $firstComment = 'a'): string {
+    $cr = $nl === "\r\n";
+    $first = $cr ? $GLOBALS['bs15'] . $GLOBALS['bs15'] . 'r' . $GLOBALS['bs15'] . $GLOBALS['bs15'] . 'n' : $GLOBALS['bs15'] . $GLOBALS['bs15'] . 'n';
+    $lit = $cr ? $GLOBALS['bs15'] . 'r' . $GLOBALS['bs15'] . 'n' : $GLOBALS['bs15'] . 'n';
+    return "{$key}: {$ind} # {$firstComment}{$first} " . str_repeat($lit . ' ', $k) . "{$nl}  {$body}{$nl}user: app{$nl}";
+};
+assert_equal($reproB17, 'out: ' . $escN16($bRaw17('password', '|', 7, "\n", $S13), 1), 'H17 precondition: the generated (B) builder equals the Contract reproducer at depth 1');
+foreach ([7, 8, 20] as $k17) {
+    foreach ($wrap16 as $wl => $w) {
+        foreach (['|', '>'] as $ind) {
+            foreach (['LF' => "\n", 'CRLF' => "\r\n"] as $nll => $nl) {
+                foreach ([1, 2, 3] as $depth17) {
+                    if ($depth17 === 3 && ($k17 === 20 || $ind === '>')) {
+                        continue;
+                    }
+                    $add17("B longer first run K={$k17} / {$wl} / {$nll} / {$ind} / depth {$depth17}",
+                        $w($escN16($bRaw17('password', $ind, $k17, $nl, $S13), $depth17)),
+                        $w($escN16($bRaw17('description', $ind, $k17, $nl, 'ordinary text'), $depth17)),
+                        ['user: app']);
+                }
+            }
+        }
+    }
+}
+// (B) a Windows path as the first escape (4-run before n and x), then 7, 8 or 20 literal breaks, then the real break.
+foreach ([7, 8, 20] as $k17) {
+    foreach ($wrap16 as $wl => $w) {
+        foreach ([1, 2] as $depth17) {
+            $mk = static fn (string $key, string $body): string => "{$key}: | # C:" . $GLOBALS['bs15'] . $GLOBALS['bs15'] . 'new' . $GLOBALS['bs15'] . $GLOBALS['bs15'] . 'x ' . str_repeat($GLOBALS['bs15'] . 'n ', $k17) . "\n  {$body}\nuser: app\n";
+            $add17("B windows path first escape K={$k17} / {$wl} / depth {$depth17}",
+                $w($escN16($mk('password', $S13), $depth17)),
+                $w($escN16($mk('description', 'ordinary text'), $depth17)),
+                []);
+        }
+    }
+    $pathSrc = "out: password: | # C:\\\\\\\\new\\\\\\\\x " . str_repeat("\\\\n ", $k17) . "\\n  Zq7mW2xR8v\\nuser: app\\n";
+    $add17("B windows path first escape K={$k17} literal text", $pathSrc, str_replace('password', 'description', str_replace('Zq7mW2xR8v', 'ordinary text', $pathSrc)), []);
+}
+assert_true(count($h17) === count($h17ok) && count($h17) > 120, 'H17 precondition: the case matrix is built (' . count($h17) . ' cases)');
+foreach ($h17 as $label => $in) {
+    assert_true(str_contains($in, $S13), "H17 {$label}: precondition: the input holds the secret");
+    $viaRedact = HistoryText::redact($in);
+    $viaClean = (string) (HistoryText::clean($in, 50000)['text'] ?? '');
+    $viaInput = (string) (HistoryText::redact_input(['input' => $in])['input'] ?? '');
+    foreach (['redact' => $viaRedact, 'clean' => $viaClean, 'redact_input' => $viaInput] as $via => $out) {
+        assert_true(!str_contains($out, $S13), "H17 {$label}: {$via} removes the secret");
+        assert_true(str_contains($out, '[redacted]'), "H17 {$label}: {$via} leaves a marker");
+        foreach ($h17keep[$label] as $keep17) {
+            assert_true(str_contains($out, $keep17), "H17 {$label}: {$via} keeps '{$keep17}'");
+        }
+        if (str_starts_with($label, 'A plain comment')) {
+            assert_equal(10, substr_count($out, 'k: v'), "H17 {$label}: {$via} keeps all ten sibling lines");
+        }
+    }
+    assert_equal($viaRedact, HistoryText::redact($viaRedact), "H17 {$label}: redact is idempotent");
+    assert_equal($viaInput, HistoryText::redact_input(['input' => $viaInput])['input'], "H17 {$label}: redact_input is idempotent");
+}
+foreach ([5, 40, 1500] as $n17) {
+    $in = $h17["A {$n17} repeated heads / unquoted"];
+    foreach (['redact' => HistoryText::redact($in), 'redact_input' => (string) HistoryText::redact_input(['input' => $in])['input'], 'clean' => (string) HistoryText::clean($in, 50000)['text']] as $via => $out) {
+        if ($via === 'clean' && $n17 === 1500) {
+            assert_true(strlen($out) > 40000 && $out !== '[redacted]', "H17 A {$n17} repeated heads via {$via}: output is not wiped");
+            continue;
+        }
+        assert_equal($n17, substr_count($out, 'user: app'), "H17 A {$n17} repeated heads via {$via}: every sibling stays");
+        assert_equal($n17, substr_count($out, 'password: [redacted]'), "H17 A {$n17} repeated heads via {$via}: every head keeps its marker");
+        if ($n17 === 1500) {
+            assert_true(strlen($out) > 40000, "H17 A {$n17} repeated heads via {$via}: output stays above 40000 bytes");
+        }
+    }
+}
+foreach ($h17ok as $label => $in) {
+    assert_equal($in, HistoryText::redact($in), "H17 non-secret {$label}: redact preserves bytes");
+    if (strlen($in) <= 50000) {
+        assert_equal($in, HistoryText::clean($in, 50000)['text'], "H17 non-secret {$label}: clean preserves bytes");
+    }
+    if (strlen($in) <= 50000) {
+        assert_equal($in, HistoryText::redact_input(['input' => $in])['input'], "H17 non-secret {$label}: redact_input preserves bytes");
+    }
+}
+
+/** Like h16_child(), but reports counts so a timing case can check leak and preserved siblings. */
+function h17_child(string $payload, string $code): array
+{
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . '; use HostAgent\\History\\HistoryText; '
+        . '$x = stream_get_contents(STDIN); ' . $code
+        . ' echo json_encode(["wiped" => $t === "[redacted]", "text" => mb_substr((string) $t, 0, 400), "leak" => str_contains((string) $t, "Zq7mW2xR8v"), "sib" => substr_count((string) $t, "user: app"), "heads" => substr_count((string) $t, "password: [redacted]")]);';
+    $t = hrtime(true);
+    $proc = proc_open(['timeout', '-k', '1', '20', 'php', '-r', $script], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return [null, ''];
+    }
+    fwrite($pipes[0], $payload);
+    fclose($pipes[0]);
+    $stdout = (string) stream_get_contents($pipes[1]);
+    stream_get_contents($pipes[2]);
+    $exit = proc_close($proc);
+    $secs = (hrtime(true) - $t) / 1e9;
+
+    return [$exit === 0 ? $secs : null, $stdout];
+}
+
+// Whole units only, so that every head in the input is complete and countable.
+$fullUnits17 = static fn (string $prefix, string $unit, int $size): array => [$prefix . str_repeat($unit, intdiv($size - strlen($prefix), strlen($unit)) + 1), intdiv($size - strlen($prefix), strlen($unit)) + 1];
+$unitA17 = "password: | # plain note\\n  Zq7mW2xR8v\\nuser: app\\n";
+$unitB17 = "password: | # a\\\\\\\\n " . str_repeat("\\\\n ", 7) . "\\n  Zq7mW2xR8v\\nuser: app\\n";
+[$timedA17, $headsA17] = $fullUnits17('ordinary useful out: ', $unitA17, 58000);
+[$timedB17, $headsB17] = $fullUnits17('ordinary useful out: ', $unitB17, 58000);
+[$timedBu17] = $fullUnits17('ordinary useful ', $unitB17, 58000);
+$timing17 = [
+    'a many heads, plain comment and real break, one physical line' => [$timedA17, $headsA17],
+    'b many heads, longer first run, 7 literal breaks, real break, unquoted' => [$timedB17, null],
+    'b many heads, longer first run, 7 literal breaks, real break, no prefix' => [$timedBu17, null],
+    'c one head, 4-run first break, 20000 literal breaks, real break' => ['ordinary useful out: password: | # a\\\\\\\\n ' . str_repeat("\\\\n ", 20000) . "\\n  Zq7mW2xR8v\\nuser: app\\n", 1],
+];
+foreach ($timing17 as $label => [$timed, $heads17]) {
+    assert_true(strlen($timed) >= 58000, "H17 timing {$label}: input is at least 58000 bytes");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = h17_child($timed, $call);
+        assert_true($secs !== null, "H17 timing {$label} via {$via}: finished without error inside the 20 s cap");
+        assert_true($secs !== null && $secs < 2.0, sprintf('H17 timing %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20' : sprintf('%.3f', $secs)));
+        $result = json_decode($stdout, true);
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H17 timing {$label} via {$via}: useful text survives");
+        assert_true(is_array($result) && ($result['leak'] ?? true) === false, "H17 timing {$label} via {$via}: no secret in the output");
+        if ($heads17 !== null && str_starts_with($label, 'a ') && $via === 'redact_input') {
+            assert_equal($heads17, $result['sib'] ?? -1, "H17 timing {$label} via {$via}: every sibling stays (one per head)");
+        }
+    }
+}
+// Growth under 4x (plus 0.25 s) when the (a) input doubles.
+$previous17 = [];
+foreach ([58000, 116000] as $size17) {
+    [$timed] = $fullUnits17('ordinary useful out: ', $unitA17, $size17);
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = h16_child($timed, $call);
+        assert_true($secs !== null && $secs < 2.0, "H17 growth a many heads, plain comment {$size17} via {$via}: under 2 seconds");
+        $result = json_decode($stdout, true);
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H17 growth a many heads, plain comment {$size17} via {$via}: useful text survives");
+        if (isset($previous17[$via]) && $secs !== null) {
+            assert_true($secs < 4 * $previous17[$via] + 0.25, "H17 growth a many heads, plain comment via {$via}: bounded growth when the input doubles");
+        }
+        $previous17[$via] = $secs;
+    }
 }
 
 test_exit();
