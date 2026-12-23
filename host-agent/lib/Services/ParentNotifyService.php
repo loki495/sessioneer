@@ -170,7 +170,7 @@ class ParentNotifyService
             }
             $reported[$kind] = true;
             $busy = $status === 'working' || $status === 'blocked';
-            if ($kind === 'blocked' && $status === 'blocked' || $kind === 'turn_end' && !$busy) {
+            if ($kind === 'blocked' && $status === 'blocked' || ($kind === 'turn_end' || $kind === 'done') && !$busy) {
                 $due[] = [$kind, $report['detail'], $report['reported_at']];
             } elseif ($kind === 'blocked' && !$busy) {
                 ParentNotifyStore::delete_report($child, $kind, $report['reported_at']);
@@ -348,6 +348,7 @@ class ParentNotifyService
             'blocked' => "{$child} is blocked on a prompt" . ($detail !== '' ? ": {$detail}" : ''),
             'turn_end' => "{$child} ended its turn: " . ($detail !== '' ? $detail : 'no status line'),
             'stopped' => "{$child} stopped: {$detail}",
+            'done' => "{$child} reports done: {$detail}",
             default => "{$child} rotated to {$detail}",
         };
     }

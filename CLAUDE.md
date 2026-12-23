@@ -312,6 +312,12 @@ Docker-spawned, makes that impossible by construction — not by convention.
    independently of the push gate, to send automatic parent notices
    (docs/cli.md, "Automatic notices to the parent"); `PARENT_NOTIFY_ENABLED=0`
    turns it off.
+   The same tick runs `ArchiveLifecycle::tick()` (`HostAgent\Lifecycle`): it archives
+   sessions that ran `sessioneer --finish` with no tracked launcher once idle, and
+   works through `lifecycle_stall_checks` (queued by `SidecarStore` when a session
+   with a task is killed, reaped or gone), marking a plan with no next owner
+   (`NextOwnerGate`) stalled in `plan_stalls` for the attention page
+   (docs/cli.md, "Archive lifecycle"); `ARCHIVE_LIFECYCLE_ENABLED=0` turns it off.
    After the Inbox annotation, the parent-notice pass and the cutoff-wake pass, and before the Web Push gate, the tick
    runs the end-state webhook pass
    (`WebhookService::tick()`, docs/webhook.md) whether or not Web Push is configured: off unless

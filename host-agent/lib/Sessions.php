@@ -870,6 +870,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'launch_reap':
             return LaunchService::reap($request);
 
+        case 'lifecycle_finish':
+            return \HostAgent\Lifecycle\ArchiveLifecycle::finish($request);
+
         case 'launch_dropped':
             return \HostAgent\Launch\DroppedService::list($request);
 

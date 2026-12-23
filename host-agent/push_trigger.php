@@ -49,6 +49,7 @@ require __DIR__ . '/lib/Sessions.php';
 
 use HostAgent\Services\Config;
 use HostAgent\Services\InboxService;
+use HostAgent\Lifecycle\ArchiveLifecycle;
 use HostAgent\Services\ParentNotifyService;
 use HostAgent\Services\PushDeliveryService;
 use HostAgent\Services\QuotaService;
@@ -111,6 +112,16 @@ if (!$listingOk) {
         CutoffWake::tick($sessions, CutoffWake::live());
     } catch (\Throwable $e) {
         $crashed('cutoff wake', $e);
+    }
+}
+
+// Independent of push: archives the sessions that finished (`sessioneer --finish`) once idle, and marks an open plan
+// stalled when an archived session leaves it with no next owner. It reads sidecars and Dibs, not the listing.
+if (ArchiveLifecycle::enabled()) {
+    try {
+        ArchiveLifecycle::tick();
+    } catch (\Throwable $e) {
+        $crashed('archive lifecycle', $e);
     }
 }
 

@@ -26,6 +26,9 @@ use HostAgent\SessionFlow\AutoWake;
  */
 class SidecarStore
 {
+    /** Archive reasons after which the session's plan is checked for a next owner (not a runtime switch or a failed spawn). */
+    private const STALL_CHECK_REASONS = ['killed', 'reaped (idle)', 'session gone'];
+
     private static function db(): \PDO
     {
         $pdo = SqliteDb::connect(Config::sessions_sqlite_path(), SqliteDb::sessions_schema());
@@ -61,6 +64,7 @@ class SidecarStore
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'launcher', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'launcher_id', 'TEXT');
         SqliteDb::add_column_if_missing($pdo, 'sidecars', 'no_task_reason', 'TEXT');
+        SqliteDb::add_column_if_missing($pdo, 'sidecars', 'finish_requested_at', 'INTEGER');
         $pdo->exec('CREATE TABLE IF NOT EXISTS launch_ancestry (agent TEXT NOT NULL, conversation_id TEXT NOT NULL, parent TEXT NOT NULL, PRIMARY KEY (agent, conversation_id))');
 
         return $pdo;
@@ -79,11 +83,11 @@ class SidecarStore
     }
 
     /**
-     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, rotation_closed_at?:?int, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, launcher:?string, launcher_id:?string, no_task_reason:?string, starred:bool, pinned:bool}|null
+     * @return array{workdir:?string, spawned_at:?int, agent_session_id?:?string, spawned_by_app?:bool, agent?:?string, runtime?:?string, title?:?string, profile?:?string, no_tools?:bool, effort?:?string, model?:?string, allowed_tools?:?string, disallowed_tools?:?string, rotated_from?:?string, rotated_to?:?string, rotation_closed_at?:?int, spawned_by?:array{agent:string, profile:?string, agent_session_id:string, name:string}|null, waiting_on?:list<array{name:string, since:int}>, tags:list<string>, task_id:?int, launcher:?string, launcher_id:?string, no_task_reason:?string, finish_requested_at:?int, starred:bool, pinned:bool}|null
      */
     public static function read_sidecar(string $sessionName): ?array
     {
-        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, rotation_closed_at, spawned_by, waiting_on, tags, model, starred, pinned, task_id, launcher, launcher_id, no_task_reason FROM sidecars WHERE session_name = ?');
+        $stmt = self::db()->prepare('SELECT workdir, spawned_at, agent_session_id, spawned_by_app, agent, runtime, title, profile, no_tools, effort, allowed_tools, disallowed_tools, rotated_from, rotated_to, rotation_closed_at, spawned_by, waiting_on, tags, model, starred, pinned, task_id, launcher, launcher_id, no_task_reason, finish_requested_at FROM sidecars WHERE session_name = ?');
         $stmt->execute([$sessionName]);
         $row = $stmt->fetch(\PDO::FETCH_ASSOC);
 
@@ -139,6 +143,7 @@ class SidecarStore
                 'launcher' => $row['launcher'],
                 'launcher_id' => $row['launcher_id'],
                 'no_task_reason' => $row['no_task_reason'],
+                'finish_requested_at' => $row['finish_requested_at'] !== null ? (int)$row['finish_requested_at'] : null,
                 'starred' => $row['starred'] !== null,
                 // Its own column, like starred: a pinned session is left alone by every
                 // automatic reaper (the 12h idle cleanup and the rotation reaper).
@@ -263,6 +268,35 @@ class SidecarStore
         $stmt = self::db()->prepare('UPDATE sidecars SET no_task_reason = ? WHERE session_name = ?');
         $stmt->execute([$reason, $sessionName]);
         self::mirror_to_ledger($sessionName);
+    }
+
+    /**
+     * Asks the archive lifecycle tick to archive the session once it is idle; null withdraws the request.
+     * Its own column, so a sidecar rewrite keeps it.
+     */
+    public static function set_finish_requested(string $sessionName, ?int $at): void
+    {
+        self::db()->prepare('UPDATE sidecars SET finish_requested_at = ? WHERE session_name = ?')->execute([$at, $sessionName]);
+    }
+
+    /** @return list<array{session_name: string, finish_requested_at: int}> oldest request first */
+    public static function list_finish_requested(): array
+    {
+        $rows = self::db()->query('SELECT session_name, finish_requested_at FROM sidecars WHERE finish_requested_at IS NOT NULL ORDER BY finish_requested_at, session_name')->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(static fn (array $r): array => ['session_name' => (string)$r['session_name'], 'finish_requested_at' => (int)$r['finish_requested_at']], $rows);
+    }
+
+    /** @return list<array{name: string, task_id: ?int, conversation_id: ?string}> every tracked session, by name */
+    public static function task_bindings(): array
+    {
+        $rows = self::db()->query('SELECT session_name, task_id, agent_session_id FROM sidecars ORDER BY session_name')->fetchAll(\PDO::FETCH_ASSOC);
+
+        return array_map(static fn (array $r): array => [
+            'name' => (string)$r['session_name'],
+            'task_id' => $r['task_id'] !== null ? (int)$r['task_id'] : null,
+            'conversation_id' => is_string($r['agent_session_id']) && $r['agent_session_id'] !== '' ? $r['agent_session_id'] : null,
+        ], $rows);
     }
 
     /** @return array<string, int|null> */
@@ -627,6 +661,7 @@ class SidecarStore
 
     private static function archive_in_ledger(string $sessionName, string $reason): void
     {
+        $identity = null;
         try {
             $identity = self::mirror_row($sessionName, null);
             if ($identity !== null) {
@@ -634,6 +669,32 @@ class SidecarStore
             }
         } catch (\Throwable $e) {
             self::report_ledger_failure($e);
+        }
+        if ($identity !== null && in_array($reason, self::STALL_CHECK_REASONS, true)) {
+            self::queue_stall_check($sessionName, $identity, $reason);
+        }
+    }
+
+    /**
+     * An archived session may have been the last owner of an open plan: the archive lifecycle tick checks the plan
+     * for a next owner and marks it stalled when there is none. A failure here never fails the archive.
+     *
+     * @param array{agent:string, conversation_id:string} $identity
+     */
+    private static function queue_stall_check(string $sessionName, array $identity, string $reason): void
+    {
+        try {
+            $taskId = self::read_sidecar($sessionName)['task_id'] ?? null;
+            $row = $taskId === null ? LaunchLedgerStore::read($identity['agent'], $identity['conversation_id']) : null;
+            $taskId ??= is_int($row['task_id'] ?? null) && $row['task_id'] > 0 ? $row['task_id'] : LaunchLedgerStore::newest_task_event_id($identity['agent'], $identity['conversation_id']);
+            if ($taskId !== null && $taskId > 0) {
+                LifecycleStallCheckStore::queue($identity['agent'], $identity['conversation_id'], $sessionName, $taskId, $reason);
+            }
+        } catch (\Throwable $e) {
+            error_log('Sessioneer could not queue the plan owner check: ' . $e->getMessage());
+            if (Config::debug()) {
+                throw $e;
+            }
         }
     }
 
