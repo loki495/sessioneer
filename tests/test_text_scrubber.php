@@ -3,25 +3,25 @@
 declare(strict_types=1);
 
 /**
- * HostAgent\Services\TextScrubber::scrub(string $text, int $max): string, the
- * redaction QuickPromptService used privately, now shared with the end-state webhook. Written before the implementation,
- * from the Contract only. Intent notes per group:
+ * HostAgent\Services\TextScrubber::scrub(string $text, int $max): string, the redaction shared by QuickPromptService and
+ * the end-state webhook. Intent notes per group:
  *  - each redaction rule removes its secret (a filesystem path, `token=...` style pairs, an email, a 24+ character token)
- *    without asserting the placeholder wording, which the Contract does not fix;
+ *    without asserting the placeholder wording;
  *  - control characters and ANSI escapes are neutralised, whitespace collapses, the result is trimmed;
  *  - the cut: never longer than $max characters, multibyte text is not split, invalid UTF-8 gives '';
  *  - env-style keys (`DB_PASSWORD=`, `GITHUB_TOKEN:`), `password is <value>` and AWS access key ids are redacted, while
  *    `tokens used 500` and `secretary` are not;
- *  - URL userinfo (`https://user:pass@host`) is redacted; a key name containing a keyword anywhere (`accessToken=`,
- *    `clientSecret:`, `PGPASSWORD=`, `myApiKey=`) loses its value, as do `api key: x` and `api_key is x`; the spaced
- *    `api key` needs `=` or `:` (`api key is x` and `Invalid API key` are kept); a plural token is not a key
- *    (`input_tokens: 1234`, `maxOutputTokens: 8192`); without `=` or `:` a keyword inside a word is left alone
- *    (`tokens used 500`);
- *  - 200 KB inputs (`a` repeated, `token` repeated) scrub in under a second;
+ *  - URL userinfo is redacted, including passwords containing `@` or `/`; a key name containing a keyword anywhere
+ *    (`accessToken=`, `tokenString=`, `authTokens=`, `clientSecret:`, `PGPASSWORD=`, `myApiKey=`) loses its value, as do
+ *    `api key: x` and `api_key is x`; the spaced `api key` needs `=` or `:` (`api key is x` and `Invalid API key` are kept);
+ *  - a value is redacted behind an auth scheme (`authToken: Basic ...`), in escaped JSON (`{\"password\": ...}`), after
+ *    an arrow (`'password' => '...'`, `$cfg['api_key'] => "..."`), and a non-token key loses a numeric value;
+ *  - a token count is not a key (`input_tokens: 1234`, `maxOutputTokens: 8192`); without `=` or `:` a keyword inside a
+ *    word is left alone (`tokens used 500`);
+ *  - 200 KB inputs, including adversarial repeats (`a://a`, `token=`, `\"`, `=> `), scrub in under a second;
  *  - harmless text passes through unchanged;
- *  - QuickPromptService still scrubs to 240 (it keeps its own private method or delegates; existing tests do not cover it,
- *    so one reflection check lives here).
- * Assumption where the Contract is silent: a cut text may end with an ellipsis, so only the length bound is asserted.
+ *  - QuickPromptService still scrubs to 240 (one reflection check lives here).
+ * Assumption: a cut text may end with an ellipsis, so only the length bound is asserted.
  */
 
 require __DIR__ . '/lib/session_state.php';
@@ -79,6 +79,17 @@ inbox_group('userinfo, compound key names and spaced keys', static function (): 
         'camelCase quoted value' => ["cfg myApiKey='a b' set", 'a b'],
         'spaced api key colon' => ['the api key: abc123 failed', 'abc123'],
         'underscored api_key is' => ['the api_key is abc123 failed', 'abc123'],
+        'url password with @ (whole)' => ['fetch https://user:p@ss/word@host/x failed', 'p@ss'],
+        'url password with / (tail)' => ['fetch https://user:p@ss/word@host/x failed', 'ss/word'],
+        'redis empty user, @ in password' => ['connect redis://:a@b@cache:6379 failed', 'a@b'],
+        'escaped json password' => ['sent {\"password\": \"hunter2\"} rejected', 'hunter2'],
+        'arrow password' => ["cfg 'password' => 'hunter2' set", 'hunter2'],
+        'arrow indexed api_key' => ['cfg $cfg[\'api_key\'] => "abc123" set', 'abc123'],
+        'auth scheme after authToken' => ['sent authToken: Basic dXNlcjpwYXNz rejected', 'dXNlcjpwYXNz'],
+        'auth scheme after proxyAuthorization' => ['sent proxyAuthorization: Basic dXNlcjpwYXNz rejected', 'dXNlcjpwYXNz'],
+        'tokenString key' => ['sent tokenString=abc123 again', 'abc123'],
+        'authTokens key' => ['sent authTokens=abc123 again', 'abc123'],
+        'numeric password' => ['login password: 1234 rejected', '1234'],
     ];
 
     foreach ($cases as $label => [$input, $secret]) {
@@ -99,7 +110,17 @@ inbox_group('text that only resembles a secret key is kept', static function ():
 });
 
 inbox_group('large input stays fast', static function (): void {
-    foreach (['a' => str_repeat('a', 200 * 1024), 'token' => str_repeat('token', 40 * 1024)] as $label => $input) {
+    $inputs = [
+        'a' => str_repeat('a', 200 * 1024),
+        'token' => str_repeat('token', 40 * 1024),
+        'a://a' => str_repeat('a://a', 40 * 1024),
+        'a://a:' => str_repeat('a://a:', 35 * 1024),
+        'token=' => str_repeat('token=', 35 * 1024),
+        'escaped quote' => str_repeat('\\"', 100 * 1024),
+        'arrow' => str_repeat('=> ', 70 * 1024),
+    ];
+
+    foreach ($inputs as $label => $input) {
         $start = microtime(true);
         $out = TextScrubber::scrub($input, 300);
         $elapsed = microtime(true) - $start;
