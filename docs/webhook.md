@@ -79,7 +79,7 @@ X-Sessioneer-Signature: sha256=<hex>
 | `occurred_at` | Unix seconds when the tick saw the transition. |
 | `session`, `agent`, `conversation_id` | The session name, its agent and its conversation id (`null` before it has one). |
 | `task_id`, `launcher` | From the launch ledger: the Dibs task the session is bound to, and who launched it (`kind` such as `cli`, `session`, `dashboard` or `rotation`, and its `id`; docs/state.md, `launcher`). Each is `null` without a ledger row; `launcher` is then `{"kind": null, "id": null}`. |
-| `status_line` | A scrubbed line of at most 300 characters, or `null`: the prompt's reason for `blocked`, the final status line for `finished` and for a question with no reason, the error for `errored`. Scrubbing removes control characters, a value after a word such as `token`, `secret`, `password` or `bearer` (also inside names like `DB_PASSWORD`), paths, email addresses, AWS access key ids and any run of 24 or more token characters. |
+| `status_line` | A scrubbed line of at most 300 characters, or `null`: the prompt's reason for `blocked`, the final status line for `finished` and for a question with no reason, the error for `errored`. Scrubbing removes control characters, credentials in a URL, a value after a word such as `token`, `secret`, `password`, `api_key` or `bearer` (also `api key`, and names like `DB_PASSWORD`, `accessToken` or `PGPASSWORD`, when `=` or `:` follows; token counts such as `max_tokens` are kept), authorization headers, paths, email addresses, AWS access key ids and any run of 24 or more token characters. |
 
 The working directory, transcript path, account, model, title, tags and prompt
 text are never sent.
