@@ -296,3 +296,8 @@ test_push_trigger_webhook.php 12
 test_cli_no_task.php 4
 test_launch_no_task_guardrail.php 6
 test_ui_new_session_task.php 3
+test_project_status_plans.php 2
+test_attention_service.php 3
+test_attention_continue.php 2
+test_ui_attention.php 6
+test_ui_attention_browser.php 14
