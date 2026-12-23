@@ -43,6 +43,9 @@ class ProjectStatusService
 
     private ProjectSessionJoin $join;
 
+    /** @var array<int, array<string, mixed>|null> */
+    private array $planReads = [];
+
     /**
      * @param (callable(): ?list<array{area: int, group: int, title: string}>)|null $groups every Dibs group that exists, null for "cannot say"
      * @param (callable(int): ?array<string, mixed>)|null $showPlan a todo:agent:show payload; null or a throw means unavailable. Unset reads
@@ -257,6 +260,7 @@ class ProjectStatusService
     /** @return array<string, mixed> */
     private function build(): array
     {
+        $this->planReads = [];
         $groups = $this->list_groups();
         $map = ProjectMap::load($groups);
 
@@ -339,7 +343,7 @@ class ProjectStatusService
             'key' => $target['key'], 'label' => $target['label'], 'area' => $target['area'], 'group' => $target['group'], 'mapped' => $project !== null,
             'degraded' => false, 'message' => null,
             'counts' => ['done' => null, 'in_progress' => null, 'planned' => null, 'bugs' => null, 'requests' => null],
-            'plan' => null, 'next_up' => null, 'inflight' => [], 'bugs' => [], 'requests' => [], 'repos' => $repos,
+            'plan' => null, 'plans' => [], 'next_up' => null, 'inflight' => [], 'bugs' => [], 'requests' => [], 'repos' => $repos,
         ];
         $tasks = [];
         $failure = null;
@@ -368,6 +372,7 @@ class ProjectStatusService
             $card['requests'] = $classified['requests'];
             $card['inflight'] = $this->inflight($tasks);
             [$card['plan'], $card['next_up']] = $this->plan($tasks, $notes);
+            $card['plans'] = $this->plans($tasks);
         }
 
         $card['degraded'] = $notes !== [];
@@ -436,7 +441,7 @@ class ProjectStatusService
         }
 
         try {
-            $show = $this->showPlan !== null ? ($this->showPlan)($plan['id']) : $this->plan_from_dibs($plan['id']);
+            $show = $this->read_plan($plan['id']);
         } catch (\Throwable $e) {
             $this->degrade($e, 'the plan could not be read');
             $show = null;
@@ -465,6 +470,50 @@ class ProjectStatusService
         $result = DibsReader::plan($planId);
 
         return $result['ok'] === true ? $result['plan'] : null;
+    }
+
+    /** @return array<string, mixed>|null */
+    private function read_plan(int $id): ?array
+    {
+        if (!array_key_exists($id, $this->planReads)) {
+            $this->planReads[$id] = null;
+            if ($this->showPlan !== null || trim(Config::sessioneer_config('SESSIONEER_PROJECTS_SHOW_CMD', '')) !== '') {
+                $this->planReads[$id] = $this->showPlan !== null ? ($this->showPlan)($id) : $this->plan_from_dibs($id);
+            }
+        }
+
+        return $this->planReads[$id];
+    }
+
+    /** @param list<array<string, mixed>> $tasks
+     * @return list<array<string, mixed>>
+     */
+    private function plans(array $tasks): array
+    {
+        $entries = [];
+        $byId = array_column($tasks, null, 'id');
+        foreach (ProjectClassifier::open_plans($tasks) as $plan) {
+            try {
+                $show = $this->read_plan($plan['id']);
+            } catch (\Throwable $e) {
+                $this->degrade($e, 'the plan could not be read');
+                $show = null;
+            }
+            $entry = ['plan_id' => $plan['id'], 'title' => $plan['title'], 'read' => $show !== null,
+                'total' => null, 'open' => null, 'closed' => null, 'next_up' => null, 'next_line' => null,
+                'step_ids' => array_column(array_filter($tasks, static fn (array $t): bool => ($t['parent'] ?? null) === $plan['id']), 'id')];
+            if ($show !== null) {
+                $progress = ProjectClassifier::plan_progress($show, $byId);
+                foreach (['total', 'open', 'closed', 'next_up'] as $key) {
+                    $entry[$key] = $progress[$key];
+                }
+                $entry['next_line'] = ProjectClassifier::next_line($show);
+                $entry['step_ids'] = array_column($show['children'] ?? [], 'id');
+            }
+            $entries[] = $entry;
+        }
+
+        return $entries;
     }
 
     /**

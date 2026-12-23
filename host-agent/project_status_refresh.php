@@ -23,6 +23,8 @@ if ($lock === null) {
 try {
     $page = (new ProjectStatusService())->refresh();
 
+    (new \HostAgent\Attention\AttentionService(['projects' => static fn (): array => $page]))->refresh();
+
     if ($page['ok'] !== true) {
         error_log('project_status_refresh: ' . (string)($page['message'] ?? 'refresh failed'));
     }

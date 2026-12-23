@@ -8,7 +8,7 @@ Conversations live in each agent's own transcript files. Sessioneer itself keeps
 | --- | --- | --- | --- |
 | `sessions.sqlite` | `$SIDECAR_DIR/sessions.sqlite` (`SESSIONS_SQLITE_FILE` overrides; `SIDECAR_DIR` defaults to `/run/user/<uid>/sessioneer-sessions`) | tmpfs, cleared on reboot (the tracked processes died with the reboot anyway) | `sidecars`, `session_status`, `pending_tools`, `session_state`, `session_offers`, `quota_snapshots`, `parent_notify_state`, `parent_notify_reports`, `parent_notify_held`, `parent_notify_sends`, `push_alerts`, `push_alert_attempts`, `push_alert_seed`, `webhook_state`, `webhook_outbox`, `webhook_seed` |
 | `push.sqlite` | `host-agent/state/push.sqlite` (`PUSH_SQLITE_FILE` overrides) | persistent (a phone's push subscription must survive a reboot) | `push_subscriptions`, `push_session_state`, `push_quota_state`, `global_state`, `canned_messages`, `canned_seed` |
-| `ledger.sqlite` | `host-agent/state/ledger.sqlite` (`LEDGER_SQLITE_FILE` overrides) | persistent, rows never deleted | `launch_ledger`, `ledger_events`, `ledger_results` |
+| `ledger.sqlite` | `host-agent/state/ledger.sqlite` (`LEDGER_SQLITE_FILE` overrides) | persistent; conversation rows never deleted | `launch_ledger`, `ledger_events`, `ledger_results`, `plan_stalls` |
 | `history.sqlite` | `host-agent/state/history.sqlite` (`HISTORY_SQLITE_FILE` overrides) | persistent, created owner-only (0600); retention may prune it, never the ledger | `history_entries`, `history_cursors`, `history_fts` |
 
 Saved messages and their one-time preset seed marker live in the persistent push database, so edits and deletions survive reboot.
@@ -56,7 +56,7 @@ The `waiting_items` field of `session_state` holds the lines of the final reply'
 **`quota_snapshots`** - account-wide quota history keyed by account and provider capture time, with only session and weekly percentages and reset times stored. Accounts and profiles have independent histories. Recording a snapshot prunes captures older than 24 hours; the tmpfs database clears on reboot.
 
 
-**`project_status_cache`** - one row per key (`cache_key`, `value_json`, `fetched_at`): the assembled Project status page (`ProjectStatusCacheStore`), served for `PROJECT_STATUS_CACHE_TTL_SECONDS` and then refreshed in the background ([socket](socket.md#project-status-actions)).
+**`project_status_cache`** - one row per key (`cache_key`, `value_json`, `fetched_at`): the assembled Project status page and the Attention page (key `attention`, `ProjectStatusCacheStore`), served for `PROJECT_STATUS_CACHE_TTL_SECONDS` and then refreshed in the background ([socket](socket.md#attention-actions)). Attention's badge reads only this cache; invalidation keeps the last value and marks it stale.
 
 The four `parent_notify_*` tables belong to automatic parent notices ([Peer messaging](cli.md#automatic-notices-to-the-parent)); `ParentNotifyStore::db()` creates them.
 
@@ -89,6 +89,8 @@ The three `webhook_*` tables belong to the end-state webhook pass (`WebhookStore
 - `global_state` - a key/JSON store for single-blob state: `quota_live_state` (the default Claude account) and `quota_live_state:<profile>` (each extra Claude account), `antigravity_quota_live_state`, `away` (the current away: `since`, `until`, `note` and a `snapshot` of every listed session's name, conversation id and Inbox bucket at the start; absent while not away), `away_last` (the newest finished away: the same fields plus `back_at`; replaced by the next one), `push_check_status`, `push_quota_check_status`, `headless_sessions_sync`, `codex_headless_sessions_sync`, `opencode_models`, `claude_models_seen` (the newest raw model id read per Claude family, which labels the model dropdown), and `tui_layout_mismatch`.
 
 ## `ledger.sqlite`
+
+**`plan_stalls`** - one optional mark per Dibs plan: `plan_id` (primary key), `reason`, `marked_by` and `marked_at` (unix seconds). `PlanStallStore::mark()` upserts a positive id and a trimmed reason capped at 500 characters; `clear()` removes a mark, and `all()` lists newest marks first. Attention uses the mark as a stalled plan's reason. A mark does not override a live owner or a finished plan. The table is separate from conversation retention and remains available to archive lifecycle checks.
 
 **`launch_ledger`** - one row per agent and conversation id: session name, workdir, runtime, model, effort, Claude profile, Dibs task id, the no-task reason, launcher and launcher id, parent session (JSON), title, tags (JSON list), the previous conversation id, transcript path, `first_seen_at`, `last_seen_at`, and `archived_at` with `end_reason` once the conversation ends. `force_archive_reason` and `force_archived_at` record why and when it was archived over the archive guard (`--force-archive REASON` or the dashboard's confirm; docs/cli.md, "Archive guard"); they are set only by `LaunchLedgerStore::set_force_archive_reason()` after a successful forced kill, never by an upsert or a sidecar mirror, and stay null otherwise.
 

@@ -595,7 +595,13 @@ pending prompt and waiting-on sessions at read time. See docs/cli.md,
   `tests/test_session_effort_context_browser.php` and
   `tests/test_opencode_question_page_browser.php` passing. The Project status page (`/project-status`: `UiController::projectStatus()`,
   `src/partials/ui/project-*.php`, `public/js/ui-project-status.js`, `public/css/ui-project-status.css`; docs/ui.md, "Project status page")
-  has `tests/test_ui_project_status.php` and `tests/test_ui_project_status_browser.php`.
+  has `tests/test_ui_project_status.php` and `tests/test_ui_project_status_browser.php`. The Attention page
+  (`/attention`, `/attention-count`; `UiController::attention()`/`attentionCount()`,
+  `UiView::attention_page()`, `src/partials/ui/attention*.php`, `public/js/ui-attention*.js`)
+  joins actionable plans and loose ends, with projects under Show all and an Attention badge
+  on every non-embedded page. Continue posts `attention_continue` through `/action` and needs
+  the host's `SESSIONEER_STEP_CMD`. See docs/ui.md, "Attention page";
+  tests are `test_ui_attention.php` and `test_ui_attention_browser.php`.
 - **`public/js/*.js` is plain ES5** (`var`, `function`, no `const`/`let`,
   arrow functions, `Set`, or template literals) — no transpiler in this
   project, and mobile Safari compatibility has repeatedly been the reason

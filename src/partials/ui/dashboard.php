@@ -1,4 +1,4 @@
-<?php $this->layout('ui/layout', ['title' => 'Sessioneer']) ?>
+<?php $this->layout('ui/layout', ['title' => 'Sessioneer', 'attentionLink' => false]) ?>
 <?php /* Inside the wide layout's iframe (a session page sent the pane to /, after archive or kill) the dashboard must not nest: ask the shell to close the pane. The server cannot tell: the service worker's fetch hides Sec-Fetch-Dest. */ ?>
 <script>if (window.parent !== window) { try { window.parent.postMessage({ sessioneer: 'close' }, window.location.origin); } catch (e) {} }</script>
 <div id="ui-app" data-csrf="<?= $this->e($csrfToken) ?>" data-interactive-limit="<?= (int)$inboxConfig['interactive_limit'] ?>" data-summary-enabled="<?= $inboxConfig['summary_enabled'] ? 1 : 0 ?>"<?= $inboxConfig['task_url_template'] !== null ? ' data-task-url="' . $this->e($inboxConfig['task_url_template']) . '"' : '' ?> data-counts="<?= $this->e(json_encode($counts)) ?>">
@@ -159,6 +159,7 @@
 <?php endif ?>
 
 <nav class="ui-tabbar" aria-label="Main">
+  <?php if (($_GET['embed'] ?? '') !== '1'): ?><?php $this->insert('ui/attention-link', ['tab' => true]) ?><?php endif ?>
   <button type="button" class="ui-tab is-on" data-tab="sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Sessions</span><b id="ui-tab-badge" class="ui-badge" hidden></b></button>
   <button type="button" class="ui-tab" data-tab="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></svg><span>Search</span></button>
   <button type="button" class="ui-tab" data-tab="archived"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg><span>Archived</span></button>

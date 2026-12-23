@@ -919,6 +919,15 @@ function sessioneer_dispatch_action(array $request): array
         case 'loose_ends':
             return \HostAgent\Ledger\LooseEndsService::list($request);
 
+        case 'attention':
+            return (new \HostAgent\Attention\AttentionService())->status();
+
+        case 'attention_count':
+            return (new \HostAgent\Attention\AttentionService())->count();
+
+        case 'attention_continue':
+            return \HostAgent\Attention\AttentionContinueService::continue($request);
+
         case 'history_search':
             return \HostAgent\History\HistorySearchService::search($request);
 

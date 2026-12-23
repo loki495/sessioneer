@@ -117,12 +117,58 @@ try {
         assert_equal(true, $during['button']['disabled'] ?? null, 'the button is disabled while the request is in flight');
         wait_for(static fn (): array => ($stack['requests'])('attention_continue'), static fn (array $r): bool => count($r) >= 1, 3.0);
         $after = wait_for($line, static fn (?array $v): bool => $v !== null && $v['button'] === null, 5.0);
-        assert_equal(null, $after['button'] ?? 'missing', 'the Continue button is gone');
+        assert_equal(null, is_array($after) && array_key_exists('button', $after) ? $after['button'] : 'missing', 'the Continue button is gone');
         assert_equal([['text' => 'Started', 'href' => '/session?session=claude-headless-9991']], $started($after), 'replaced by a Started link to the new session');
         usleep(600000);
         $sent = ($stack['requests'])('attention_continue');
         assert_equal(1, count($sent), 'exactly one request for a tap and two extra clicks while pending');
         assert_equal(['attention_continue', '100'], [$sent[0]['action'] ?? null, (string)($sent[0]['plan_id'] ?? '')], 'with the plan id');
+    });
+
+    $group('continue: an unknown outcome stays disabled and asks for a session check', static function () use ($stack, $base, &$page, $line, $tap, $started): void {
+        foreach (['missing session name', 'invalid JSON', 'transport failure'] as $scenario) {
+            ($stack['state'])(['attention' => attn_populated(), 'count' => ['ok' => true, 'count' => 2, 'stale' => false], 'continue_replies' => [['ok' => true]]]);
+            assert_true(ibb_open($page, $base, '/attention', [], true, 0), "{$scenario}: the page loads");
+            wait_for($line, static fn (?array $value): bool => $value !== null && $value['button'] !== null, 4.0);
+            if ($scenario !== 'missing session name') {
+                $mode = json_encode($scenario);
+                $mock = <<<'JS'
+(function (mode) {
+  window.__attentionAttempts = 0;
+  window.XMLHttpRequest = function () {
+    this.open = function () {};
+    this.setRequestHeader = function () {};
+    this.send = function () {
+      window.__attentionAttempts++;
+      var request = this;
+      window.setTimeout(function () {
+        if (mode === 'transport failure') { request.onerror(); }
+        else { request.status = 200; request.responseText = '{invalid JSON'; request.onload(); }
+      }, 0);
+    };
+  };
+  return true;
+})(MODE)
+JS;
+                assert_equal(true, ibb($page, str_replace('MODE', (string)$mode, $mock)), "{$scenario}: the deterministic transport fixture is installed");
+            }
+            assert_true($tap(), "{$scenario}: the tap lands");
+            $after = wait_for($line, static fn (?array $value): bool => $value !== null && str_contains((string)($value['msg'] ?? ''), 'unknown'), 4.0);
+            assert_equal(true, $after['button']['disabled'] ?? null, "{$scenario}: the button stays disabled");
+            foreach (['unknown', 'Reload', 'check sessions'] as $guidance) {
+                assert_contains($guidance, (string)($after['msg'] ?? ''), "{$scenario}: recovery guidance includes {$guidance}");
+            }
+            assert_equal([], $started($after), "{$scenario}: no successful Started link is shown");
+            $tap();
+            $tap();
+            usleep(250000);
+            if ($scenario === 'missing session name') {
+                assert_equal(1, count(($stack['requests'])('attention_continue')), 'a malformed success reply cannot be retried by clicking again');
+            } else {
+                assert_equal(1, ibb($page, 'window.__attentionAttempts'), "{$scenario}: later clicks do not send a second request");
+                assert_equal([], ($stack['requests'])('attention_continue'), "{$scenario}: the transport fixture touched no real host action");
+            }
+        }
     });
 
     $group('continue: a refusal shows its message, re-enables the button and allows a retry', static function () use ($stack, $base, &$page, $line, $tap, $started): void {

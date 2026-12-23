@@ -120,7 +120,7 @@ final class DroppedResumeService
      * @param array<string, mixed> $deps
      * @return array<string, mixed>|null null when the reading is missing or cannot be read: never a reason to refuse
      */
-    private static function quota_reading(array $deps): ?array
+    public static function quota_reading(array $deps): ?array
     {
         try {
             $reader = $deps['quota'] ?? FlowService::live()['quota'];

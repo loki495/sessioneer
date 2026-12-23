@@ -215,6 +215,8 @@ group('PlanStallStore: reason cap, refusals and the table', static function (): 
     assert_equal(500, strlen(PlanStallStore::all()[0]['reason'] ?? ''), 'a long reason is capped at 500 characters');
     PlanStallStore::mark(2, str_repeat('r', 500), null, 11);
     assert_equal(500, strlen(PlanStallStore::all()[0]['reason'] ?? ''), '500 characters are kept whole');
+    PlanStallStore::mark(1, str_repeat('é', 600), null, 10);
+    assert_equal(str_repeat('é', 500), PlanStallStore::all()[1]['reason'] ?? null, 'the reason cap counts Unicode characters and keeps valid UTF-8');
 
     foreach (['plan id 0' => [0, 'x'], 'negative plan id' => [-4, 'x'], 'empty reason' => [5, ''], 'blank reason' => [5, " \t\n"]] as $label => [$id, $reason]) {
         $threw = null;
@@ -256,7 +258,7 @@ group('build: reply and plan line shape', static function (): void {
     assert_equal(['id' => 101, 'title' => 'Step 101'], $line['next_step'] ?? null, 'next_step is {id,title}');
     assert_equal('claude | do step 101', $line['next_line'] ?? null, 'next_line is passed through');
     assert_equal('do it', $line['handoff'] ?? null, 'handoff is the card\'s next_up handoff');
-    assert_equal(null, $line['stall_mark'] ?? 'missing', 'no stall mark');
+    assert_equal(null, field($line, 'stall_mark'), 'no stall mark');
     assert_equal([], $line['loose_ends'] ?? 'missing', 'no attached loose ends');
     $ownerKeys = array_keys($line['owner'] ?? []);
     sort($ownerKeys);
@@ -281,8 +283,8 @@ group('rule a and b: finished beats everything, an unread plan is unknown', stat
     $l = line($reply, 100);
     assert_equal('unknown', $l['state'] ?? null, 'a plan that was not read is unknown, even with a live session');
     assert_equal(false, $l['needs_action'] ?? null, 'unknown needs no action');
-    assert_equal(null, $l['progress'] ?? 'missing', 'and has no progress');
-    assert_equal(null, $l['next_step'] ?? 'missing', 'and no next step');
+    assert_equal(null, field($l, 'progress'), 'and has no progress');
+    assert_equal(null, field($l, 'next_step'), 'and no next step');
     assert_equal(0, $reply['count'] ?? null, 'and is not counted');
 });
 
@@ -399,7 +401,7 @@ group('rule h: stalled, its reason and can_continue', static function (): void {
 
     $noStep = line(build(['projects' => page([card('alpha', [pe(100, ['next_up' => null])])])]), 100);
     assert_equal('stalled', $noStep['state'] ?? null, 'a plan with no next step is still stalled');
-    assert_equal([null, false], [$noStep['next_step'] ?? 'missing', $noStep['can_continue'] ?? null], 'but has no next_step and cannot be continued');
+    assert_equal([null, false], [field($noStep, 'next_step'), $noStep['can_continue'] ?? null], 'but has no next_step and cannot be continued');
 
     $item = loose_item('Archived without a final status', 100, 101);
     $withLoose = line(build(['loose_ends' => loose_reply([$item, loose_item('Second one', null, 102, 'lc2')])]), 100);
@@ -410,7 +412,7 @@ group('rule h: stalled, its reason and can_continue', static function (): void {
     assert_equal('Marked: waiting for a reviewer', $marked['reason'] ?? null, 'a stall mark beats the loose end detail');
     assert_true(($marked['stall_mark'] ?? null) !== null && mentions($marked['stall_mark'], 'Marked: waiting for a reviewer'), 'and is shown as stall_mark');
     $other = line(build(['stalls' => [['plan_id' => 555, 'reason' => 'elsewhere', 'marked_by' => null, 'marked_at' => NOW]]]), 100);
-    assert_equal(null, $other['stall_mark'] ?? 'missing', 'a mark on another plan is not shown');
+    assert_equal(null, field($other, 'stall_mark'), 'a mark on another plan is not shown');
 });
 
 group('precedence: c over d over e over f over g over h', static function (): void {
@@ -501,10 +503,20 @@ group('failed sources never fail the reply', static function (): void {
     assert_equal(['kept'], array_map(static fn ($i) => $i['detail'] ?? null, $bad['loose_ends'] ?? []), 'every loose end is unattached');
     assert_true(is_array($bad['messages'] ?? null) && count($bad['messages']) >= 1 && is_string($bad['messages'][0] ?? null), 'and a message says so');
 
+    $falseProjects = build(['projects' => false]);
+    assert_equal([true, 'failed', []], [$falseProjects['ok'] ?? null, $falseProjects['sources']['projects'] ?? null, $falseProjects['plans'] ?? 'missing'], 'a projects source returning false degrades without failing the reply');
+
+    foreach (['ledger', 'events', 'live_tasks', 'stalls'] as $source) {
+        $reply = build([$source => false]);
+        assert_equal(true, $reply['ok'] ?? null, "{$source} returning false does not fail the reply");
+        assert_equal('stalled', field(line($reply, 100), 'state'), "{$source} returning false still classifies the plan");
+        assert_equal(1, $reply['count'] ?? null, "{$source} returning false keeps the action count");
+    }
+
     $thrown = build(['projects' => static function () { throw new RuntimeException('boom'); }]);
     assert_equal([true, 'failed', []], [$thrown['ok'] ?? null, $thrown['sources']['projects'] ?? null, $thrown['plans'] ?? 'missing'], 'a projects source that throws is a failed source, not a failed reply');
 
-    foreach (['loose_ends returns ok false' => ['ok' => false, 'message' => 'nope'], 'loose_ends throws' => static function () { throw new RuntimeException('boom'); }] as $label => $source) {
+    foreach (['loose_ends returns false' => false, 'loose_ends returns ok false' => ['ok' => false, 'message' => 'nope'], 'loose_ends throws' => static function () { throw new RuntimeException('boom'); }] as $label => $source) {
         $r = build(['loose_ends' => $source]);
         assert_equal([true, 'failed', 'failed'], [$r['ok'] ?? null, $r['sources']['loose_ends'] ?? null, $r['sources']['dibs'] ?? null], "{$label}: loose_ends and dibs are failed");
         assert_equal([], $r['loose_ends'] ?? 'missing', "{$label}: no loose ends");
@@ -517,7 +529,7 @@ group('failed sources never fail the reply', static function (): void {
         assert_equal([$dibs, 'ok'], [$r['sources']['dibs'] ?? null, $r['sources']['loose_ends'] ?? null], "{$label}: dibs is the loose_ends dibs value");
     }
 
-    foreach (['wakes null' => null, 'wakes throws' => static function () { throw new RuntimeException('at is gone'); }] as $label => $source) {
+    foreach (['wakes false' => false, 'wakes null' => null, 'wakes throws' => static function () { throw new RuntimeException('at is gone'); }] as $label => $source) {
         $r = build(['wakes' => $source]);
         assert_equal([true, 'failed'], [$r['ok'] ?? null, $r['sources']['wakes'] ?? null], "{$label}: ok with wakes failed");
         assert_true(count($r['messages'] ?? []) >= 1, "{$label}: a message");

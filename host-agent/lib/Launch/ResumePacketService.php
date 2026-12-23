@@ -32,7 +32,7 @@ class ResumePacketService
      *                                      workdir and from when launching
      * @return array<string, mixed>
      */
-    public static function packet(array $request): array
+    public static function packet(array $request, ?int $readTimeoutSeconds = null): array
     {
         $stepId = $request['step_id'] ?? null;
 
@@ -41,7 +41,7 @@ class ResumePacketService
         }
 
         $stepId = (string)$stepId;
-        $step = self::read_step($stepId);
+        $step = self::read_step($stepId, $readTimeoutSeconds);
 
         if (is_string($step)) {
             return self::refuse($step);
@@ -83,7 +83,7 @@ class ResumePacketService
     /**
      * @return array{title: string, doneWhen: string, evidence: string, filesLikely: list<string>, comments: list<array<string, mixed>>}|string the open step, or why it cannot be read
      */
-    private static function read_step(string $stepId): array|string
+    private static function read_step(string $stepId, ?int $readTimeoutSeconds = null): array|string
     {
         $command = trim(Config::sessioneer_config('SESSIONEER_STEP_CMD', ''));
 
@@ -91,12 +91,10 @@ class ResumePacketService
             return '--resume-packet is off: SESSIONEER_STEP_CMD is not set';
         }
 
-        $timeout = (int)Config::sessioneer_config('SESSIONEER_STEP_CMD_TIMEOUT_SECONDS', (string)self::DEFAULT_TIMEOUT_SECONDS);
-        $result = ProcessRunner::run_process(['timeout', '-k', '5', (string)max(1, $timeout), 'sh', '-c', $command . ' "$1"', 'sh', $stepId]);
-        $doc = $result['exit'] === 0 ? json_decode($result['stdout'], true) : null;
+        $doc = self::read_document((int)$stepId, $readTimeoutSeconds);
         $failed = 'The step command (SESSIONEER_STEP_CMD) failed or printed output that is not the step document';
 
-        if (!is_array($doc) || array_is_list($doc) || (string)($doc['id'] ?? '') !== $stepId || !is_array($doc['step'] ?? null) || !is_string($doc['title'] ?? null)) {
+        if ($doc === null || !is_array($doc['step'] ?? null) || !is_string($doc['title'] ?? null)) {
             return $failed;
         }
 
@@ -128,19 +126,36 @@ class ResumePacketService
         return trim((string)preg_replace('/\s+/', ' ', self::clean($text)));
     }
 
+    /** @return array<string, mixed>|null */
+    public static function read_document(int $id, ?int $maxTimeoutSeconds = null): ?array
+    {
+        $command = trim(Config::sessioneer_config('SESSIONEER_STEP_CMD', ''));
+        if ($command === '' || $id < 1) {
+            return null;
+        }
+        $timeout = (int)Config::sessioneer_config('SESSIONEER_STEP_CMD_TIMEOUT_SECONDS', (string)self::DEFAULT_TIMEOUT_SECONDS);
+        if ($maxTimeoutSeconds !== null) {
+            $timeout = min($timeout, max(1, $maxTimeoutSeconds));
+        }
+        $result = ProcessRunner::run_process(['timeout', '-k', '5', (string)max(1, $timeout), 'sh', '-c', $command . ' "$1"', 'sh', (string)$id]);
+        $doc = $result['exit'] === 0 ? json_decode($result['stdout'], true) : null;
+
+        return is_array($doc) && !array_is_list($doc) && (string)($doc['id'] ?? '') === (string)$id && !($doc['withheld'] ?? false) ? $doc : null;
+    }
+
     /**
      * The newest comment that has a "State:" line of its own (the checkpoint), whole.
      *
      * @param list<array<string, mixed>> $comments
      */
-    private static function latest_checkpoint(array $comments): ?string
+    public static function latest_checkpoint(array $comments): ?string
     {
         $best = null;
 
         foreach ($comments as $comment) {
             $body = is_string($comment['body'] ?? null) ? self::clean($comment['body']) : '';
 
-            if (preg_match('/^State:[ \t]*$/m', $body) !== 1) {
+            if (($comment['withheld'] ?? false) || preg_match('/^State:[ \t]*$/m', $body) !== 1) {
                 continue;
             }
 
@@ -154,7 +169,7 @@ class ResumePacketService
         return $best[1] ?? null;
     }
 
-    private static function state_workdir(?string $state): ?string
+    public static function state_workdir(?string $state): ?string
     {
         return $state !== null && preg_match('/^[ \t]*workdir:[ \t]*(\S.*?)[ \t]*$/m', $state, $m) === 1 ? $m[1] : null;
     }

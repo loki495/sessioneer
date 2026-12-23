@@ -423,6 +423,24 @@ class UiView extends View
         ]);
     }
 
+    /** @param array<string, mixed> $data */
+    public static function attention_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : [];
+        $plans = array_values(array_filter(is_array($result['plans'] ?? null) ? $result['plans'] : [], 'is_array'));
+
+        return self::render('ui/attention', [
+            'result' => $result,
+            'needs' => array_values(array_filter($plans, static fn (array $plan): bool => !empty($plan['needs_action']))),
+            'other' => array_values(array_filter($plans, static fn (array $plan): bool => empty($plan['needs_action']))),
+            'loose' => array_values(array_filter(is_array($result['loose_ends'] ?? null) ? $result['loose_ends'] : [], 'is_array')),
+            'all' => !empty($data['all']),
+            'embed' => !empty($data['embed']),
+            'csrfToken' => (string)($data['csrfToken'] ?? ''),
+            'projectsHtml' => is_array($data['projects'] ?? null) ? self::project_status_html($data['projects']) : '',
+        ]);
+    }
+
     public const LOOSE_END_GROUPS = [
         'unfinished_on_open_plan' => 'Unfinished on an open plan',
         'no_task' => 'No task or plan',

@@ -386,6 +386,31 @@ class UiController extends Controller
         echo UiView::history_search_page(['form' => $form, 'result' => $result, 'error' => $error, 'embed' => ($_GET['embed'] ?? '') === '1']);
     }
 
+    public function attention(): void
+    {
+        AuthService::start_app_session();
+        $csrfToken = AuthService::csrf_token();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-cache');
+
+        $all = ($_GET['all'] ?? '') === '1';
+        echo UiView::attention_page([
+            'result' => AgentClient::agent_call(['action' => 'attention']),
+            'projects' => $all ? AgentClient::agent_call(['action' => 'project_status']) : null,
+            'all' => $all,
+            'embed' => ($_GET['embed'] ?? '') === '1',
+            'csrfToken' => $csrfToken,
+        ]);
+    }
+
+    public function attentionCount(): void
+    {
+        $this->start_readonly_json();
+        $result = AgentClient::agent_call(['action' => 'attention_count']);
+        $ok = ($result['ok'] ?? false) === true;
+        echo json_encode(['ok' => $ok, 'count' => $ok && is_int($result['count'] ?? null) ? $result['count'] : null]);
+    }
+
     /** The Loose ends page: one host `loose_ends` call, grouped by case and rendered on the server. */
     public function looseEnds(): void
     {
@@ -558,6 +583,7 @@ class UiController extends Controller
             ]),
             'mark_all_seen' => AgentClient::agent_call(['action' => 'mark_all_seen']),
             'dropped_resume' => $this->dropped_resume(),
+            'attention_continue' => $this->attention_continue(),
             'ask_context' => AgentClient::agent_call(['action' => 'ask_context', 'session' => is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '']),
             'bulk_check' => $this->bulk_check(),
             'bulk_send' => $this->bulk_send(),
@@ -607,6 +633,17 @@ class UiController extends Controller
         };
 
         echo json_encode($result);
+    }
+
+    /** @return array<string, mixed> */
+    private function attention_continue(): array
+    {
+        $id = $_POST['plan_id'] ?? null;
+        if (!is_string($id) || preg_match('/\A[1-9][0-9]{0,9}\z/', $id) !== 1) {
+            return ['ok' => false, 'message' => 'A numeric plan id is required'];
+        }
+
+        return AgentClient::agent_call_attention_continue(['action' => 'attention_continue', 'plan_id' => $id]);
     }
 
     /**
