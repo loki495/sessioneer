@@ -12,6 +12,12 @@ declare(strict_types=1);
  *  - the cut: never longer than $max characters, multibyte text is not split, invalid UTF-8 gives '';
  *  - env-style keys (`DB_PASSWORD=`, `GITHUB_TOKEN:`), `password is <value>` and AWS access key ids are redacted, while
  *    `tokens used 500` and `secretary` are not;
+ *  - URL userinfo (`https://user:pass@host`) is redacted; a key name containing a keyword anywhere (`accessToken=`,
+ *    `clientSecret:`, `PGPASSWORD=`, `myApiKey=`) loses its value, as do `api key: x` and `api_key is x`; the spaced
+ *    `api key` needs `=` or `:` (`api key is x` and `Invalid API key` are kept); a plural token is not a key
+ *    (`input_tokens: 1234`, `maxOutputTokens: 8192`); without `=` or `:` a keyword inside a word is left alone
+ *    (`tokens used 500`);
+ *  - 200 KB inputs (`a` repeated, `token` repeated) scrub in under a second;
  *  - harmless text passes through unchanged;
  *  - QuickPromptService still scrubs to 240 (it keeps its own private method or delegates; existing tests do not cover it,
  *    so one reflection check lives here).
@@ -59,6 +65,47 @@ inbox_group('redaction rules', static function (): void {
     assert_equal('Safe to archive this session.', TextScrubber::scrub('Safe to archive this session.', 300), 'harmless text is unchanged');
     assert_equal('Waiting on Andres: pick a name', TextScrubber::scrub('Waiting on Andres: pick a name', 300), 'a waiting status line is unchanged');
     assert_true(str_contains(TextScrubber::scrub('a 23 chars word abcdefghijklmnopqrstuvw end', 300), 'abcdefghijklmnopqrstuvw'), 'a 23 character word is not a token');
+    assert_equal('tokens used 500', TextScrubber::scrub('tokens used 500', 300), 'a keyword inside a plain word without = or : is unchanged');
+});
+
+inbox_group('userinfo, compound key names and spaced keys', static function (): void {
+    $cases = [
+        'url userinfo pair' => ['fetch https://user:pass@example.com/x failed', 'user:pass'],
+        'url userinfo password' => ['fetch https://user:pass@example.com/x failed', 'pass@'],
+        'postgres userinfo' => ['connect postgres://admin:s3cret@db/x failed', 's3cret'],
+        'camelCase key =' => ['sent accessToken=abc123 again', 'abc123'],
+        'camelCase key : with quotes' => ['sent clientSecret: "x y" again', 'x y'],
+        'run-together key' => ['env PGPASSWORD=hunter2 set', 'hunter2'],
+        'camelCase quoted value' => ["cfg myApiKey='a b' set", 'a b'],
+        'spaced api key colon' => ['the api key: abc123 failed', 'abc123'],
+        'underscored api_key is' => ['the api_key is abc123 failed', 'abc123'],
+    ];
+
+    foreach ($cases as $label => [$input, $secret]) {
+        $out = TextScrubber::scrub($input, 300);
+        assert_true(!str_contains($out, $secret), "{$label}: the secret is gone from '{$out}'");
+        assert_true($out !== '', "{$label}: the rest of the text remains");
+    }
+});
+
+inbox_group('text that only resembles a secret key is kept', static function (): void {
+    assert_true(str_contains(TextScrubber::scrub('the api key is abc123 failed', 300), 'abc123'), 'spaced api key without = or : is kept (accepted trade-off)');
+    assert_equal('Your API key is invalid', TextScrubber::scrub('Your API key is invalid', 300), 'an API key message is unchanged');
+    $login = TextScrubber::scrub('Invalid API key · Please run /login', 300);
+    assert_true(str_contains($login, 'Invalid API key') && str_contains($login, '/login'), 'the login hint keeps its words and command');
+    $usage = TextScrubber::scrub('input_tokens: 1234, max_tokens: 4096', 300);
+    assert_true(str_contains($usage, '1234') && str_contains($usage, '4096'), 'plural token counters are not keys');
+    assert_true(str_contains(TextScrubber::scrub('maxOutputTokens: 8192 exceeded', 300), '8192 exceeded'), 'a camelCase plural token counter is not a key');
+});
+
+inbox_group('large input stays fast', static function (): void {
+    foreach (['a' => str_repeat('a', 200 * 1024), 'token' => str_repeat('token', 40 * 1024)] as $label => $input) {
+        $start = microtime(true);
+        $out = TextScrubber::scrub($input, 300);
+        $elapsed = microtime(true) - $start;
+        assert_true($elapsed < 1.0, "200 KB of '{$label}' scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
+        assert_true(mb_strlen($out) <= 300, "200 KB of '{$label}' still respects the bound");
+    }
 });
 
 inbox_group('control characters, whitespace and trimming', static function (): void {
