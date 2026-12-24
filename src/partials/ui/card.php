@@ -39,12 +39,18 @@
       <?php foreach ($tags as $tag): ?><span class="ui-chip ui-chip-tag"><?= $this->e($tag) ?></span><?php endforeach ?>
       <span class="ui-chip ui-agent-<?= $this->e($agentId) ?>"><?= $this->e($agentPill ?? $agentLabel) ?></span>
       <?php if ($profile !== null): ?><span class="ui-chip ui-chip-profile<?= $profile === 'Work' ? ' ui-chip-work' : '' ?>"><?= $this->e($profile) ?></span><?php endif ?>
+      <?php if (!empty($permissionMode)): ?><span class="ui-chip ui-chip-mode" title="Permission mode"><?= $this->e((string)$permissionMode) ?></span><?php endif ?>
       <?php if ($readOnly): ?><span class="ui-chip ui-chip-warn">Terminal, read only</span><?php endif ?>
       <?php if ($isWorker): ?><span class="ui-chip ui-chip-accent">Worker</span><?php endif ?>
       <?php if (!empty($conversationId)): ?><span class="ui-chip ui-chip-id" title="Conversation <?= $this->e((string)$conversationId) ?>">&hellip;<?= $this->e(substr((string)$conversationId, -8)) ?></span><?php endif ?>
       <?php if (!empty($pendingWake)): ?><span class="ui-chip ui-chip-wake" data-wake-at="<?= (int)$pendingWake['next_at'] ?>" data-wake-count="<?= (int)$pendingWake['count'] ?>" title="Next wake-up <?= $this->e((string)$pendingWake['next_at_local']) ?>">&#9200; <?= (int)$pendingWake['count'] ?></span><?php endif ?>
       <?php foreach ($waiting as $w): ?><a class="ui-chip ui-chip-waiting<?= $w['ended'] ? ' is-ended' : '' ?>"<?= $w['ended'] ? ' title="waiting on ' . $this->e($w['name']) . ' (ended)" aria-label="waiting on ' . $this->e($w['name']) . ' (ended)"' : '' ?> href="/session?session=<?= urlencode($w['name']) ?>">waiting on <?= $this->e($w['name']) ?></a><?php endforeach ?>
       <button type="button" class="ui-chip ui-more-toggle" data-act="toggle-more" aria-expanded="false" aria-label="Show details">Details &#9662;</button>
+    </div>
+
+    <div class="ui-meta ui-status-line">
+      <span class="ui-status-text"><?= $this->e($status === 'blocked' ? 'needs input' : $status) ?></span>
+      <?php if ($status === 'working'): ?><div class="ui-thinking" aria-label="Thinking"><i></i><i></i><i></i></div><?php endif ?>
     </div>
 
     <?php if ($flowHtml !== ''): ?>
@@ -66,15 +72,9 @@
 
     <div class="ui-meta">
       <span><?= $this->e($relativeTime) ?></span>
-      <span class="ui-status-text"><?= $this->e($status === 'blocked' ? 'needs input' : $status) ?></span>
       <?php if ($contextPct !== null): ?><span class="<?= $contextPct >= 80 ? 'ui-warn' : '' ?>">ctx <?= $contextPct ?>%</span><?php endif ?>
       <?php if ($worktree !== null): ?><span class="ui-ellipsis"><?= $this->e((string)$worktree) ?></span><?php endif ?>
     </div>
-
-
-    <?php if ($status === 'working'): ?>
-      <div class="ui-thinking" aria-label="Thinking"><i></i><i></i><i></i></div>
-    <?php endif ?>
 
     </div>
 
