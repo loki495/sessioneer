@@ -920,6 +920,35 @@ try {
     assert_true(array_key_exists('blocked', $upsStatus) && $upsStatus['blocked'] === null, 'user_prompt_submit.php: clears any previously-recorded blocked state');
     assert_equal('accept edits', $upsStatus['mode'] ?? null, 'user_prompt_submit.php: normalizes and records the current permission_mode');
 
+    // --- R10: a submitted prompt withdraws a pending finish / keep, whatever the stored status says ---
+
+    $idlePrefix = '[idle: waiting for next job] ';
+    $r10Seed = static function (string $name, string $status) use ($idlePrefix): void {
+        SidecarStore::write_sidecar($name, ['workdir' => '/w/' . $name, 'spawned_at' => time(), 'agent_session_id' => 'conv-' . $name, 'agent' => 'claude', 'runtime' => 'headless']);
+        SidecarStore::set_custom_title($name, $idlePrefix . 'Parser work');
+        SidecarStore::set_finish_requested($name, 1700000000, 'conv-' . $name);
+        SidecarStore::set_kept($name, 1700000050);
+        SessionStatusStore::write_status($name, ['status' => $status, 'mode' => 'default'] + ($status === 'blocked' ? ['blocked' => ['tool_name' => 'Bash', 'tool_input' => ['command' => 'ls']]] : []));
+    };
+    $r10State = static function (string $name): array {
+        $row = SidecarStore::read_sidecar($name) ?? [];
+
+        return [array_key_exists('finish_requested_at', $row) ? $row['finish_requested_at'] : '<missing>', array_key_exists('finish_conversation_id', $row) ? $row['finish_conversation_id'] : '<missing>', array_key_exists('kept_at', $row) ? $row['kept_at'] : '<missing>', SidecarStore::custom_titles()[$name] ?? null];
+    };
+
+    foreach (['blocked' => 'a stale blocked row (missed hook)', 'idle' => 'an idle row'] as $from => $label) {
+        $name = "cc-r10-{$from}-" . bin2hex(random_bytes(3));
+        $r10Seed($name, $from);
+        run_user_prompt_submit_hook($name, ['permission_mode' => 'default']);
+        assert_equal([null, null, null, 'Parser work'], $r10State($name), "user_prompt_submit.php: {$label} + flag + kept + prefixed title -> all withdrawn");
+        assert_equal('working', SessionStatusStore::read_status($name)['status'] ?? null, "user_prompt_submit.php: {$label} -> status working");
+    }
+
+    $name = 'cc-r10-noenv-' . bin2hex(random_bytes(3));
+    $r10Seed($name, 'idle');
+    run_user_prompt_submit_hook(null, ['permission_mode' => 'default']);
+    assert_equal([1700000000, 'conv-' . $name, 1700000050, $idlePrefix . 'Parser work'], $r10State($name), 'user_prompt_submit.php: without SESSIONEER_SESSION_NAME the flag, kept_at and title are untouched');
+
     // --- malformed/empty stdin -> no-op, never crashes ---
 
     SessionStatusStore::delete_status($upsName);
