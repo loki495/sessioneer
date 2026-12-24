@@ -597,6 +597,7 @@ class UiView extends View
             'agentPill' => self::agent_pill($s),
             'profile' => $agentId === 'claude' ? self::profile_label($s['profile'] ?? null) : null,
             'runtime' => (string)($s['runtime'] ?? 'tmux'),
+            'permissionMode' => is_string($s['current_mode'] ?? null) && $s['current_mode'] !== '' ? $s['current_mode'] : null,
             'writable' => ($s['runtime'] ?? null) === 'headless' && ($s['writable'] ?? null) !== false,
             'kind' => (string)($s['kind'] ?? 'user'),
             'conversationId' => $s['agent_session_id'] ?? null,

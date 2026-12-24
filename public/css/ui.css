@@ -258,6 +258,8 @@ select { background-image: linear-gradient(45deg, transparent 50%, var(--text-mu
 :root[data-theme="dark"] .ui-chip.ui-chip-work { color: #dbeafe; background: #1e3a8a; border-color: #60a5fa; }
 .ui-chip-ok { color: var(--working); background: var(--working-bg); border-color: transparent; }
 .ui-chip-warn { color: var(--blocked); background: var(--blocked-bg); border-color: transparent; }
+.ui-chip-mode { color: var(--accent); }
+.ui-status-line { align-items: center; }
 .ui-chip-id { font-family: ui-monospace, monospace; }
 .ui-agent-opencode { color: #7c3aed; }
 .ui-agent-codex { color: #0e7490; }
@@ -482,7 +484,6 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
   #ui-panel-sessions .ui-card .ui-path,
   #ui-panel-sessions .ui-card .ui-changes,
   #ui-panel-sessions .ui-card .ui-card-foot,
-  #ui-panel-sessions .ui-card .ui-thinking,
   #ui-panel-sessions .ui-card .ui-wait-line,
   #ui-panel-sessions .ui-card .ui-prompt-context,
   #ui-panel-sessions .ui-card .ui-preview:not(.ui-state-line) { display: none; }
