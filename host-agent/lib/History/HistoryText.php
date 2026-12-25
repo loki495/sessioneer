@@ -77,7 +77,7 @@ RE;
      * from every "value: |" line stays cheap.
      */
     private const BLOCK_HEAD = <<<'RE'
-(?:[!&][^\s\\]*+[ \t]++){0,2}+(?<bh>[|>])[+-]?[1-9]?[+-]?(?:[ \t]|\\++t)*+(?<bc>#(?:[^\r\n\\]++|\\++(?!n))*+)?(?=\r?\n|(?:\\++r)?\\++n)
+(?:[!&][^\s\\]*+[ \t]++){0,2}+(?<bh>[|>])[+-]?[1-9]?[+-]?(?:[ \t]|\\++t)*+(?<bc>#(?:[^\r\n\\]++|\\++(?!n))*+)?(?=[\r\n]|(?:\\++r)?\\++n)
 RE;
 
     /**
@@ -93,12 +93,14 @@ RE;
 
     /**
      * The same inside a JSON string: lines start after a \n escape or the
-     * opening quote and end at the closing quote. The key line is scanned
+     * opening quote and end at the closing quote. A ' or b' at a raw line
+     * start opens a Python repr; the line-start alternatives leave it to them
+     * so it is never taken as part of the key line. The key line is scanned
      * possessively up to the sentinel: a lazy group ran out of JIT stack on a
      * long line with no quote.
      */
     private const BLOCK_LINES_ESCAPED = <<<'RE'
-/(?:^|(?<=\n)|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?<g>[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?=(?:\\r)?\\n)(?:(?:\\r)?\\n(?:(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-]?)[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-])\3(?(4)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))*+/
+/(?:^(?!b?')|(?<=\n)(?!b?')|(?<=^')|(?<=^b')|(?<=\n')|(?<=\nb')|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?<g>[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?=(?:\\r)?\\n)(?:(?:\\r)?\\n(?:(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-]?)[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-])\3(?(4)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))*+/
 RE;
 
     /**
@@ -125,9 +127,19 @@ RE;
 /^(?=[^\n]*?\[redacted\][|>]\r?$)(?<pre>(?:(?<gp>[^\r\n:]{1,300}?)[:-])?(?<gn>\d++[:-])?)(?(gp)|(?(gn)|(*FAIL)))([ \t]*+)(- )?((?:[^\n\[]++|\[(?!redacted\][|>]\r?$))*+\[redacted\])[|>](?:\r?\n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ \t]*+(?=\r?\n|\z)|\4(?(5)  )[ \t]++[^\n]*+))++/m
 RE;
 
-    /** The same inside a JSON string. */
+    /** The same inside a JSON string or a Python repr (' or b' at a raw line start). */
     private const BLOCK_LINES_GREP_ESCAPED = <<<'RE'
-/(?:^|(?<=\n)|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?=(?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\][|>](?:\\r)?\\n)(?<pre>(?:(?<gp>[^\r\n:\\"]{1,300}?)[:-])?(?<gn>\d++[:-])?)(?(gp)|(?(gn)|(*FAIL)))([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?:(?:\\r)?\\n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|\4(?(5)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))++/
+/(?:^|(?<=\n)|(?<=^')|(?<=^b')|(?<=\n')|(?<=\nb')|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?=(?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\][|>](?:\\r)?\\n)(?<pre>(?:(?<gp>[^\r\n:\\"]{1,300}?)[:-])?(?<gn>\d++[:-])?)(?(gp)|(?(gn)|(*FAIL)))([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?:(?:\\r)?\\n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|\4(?(5)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))++/
+RE;
+
+    /**
+     * The same at a deeper JSON level, measured like BLOCK_LINES_DEEP: the
+     * escape run ending the key line is every line break of the block. One
+     * quoted key may follow the prefix, so starts after many quotes never
+     * rescan the line.
+     */
+    private const BLOCK_LINES_GREP_DEEP = <<<'RE'
+/(?:^|(?<=\n)|(?<=\\n)|(?<="))(?=(?:[^\\"\n\[]++|\\++[^rn\n\\"]|\[(?!redacted\][|>](?:\\++r)?\\{2,}+n))*+(?:\\++"[^\\"\n]++\\++"(?:[^\\"\n\[]++|\\++[^rn\n\\"]|\[(?!redacted\][|>](?:\\++r)?\\{2,}+n))*+)?\[redacted\][|>](?:\\++r)?\\{2,}+n)(?<pre>(?:(?<gp>[^\r\n:\\"]{1,300}?)[:-])?(?<gn>\d++[:-])?)(?(gp)|(?(gn)|(*FAIL)))([ ]*+)(- )?((?:\\++"[^\\"\n]++\\++")?(?:[^\\"\n\[]++|\\++[^rn\n\\"]|\[(?!redacted\][|>](?:\\++r)?\\{2,}+n))*+\[redacted\])[|>](?=(?:\\++r)?(?<nb>\\{2,}+)n)(?:(?:\k<nb>r)?\k<nb>n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ ]*+(?=(?:\k<nb>r)?\k<nb>n|\\*"|\z)|\4(?(5)  )[ ]++(?:[^\\"\n]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?)*+))++/
 RE;
 
     /**
@@ -265,6 +277,7 @@ RE;
             // The grep rules go first: BLOCK_LINES_RAW would take a prefixed block as one with no content lines.
             [self::BLOCK_LINES_GREP_RAW, '$1$4$5$6'],
             [self::BLOCK_LINES_GREP_ESCAPED, '$1$4$5$6'],
+            [self::BLOCK_LINES_GREP_DEEP, '$1$4$5$6'],
             [self::BLOCK_LINES_RAW, '$1$2$3$4$5'],
             [self::BLOCK_LINES_ESCAPED, '$1$2$3$4$5'],
             [self::BLOCK_LINES_DEEP, '$1$2$3$4$5'],
@@ -292,6 +305,14 @@ RE;
         $stripped = preg_replace('/\x1B(?:\[[0-?]*[ -\/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\\\)|[@-Z\\\\-_])/', '', $text);
         // The same colour codes JSON-escaped (\u001b[33m), at any escape depth.
         $stripped = $stripped === null ? null : preg_replace('/\\\\++u001[bB]\[[0-?]*[ -\/]*[@-~]/', '', $stripped);
+        // A lone CR (classic Mac line ends, progress output) would hide a block's content lines from the line-based rules.
+        // Inside a body line it is that line's content, so the rules first run with it in place: turned into a line
+        // break, it would end the block and leave the rest of the line outside. A head it ends keeps its sentinel.
+        if ($stripped !== null && preg_match('/\r(?!\n)/', $stripped) === 1) {
+            $stripped = preg_replace('/\r(?!\n)/', "\n", self::redact_extra($stripped));
+            // Falling back to the input here would skip the redaction just done.
+            if ($stripped === null) return self::REDACTED;
+        }
         $text = self::redact_extra($stripped ?? $text);
         // TranscriptRedactor's keyword rule takes a value up to whitespace, so "password: [redacted]\nuser:" would lose the
         // next line's key; a vertical tab after the marker ends that value and is removed again afterwards.
@@ -472,6 +493,7 @@ RE;
             $starts = [];
             $ends = [];
             $valid = true;
+            $lastBreak = -1;
             for (++$i; $i < $length && $view[$i] !== '"';) {
                 if (ord($view[$i]) < 0x20) {
                     $valid = false;
@@ -487,6 +509,8 @@ RE;
                     }
                     [$piece, $count] = $escape;
                 }
+                // A line break escaped at this level or a deeper one.
+                if ($piece === "\n" || ($piece === '\\' && ($view[$i + $count] ?? '') === 'n')) $lastBreak = $i;
                 $child .= $piece;
                 for ($byte = 0, $size = strlen($piece); $byte < $size; ++$byte) {
                     $starts[] = $sourceStarts[$i] ?? $i;
@@ -496,7 +520,7 @@ RE;
             }
             // YAML comments and multiline quoted code are not JSON string wrappers.
             if (!$valid) continue;
-            $strings[] = [$open, min($i + 1, $length)];
+            $strings[] = [$open, min($i + 1, $length), $lastBreak];
             if ($depth < 3 && str_contains($child, '#') && str_contains($child, self::REDACTED)) {
                 $children[] = [$child, $starts, $ends];
             }
@@ -509,15 +533,18 @@ RE;
             $scan = $after;
             if (!isset($view[$after + 1]) || ($view[$after] !== '|' && $view[$after] !== '>') || $view[$after + 1] !== '#') continue;
             while (isset($strings[$stringIndex]) && $strings[$stringIndex][1] <= $offset) ++$stringIndex;
-            if (isset($strings[$stringIndex]) && $strings[$stringIndex][0] <= $offset) {
+            // A string with no escaped line break after the head is an unmatched quote paired with one in the comment.
+            if (isset($strings[$stringIndex]) && $strings[$stringIndex][0] <= $offset && $strings[$stringIndex][2] > $offset) {
                 $scan = $strings[$stringIndex][1];
                 continue;
             }
             $start = $after + 1;
-            $newline = strpos($view, "\n", $start);
-            $scan = $newline === false ? $length : $newline + 1;
-            if ($newline === false) continue;
-            $end = $newline > $start && $view[$newline - 1] === "\r" ? $newline - 1 : $newline;
+            // In the source a raw CR ends the comment too: a lone one is a line break the lone-CR pass has not converted
+            // yet. In a decoded view a CR came from an escaped \r inside the comment, so only a line feed ends it there.
+            $end = $start + strcspn($view, $depth === 0 ? "\r\n" : "\n", $start);
+            $scan = $end >= $length ? $length : $end + 1;
+            if ($end >= $length) continue;
+            if ($end > $start && $view[$end - 1] === "\r") --$end;
             $from = $sourceStarts[$start] ?? $start;
             $to = $sourceEnds[$end - 1] ?? $end;
             $ranges[$from] = max($ranges[$from] ?? 0, $to);

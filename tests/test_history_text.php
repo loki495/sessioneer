@@ -29,6 +29,21 @@ declare(strict_types=1);
  *  - H7: 58000-character adversarial inputs for H1 to H6 finish under 2 s, unwiped.
  *  - H13: block scalars and concatenation under JSON-in-JSON, grep/ripgrep prefixes, JSON-escaped ANSI,
  *    value-first long bodies and an echoed escaped string; idempotence and linear time.
+ *  - H19 (C1): grep output with a secret block scalar at JSON depth 2 and 3, and its variants.
+ *  - H20 (C2): a ' or b' lead, at the start or after a raw LF, before one-level-escaped grep or diff text.
+ *  - H21 (C3): a raw CR not followed by LF becomes LF; block scalars with lone CR line ends.
+ *  - H22 (C4): a block-head comment with backslash escapes after an unmatched quote, gutters, and the pinned
+ *    accepted sibling loss with an `out: ` lead.
+ *  - H23: timing of the H19 to H22 shapes at 58000 and 116000 bytes, bounded growth.
+ *  - H24 (C3a): a lone CR inside a secret block body line (plain, grep, diff `+`, `cat -n`, list item, `>-`) does
+ *    not let the text after it escape redaction; non-secret controls change only CR to LF; timing.
+ *  - H25 (C3b): a block-head comment on a lone-CR-separated head ends at the first CR or LF, so text after it up
+ *    to a later LF is not over-redacted; prefixes, comments, grep, long runs, controls and timing.
+ *  - H26 (C3c): inside JSON-encoded text (depth 1 and 2) a head comment holding an escaped lone `\r` still ends at
+ *    the escaped `\n`, so the escaped body is redacted; controls and timing.
+ *  - Accepted limits, deliberately not tested: C2 any other lead text (`out: `, `['`, `= '`) before escaped grep
+ *    or diff text; C3 a JSON-escaped lone `\r`; C5 a head decoded one level too deep (R1); C6 text holding a
+ *    foreign `[redacted]|#` loses its comment (no leak).
  *
  * Only pure functions and env; no database, no tmux, no network.
  */
@@ -2373,6 +2388,408 @@ foreach ([
     assert_true($secs !== null && $secs < 2.0, "H18 timing via {$via}: under 2 seconds");
     $result = json_decode($stdout, true);
     assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H18 timing via {$via}: useful text survives");
+}
+
+echo "H19 to H23 helpers\n";
+/**
+ * A FIX case: S is gone and every $keep string stays via redact(), clean(TEXT_MAX_CHARS) and redact_input();
+ * redact and redact_input are idempotent; when $expected is given, redact's output is exactly that.
+ */
+function h19_fix(string $label, string $in, ?string $expected, array $keep = ['user: app']): void
+{
+    $secret = 'Zq7mW2xR8v';
+    $viaRedact = hredact($in);
+    $viaInput = rin(['input' => $in]);
+    $outs = [
+        'redact' => is_string($viaRedact) ? $viaRedact : null,
+        'clean' => (clean($in, HistoryText::TEXT_MAX_CHARS)['text'] ?? null),
+        'redact_input' => is_array($viaInput) && is_string($viaInput['input'] ?? null) ? $viaInput['input'] : null,
+    ];
+    foreach ($outs as $via => $out) {
+        assert_true(is_string($out), "{$label}: {$via} returns a string");
+        assert_true(is_string($out) && !str_contains($out, $secret), "{$label}: {$via} removes the secret");
+        foreach ($keep as $k) {
+            assert_true(is_string($out) && str_contains($out, $k), "{$label}: {$via} keeps '{$k}'");
+        }
+    }
+    if ($expected !== null) {
+        assert_equal($expected, $viaRedact, "{$label}: redact gives the exact output");
+    }
+    assert_equal($viaRedact, hredact((string) $outs['redact']), "{$label}: redact is idempotent");
+    assert_equal($viaInput, rin(['input' => (string) $outs['redact_input']]), "{$label}: redact_input is idempotent");
+}
+
+/** A control: redact(), clean(TEXT_MAX_CHARS) and redact_input() all return $expected (the input itself by default). */
+function h19_control(string $label, string $in, ?string $expected = null): void
+{
+    $expected ??= $in;
+    assert_equal($expected, hredact($in), "{$label}: redact preserves bytes");
+    assert_equal($expected, clean($in, HistoryText::TEXT_MAX_CHARS)['text'] ?? null, "{$label}: clean preserves bytes");
+    assert_equal(['input' => $expected], rin(['input' => $in]), "{$label}: redact_input preserves bytes");
+}
+
+$S19 = 'Zq7mW2xR8v';
+$g19 = "f.yml:3:password: |\nf.yml-4-  {$S19}\nf.yml-5-user: app\n";
+$gx19 = "f.yml:3:password: [redacted]\nf.yml-5-user: app\n";
+$e19 = static fn (string $s): string => substr((string) json_encode($s), 1, -1);
+$enc19 = static function (string $s, int $depth): string {
+    for ($i = 0; $i < $depth; $i++) {
+        $s = (string) json_encode($s);
+    }
+
+    return $s;
+};
+assert_equal("f.yml:3:password: |\\nf.yml-4-  {$S19}\\nf.yml-5-user: app\\n", $e19($g19), 'H19 precondition: $e escapes one level without the outer quotes');
+
+echo "H19: grep output at JSON depth 2 and 3 (C1)\n";
+// Intent: grep/ripgrep output (`file:N:` match line, `file-N-` context lines) holding a secret block scalar must
+// lose the body when the whole text is JSON-encoded twice or three times, keep `user: app`, and be idempotent via
+// redact(), clean() and redact_input(). The base shape has an exact output (the depth-0 $gx encoded the same way);
+// the variants (no filename, CRLF, list item, nested key with a blank context line, a `# see "doc"` comment, a
+// quoted key, a content/out wrapper) are checked by the FIX invariants. The same texts under `description` with a
+// `hello` body stay byte for byte.
+foreach ([2, 3] as $d19) {
+    h19_fix("H19 base depth {$d19}", $enc19($g19, $d19), $enc19($gx19, $d19));
+}
+$variants19 = [
+    'no filename' => static fn (string $k, string $b): string => "3:{$k}: |\n4-  {$b}\n5-user: app\n",
+    'CRLF' => static fn (string $k, string $b): string => "f.yml:3:{$k}: |\r\nf.yml-4-  {$b}\r\nf.yml-5-user: app\r\n",
+    'list item' => static fn (string $k, string $b): string => "f.yml:3:- {$k}: |\nf.yml-4-    {$b}\nf.yml-5-  user: app\n",
+    'nested key, blank context line' => static fn (string $k, string $b): string => "f.yml-2-db:\nf.yml:3:  {$k}: |\nf.yml-4-    {$b}\nf.yml-5-\nf.yml-6-  user: app\n",
+    'comment with quotes' => static fn (string $k, string $b): string => "f.yml:3:{$k}: | # see \"doc\"\nf.yml-4-  {$b}\nf.yml-5-user: app\n",
+    'quoted key' => static fn (string $k, string $b): string => "f.yml:3:\"{$k}\": |\nf.yml-4-  {$b}\nf.yml-5-user: app\n",
+];
+foreach ($variants19 as $vLabel => $build) {
+    foreach ([2, 3] as $d19) {
+        h19_fix("H19 {$vLabel} depth {$d19}", $enc19($build('password', $S19), $d19), null);
+        h19_control("H19 non-secret {$vLabel} depth {$d19}", $enc19($build('description', 'hello'), $d19));
+    }
+}
+h19_fix('H19 content/out wrapper', (string) json_encode(['content' => json_encode(['out' => $g19])]), null);
+$gOk19 = "f.yml:3:description: |\nf.yml-4-  hello\nf.yml-5-user: app\n";
+foreach ([2, 3] as $d19) {
+    h19_control("H19 non-secret base depth {$d19}", $enc19($gOk19, $d19));
+}
+h19_control('H19 non-secret content/out wrapper', (string) json_encode(['content' => json_encode(['out' => $gOk19])]));
+
+echo "H20: a ' or b' lead before escaped grep or diff text (C2)\n";
+// Intent: a py-repr (`'...'`) or bytes-repr (`b'...'`) fragment of one-level-escaped grep or diff-gutter text
+// whose lead quote sits at the start of the text or right after a raw LF must lose the secret body and keep
+// `user: app`, with the exact output being the redacted text escaped the same way. Any other lead (`out: `, `['`,
+// `= '`) is an accepted limit and is deliberately not tested here.
+$diff20 = " password: |\n+  {$S19}\n user: app\n";
+$diffx20 = " password: [redacted]\n user: app\n";
+$diffOk20 = " description: |\n+  hello\n user: app\n";
+$leads20 = ['start' => "'", 'b start' => "b'", 'after LF' => "x\n'", 'b after LF' => "x\nb'"];
+foreach ($leads20 as $lLabel => $lead) {
+    h19_fix("H20 grep / {$lLabel}", $lead . $e19($g19) . "'", $lead . $e19($gx19) . "'");
+    h19_fix("H20 diff gutter / {$lLabel}", $lead . $e19($diff20) . "'", $lead . $e19($diffx20) . "'");
+    h19_control("H20 non-secret grep / {$lLabel}", $lead . $e19($gOk19) . "'");
+    h19_control("H20 non-secret diff gutter / {$lLabel}", $lead . $e19($diffOk20) . "'");
+}
+
+echo "H21: raw lone CR (C3)\n";
+// Intent: redact() turns every CR not followed by LF (after ANSI stripping) into LF, so a block scalar whose
+// lines end in a lone CR loses its body like an LF one and keeps `user: app`. A CRLF pair is never touched, and a
+// non-secret control comes back with only its lone CRs turned into LF. A JSON-escaped lone `\r` is an accepted
+// limit and is not tested.
+h19_fix('H21 unmatched quote and comment', "x\" password: | # see \"doc\"\r  {$S19}\ruser: app\r", "x\" password: [redacted]\nuser: app\n");
+h19_fix('H21 no prefix, no comment', "password: |\r  {$S19}\ruser: app\r", "password: [redacted]\nuser: app\n");
+h19_fix('H21 no prefix', "password: | # see \"doc\"\r  {$S19}\ruser: app\r", "password: [redacted]\nuser: app\n");
+h19_fix('H21 no comment', "x\" password: |\r  {$S19}\ruser: app\r", "x\" password: [redacted]\nuser: app\n");
+assert_equal("a\nb", hredact("a\rb"), 'H21 redact turns a lone CR into LF');
+assert_equal("a\n\nb", hredact("a\r\rb"), 'H21 redact turns each of two lone CRs into LF');
+assert_equal("a\n", hredact("a\r"), 'H21 redact turns a trailing lone CR into LF');
+assert_equal("a\r\nb", hredact("a\r\nb"), 'H21 redact leaves CRLF alone');
+assert_equal("a\r\nb", hredact("a\r\e[0m\nb"), 'H21 a CR followed by LF once ANSI codes are stripped stays a CR');
+h19_control('H21 non-secret lone CR', "description: |\r  hello\ruser: app\r", "description: |\n  hello\nuser: app\n");
+h19_control('H21 non-secret quoted lone CR', "x\" description: | # see \"doc\"\r  hello\ruser: app\r", "x\" description: | # see \"doc\"\n  hello\nuser: app\n");
+
+echo "H22: block-head comment with backslash escapes after an unmatched quote (C4)\n";
+// Intent: `x" password: | # <comment>` where the comment holds backslash escapes inside quotes (`"C:\new"`,
+// `"a\nb"`, `x "C:\new\a" y`, all literal backslashes) must lose the comment and the body and keep `user: app`,
+// also for `>-`, CRLF and grep, diff `+` and `cat -n` gutters (fail closed). The pinned sibling loss: with an
+// `out: ` lead and literal `\n` breaks, the redaction runs to the raw line break, so `user: app` is lost while
+// `next` on the following raw line stays. Non-secret controls stay byte for byte.
+$bs22 = chr(92);
+$comments22 = [
+    'C:\\new' => '# see "C:' . $bs22 . 'new"',
+    'a\\nb' => '# see "a' . $bs22 . 'nb"',
+    'C:\\new\\a in words' => '# x "C:' . $bs22 . 'new' . $bs22 . 'a" y',
+];
+assert_equal("x\" password: | # see \"C:\\new\"\n  {$S19}\nuser: app\n", "x\" password: | {$comments22['C:\\new']}\n  {$S19}\nuser: app\n", 'H22 precondition: the builder reproduces the Contract input');
+foreach ($comments22 as $cLabel => $com22) {
+    foreach (['|', '>-'] as $ind22) {
+        h19_fix("H22 {$cLabel} / {$ind22}", "x\" password: {$ind22} {$com22}\n  {$S19}\nuser: app\n", "x\" password: [redacted]\nuser: app\n");
+        h19_control("H22 non-secret {$cLabel} / {$ind22}", "x\" description: {$ind22} {$com22}\n  hello\nuser: app\n");
+    }
+}
+$com22 = $comments22['C:\\new'];
+$shapes22 = [
+    'CRLF' => static fn (string $k, string $b): string => "x\" {$k}: | {$com22}\r\n  {$b}\r\nuser: app\r\n",
+    'raw grep gutter' => static fn (string $k, string $b): string => "f.yml:3:x\" {$k}: | {$com22}\nf.yml-4-  {$b}\nf.yml-5-user: app\n",
+    'diff + gutter' => static fn (string $k, string $b): string => "+x\" {$k}: | {$com22}\n+  {$b}\n+user: app\n",
+    'cat -n gutter' => static fn (string $k, string $b): string => "     1\tx\" {$k}: | {$com22}\n     2\t  {$b}\n     3\tuser: app\n",
+];
+foreach ($shapes22 as $sLabel => $build) {
+    h19_fix("H22 {$sLabel}", $build('password', $S19), null);
+    h19_control("H22 non-secret {$sLabel}", $build('description', 'hello'));
+}
+// Accepted sibling loss, pinned: single quotes, so the first three breaks are literal backslash-n.
+$pin22 = 'out: x" password: | # see "doc"\n  ' . $S19 . '\nuser: app\n' . "\nnext\n";
+h19_fix('H22 pinned sibling loss', $pin22, 'out: x" password: [redacted]' . "\nnext\n", ['next']);
+h19_control('H22 non-secret pinned shape', 'out: x" description: | # see "doc"\n  hello\nuser: app\n' . "\nnext\n");
+
+echo "H23: performance of the H19 to H22 shapes\n";
+// Intent: each FIX shape repeated (whole units after a useful prefix) to 58000 and 116000 bytes finishes under 2 s
+// via clean() and redact_input(), is not wiped to the marker, keeps the prefix, leaks no secret, and grows less
+// than 4x (plus 0.25 s of process noise) when the input doubles.
+$units23 = [
+    'C1 depth 2' => $enc19($g19, 2) . "\n",
+    'C1 depth 3' => $enc19($g19, 3) . "\n",
+    'C2 quote lead after LF' => "'" . $e19($g19) . "'\n",
+    'C2 b quote lead, diff gutter' => "b'" . $e19($diff20) . "'\n",
+    'C3 lone CR' => "x\" password: | # see \"doc\"\r  {$S19}\ruser: app\r",
+    'C4 escaped comment' => "x\" password: | {$com22}\n  {$S19}\nuser: app\n",
+    'C4 pinned shape' => $pin22,
+];
+foreach ($units23 as $label => $unit) {
+    $previous23 = [];
+    foreach ([58000, 116000] as $size23) {
+        $prefix23 = "ordinary useful\n";
+        $timed = $prefix23 . str_repeat($unit, intdiv($size23 - strlen($prefix23), strlen($unit)) + 1);
+        assert_true(strlen($timed) >= $size23, "H23 {$label} {$size23}: input is at least {$size23} bytes");
+        foreach ([
+            'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs, $stdout] = h17_child($timed, $call);
+            assert_true($secs !== null && $secs < 2.0, sprintf('H23 %s %d via %s: took %s s (limit 2.0 s)', $label, $size23, $via, $secs === null ? 'over 20 or failed' : sprintf('%.3f', $secs)));
+            $result = json_decode($stdout, true);
+            assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H23 {$label} {$size23} via {$via}: not wiped, useful text survives");
+            assert_true(is_array($result) && ($result['leak'] ?? true) === false, "H23 {$label} {$size23} via {$via}: no secret in the output");
+            if (isset($previous23[$via]) && $secs !== null) {
+                assert_true($secs < 4 * $previous23[$via] + 0.25, "H23 {$label} via {$via}: bounded growth when the input doubles");
+            }
+            $previous23[$via] = $secs;
+        }
+    }
+}
+
+echo "H24: a lone CR inside a secret block body line (C3a)\n";
+// Intent: C3 turns a lone CR into LF, and that must not split a secret block body line so that the text after
+// the CR escapes redaction (fail closed). For a body line holding a lone CR (secret after the CR, unindented or
+// indented; secret before the CR; several CRs), under no gutter, grep, diff `+` and `cat -n` gutters, a `- ` list
+// item key, `>-`, and with more normal body lines after it, S is gone and the sibling stays via redact(), clean()
+// and redact_input(), idempotently. The main raw shape has an exact output. The same texts under `description`
+// with `hello` change only by each lone CR becoming LF. Accepted limits, not tested: a ' or b' lead with an
+// under-indented body, a JSON-escaped lone `\r`, the C5 family.
+h19_fix('H24 main shape', "password: |\n  part1\r{$S19}\nuser: app\n", "password: [redacted]\nuser: app\n");
+h19_fix('H24 grep gutter, Contract input', "f.yml:3:password: |\nf.yml-4-  part1\r  {$S19}\nf.yml-5-user: app\n", null, ['f.yml-5-user: app']);
+$bodies24 = [
+    'secret after CR, unindented' => static fn (string $v): string => "part1\r{$v}",
+    'secret after CR, two spaces' => static fn (string $v): string => "part1\r  {$v}",
+    'secret after CR, four spaces' => static fn (string $v): string => "part1\r    {$v}",
+    'secret before CR' => static fn (string $v): string => "{$v}\rpart2",
+    'several CRs' => static fn (string $v): string => "part1\rpart2\r{$v}\rpart3",
+];
+$shapes24 = [
+    'no gutter' => [static fn (string $k, string $b): string => "{$k}: |\n  {$b}\nuser: app\n", 'user: app'],
+    'grep gutter' => [static fn (string $k, string $b): string => "f.yml:3:{$k}: |\nf.yml-4-  {$b}\nf.yml-5-user: app\n", 'f.yml-5-user: app'],
+    'diff + gutter' => [static fn (string $k, string $b): string => " {$k}: |\n+  {$b}\n user: app\n", ' user: app'],
+    'cat -n gutter' => [static fn (string $k, string $b): string => "     1\t{$k}: |\n     2\t  {$b}\n     3\tuser: app\n", "     3\tuser: app"],
+    'list item key' => [static fn (string $k, string $b): string => "- {$k}: |\n    {$b}\n  user: app\n", '  user: app'],
+    '>- indicator' => [static fn (string $k, string $b): string => "{$k}: >-\n  {$b}\nuser: app\n", 'user: app'],
+    'more body lines after' => [static fn (string $k, string $b): string => "{$k}: |\n  {$b}\n  part8\n  part9\nuser: app\n", 'user: app'],
+];
+$lf24 = static fn (string $s): string => (string) preg_replace('/\r(?!\n)/', "\n", $s);
+foreach ($shapes24 as $sLabel => [$build, $keep24]) {
+    foreach ($bodies24 as $bLabel => $body) {
+        h19_fix("H24 {$sLabel} / {$bLabel}", $build('password', $body($S19)), null, [$keep24]);
+        $ok24 = $build('description', $body('hello'));
+        h19_control("H24 non-secret {$sLabel} / {$bLabel}", $ok24, $lf24($ok24));
+    }
+}
+$ctl24 = "description: |\n  part1\rhello\nuser: app\n";
+h19_control('H24 non-secret Contract control', $ctl24, "description: |\n  part1\nhello\nuser: app\n");
+$units24 = [
+    'main shape' => "password: |\n  part1\r{$S19}\nuser: app\n",
+    'grep gutter' => "f.yml:3:password: |\nf.yml-4-  part1\r  {$S19}\nf.yml-5-user: app\n",
+];
+foreach ($units24 as $label => $unit) {
+    $previous24 = [];
+    foreach ([58000, 116000] as $size24) {
+        $prefix24 = "ordinary useful\n";
+        $timed = $prefix24 . str_repeat($unit, intdiv($size24 - strlen($prefix24), strlen($unit)) + 1);
+        assert_true(strlen($timed) >= $size24, "H24 timing {$label} {$size24}: input is at least {$size24} bytes");
+        foreach ([
+            'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs, $stdout] = h17_child($timed, $call);
+            assert_true($secs !== null && $secs < 2.0, sprintf('H24 timing %s %d via %s: took %s s (limit 2.0 s)', $label, $size24, $via, $secs === null ? 'over 20 or failed' : sprintf('%.3f', $secs)));
+            $result = json_decode($stdout, true);
+            assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H24 timing {$label} {$size24} via {$via}: not wiped, useful text survives");
+            assert_true(is_array($result) && ($result['leak'] ?? true) === false, "H24 timing {$label} {$size24} via {$via}: no secret in the output");
+            if (isset($previous24[$via]) && $secs !== null) {
+                assert_true($secs < 4 * $previous24[$via] + 0.25, "H24 timing {$label} via {$via}: bounded growth when the input doubles");
+            }
+            $previous24[$via] = $secs;
+        }
+    }
+}
+
+echo "H25: a block-head comment ends at the first CR or LF (C3b)\n";
+// Intent: in a C3 shape (lone CR as the only separator) a block-head comment ends at the first CR or LF, so a later
+// LF does not pull the sibling and following lines into the redaction. Exact outputs follow C3's forms: the head
+// becomes `password: [redacted]`, lone CRs become LF, CRLF stays. Covered: with and without the `x" ` prefix, no
+// comment, `# c` and `# see "doc"`, endings `\r\n` and `\rmore\n`, a grep-prefixed head, a C3 unit followed by an
+// LF-separated YAML block, and a 2000-line lone-CR run that must not collapse. Non-secret controls change only by
+// lone CRs becoming LF. Timing as H23.
+$lf25 = static fn (string $s): string => (string) preg_replace('/\r(?!\n)/', "\n", $s);
+$ends25 = ['CRLF end' => ["\r\n", "\r\n"], 'CR more LF end' => ["\rmore\n", "\nmore\n"]];
+foreach (['x" prefix' => 'x" ', 'no prefix' => ''] as $pLabel => $pre25) {
+    foreach (['no comment' => '', 'plain comment' => ' # c', 'quoted comment' => ' # see "doc"'] as $cLabel => $com25) {
+        foreach ($ends25 as $eLabel => [$endIn25, $endOut25]) {
+            $keep25 = $eLabel === 'CR more LF end' ? ['user: app', 'more'] : ['user: app'];
+            h19_fix("H25 {$pLabel} / {$cLabel} / {$eLabel}", "{$pre25}password: |{$com25}\r  {$S19}\ruser: app{$endIn25}", "{$pre25}password: [redacted]\nuser: app{$endOut25}", $keep25);
+            $ok25 = "{$pre25}description: |{$com25}\r  hello\ruser: app{$endIn25}";
+            h19_control("H25 non-secret {$pLabel} / {$cLabel} / {$eLabel}", $ok25, $lf25($ok25));
+        }
+    }
+}
+foreach (['plain comment' => ' # c', 'quoted comment' => ' # see "doc"'] as $cLabel => $com25) {
+    foreach ($ends25 as $eLabel => [$endIn25, $endOut25]) {
+        $in25 = "f.yml:3:password: |{$com25}\rf.yml-4-  {$S19}\rf.yml-5-user: app{$endIn25}";
+        h19_fix("H25 grep head / {$cLabel} / {$eLabel}", $in25, "f.yml:3:password: [redacted]\nf.yml-5-user: app{$endOut25}", ['f.yml-5-user: app']);
+        $ok25 = "f.yml:3:description: |{$com25}\rf.yml-4-  hello\rf.yml-5-user: app{$endIn25}";
+        h19_control("H25 non-secret grep head / {$cLabel} / {$eLabel}", $ok25, $lf25($ok25));
+    }
+}
+$follow25 = static fn (string $k, string $b): string => "x\" {$k}: | # see \"doc\"\r  {$b}\ruser: app\r\nnext\n{$k}: |\n  {$b}\nhost: db1\n";
+h19_fix('H25 C3 unit then LF YAML block', $follow25('password', $S19), "x\" password: [redacted]\nuser: app\r\nnext\npassword: [redacted]\nhost: db1\n", ['user: app', 'next', 'host: db1']);
+h19_control('H25 non-secret C3 unit then LF YAML block', $follow25('description', 'hello'), $lf25($follow25('description', 'hello')));
+$long25 = static fn (string $k, string $b): string => "{$k}: | # c\r  {$b}\r" . str_repeat("line of useful output\r", 2000) . "end\n";
+$longIn25 = $long25('password', $S19);
+h19_fix('H25 long lone-CR run', $longIn25, "password: [redacted]\n" . str_repeat("line of useful output\n", 2000) . "end\n", ['line of useful output', 'end']);
+$longRin25 = rin(['input' => $longIn25]);
+foreach ([
+    'redact' => hredact($longIn25),
+    'clean' => clean($longIn25, HistoryText::TEXT_MAX_CHARS)['text'] ?? null,
+    'redact_input' => is_array($longRin25) ? ($longRin25['input'] ?? null) : null,
+] as $via => $out25) {
+    assert_true(is_string($out25) && strlen($out25) > 1000, "H25 long lone-CR run: {$via} output is well over 1000 bytes (not collapsed)");
+    assert_true(is_string($out25) && substr_count($out25, 'line of useful output') === 2000, "H25 long lone-CR run: {$via} keeps all 2000 useful lines");
+}
+h19_control('H25 non-secret long lone-CR run', $long25('description', 'hello'), $lf25($long25('description', 'hello')));
+$unit25 = "x\" password: | # see \"doc\"\r  {$S19}\ruser: app\r\n";
+$previous25 = [];
+foreach ([58000, 116000] as $size25) {
+    $prefix25 = "ordinary useful\n";
+    $count25 = intdiv($size25 - strlen($prefix25), strlen($unit25)) + 1;
+    $timed = $prefix25 . str_repeat($unit25, $count25);
+    assert_true(strlen($timed) >= $size25, "H25 timing {$size25}: input is at least {$size25} bytes");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = h17_child($timed, $call);
+        assert_true($secs !== null && $secs < 2.0, sprintf('H25 timing %d via %s: took %s s (limit 2.0 s)', $size25, $via, $secs === null ? 'over 20 or failed' : sprintf('%.3f', $secs)));
+        $result = json_decode($stdout, true);
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H25 timing {$size25} via {$via}: not wiped, useful text survives");
+        assert_true(is_array($result) && ($result['leak'] ?? true) === false, "H25 timing {$size25} via {$via}: no secret in the output");
+        assert_true(is_array($result) && str_contains((string) ($result['text'] ?? ''), 'user: app'), "H25 timing {$size25} via {$via}: user: app kept");
+        // At 116000 the redacted text (~78 KB) is over TEXT_MAX_CHARS, so redact_input trims it by design; the
+        // over-redaction check then covers the kept part only (below, in process).
+        if ($via === 'redact_input' && $size25 === 58000) {
+            assert_true(is_array($result) && ($result['sib'] ?? 0) === $count25, "H25 timing {$size25} via redact_input: every unit keeps its user: app");
+        }
+        if (isset($previous25[$via]) && $secs !== null) {
+            assert_true($secs < 4 * $previous25[$via] + 0.25, "H25 timing via {$via}: bounded growth when the input doubles");
+        }
+        $previous25[$via] = $secs;
+    }
+    if ($size25 === 116000) {
+        $big25 = rin(['input' => $timed]);
+        $bigOut25 = is_array($big25) && is_string($big25['input'] ?? null) ? $big25['input'] : '';
+        $markerAt25 = strpos($bigOut25, "\n\u{2026}[trimmed: ");
+        assert_true($markerAt25 !== false, 'H25 timing 116000 via redact_input: the output is trimmed (over TEXT_MAX_CHARS)');
+        $kept25 = $markerAt25 === false ? $bigOut25 : substr($bigOut25, 0, $markerAt25);
+        $head25 = 'x" password: [redacted]' . "\n";
+        $sibling25 = "user: app\r\n";
+        $heads25 = 0;
+        $bad25 = 0;
+        for ($at25 = strpos($kept25, $head25); $at25 !== false; $at25 = strpos($kept25, $head25, $at25 + 1)) {
+            $heads25++;
+            $after25 = substr($kept25, $at25 + strlen($head25), strlen($sibling25));
+            if ($after25 !== substr($sibling25, 0, strlen($after25))) {
+                $bad25++;
+            }
+        }
+        assert_true($heads25 > 1000, "H25 timing 116000 via redact_input: the kept part holds over 1000 redacted heads ({$heads25})");
+        assert_equal(0, $bad25, 'H25 timing 116000 via redact_input: every redacted head in the kept part is followed by its user: app');
+    }
+}
+
+echo "H26: an escaped lone CR inside a head comment in JSON-encoded text (C3c)\n";
+// Intent: in JSON-encoded text (depth 1 and 2), a block-head comment holding an escaped lone `\r` (a raw CR only in
+// the decoded view) must still end at the escaped `\n`, so the escaped body is redacted and `user: app` kept, via
+// redact(), clean() and redact_input(), idempotently. The base example has exact outputs (depth 1 from the Contract,
+// depth 2 the same redacted text encoded twice). The escaped CR-ended api_key shape is the escaped lone-`\r`
+// accepted limit for siblings, so only S gone and idempotence are asserted there. Non-secret controls stay byte for
+// byte. Accepted limit, not tested: raw lone-CR line ends plus a lone CR inside a body line with unindented text.
+$builders26 = [
+    'base' => [static fn (string $k, string $b): string => "{$k}: | # a\rb\n  {$b}\nuser: app\n", 'user: app'],
+    'x" lead' => [static fn (string $k, string $b): string => "x\" {$k}: | # a\rb\n  {$b}\nuser: app\n", 'user: app'],
+    'plain comment with CR' => [static fn (string $k, string $b): string => "{$k}: | # c\rd\n  {$b}\nuser: app\n", 'user: app'],
+    'quoted comment, CR after quotes' => [static fn (string $k, string $b): string => "{$k}: | # see \"doc\"\rmore\n  {$b}\nuser: app\n", 'user: app'],
+    'quoted comment, CR inside quotes' => [static fn (string $k, string $b): string => "{$k}: | # see \"do\rc\"\n  {$b}\nuser: app\n", 'user: app'],
+    'x" lead, quoted comment with CR' => [static fn (string $k, string $b): string => "x\" {$k}: | # see \"doc\"\rmore\n  {$b}\nuser: app\n", 'user: app'],
+    'grep head, comment with CR' => [static fn (string $k, string $b): string => "f.yml:3:{$k}: | # c\rd\nf.yml-4-  {$b}\nf.yml-5-user: app\n", 'f.yml-5-user: app'],
+];
+assert_equal('"password: | # a\\rb\\n  ' . $S19 . '\\nuser: app\\n"', $enc19($builders26['base'][0]('password', $S19), 1), 'H26 precondition: depth 1 is the Contract input');
+h19_fix('H26 base depth 1, Contract example', $enc19($builders26['base'][0]('password', $S19), 1), "\"password: [redacted]\\nuser: app\\n\"");
+h19_fix('H26 base depth 2', $enc19($builders26['base'][0]('password', $S19), 2), $enc19("password: [redacted]\nuser: app\n", 2));
+foreach ($builders26 as $bLabel => [$build, $keep26]) {
+    foreach ([1, 2] as $d26) {
+        if ($bLabel !== 'base') {
+            h19_fix("H26 {$bLabel} depth {$d26}", $enc19($build('password', $S19), $d26), null, [$keep26]);
+        }
+        h19_control("H26 non-secret {$bLabel} depth {$d26}", $enc19($build('description', 'hello'), $d26));
+    }
+    h19_fix("H26 {$bLabel} content/out wrapper", (string) json_encode(['content' => json_encode(['out' => $build('password', $S19)])]), null, [$keep26]);
+    h19_control("H26 non-secret {$bLabel} content/out wrapper", (string) json_encode(['content' => json_encode(['out' => $build('description', 'hello')])]));
+}
+// Accepted sibling limit (escaped lone `\r` line ends): only S gone and idempotence.
+$crEnded26 = static fn (string $k, string $b): string => (string) json_encode("x\" - {$k}: | # see \"C:\\new\"\r    {$b}\r  user: app\r\rmore\n");
+h19_fix('H26 escaped CR-ended api_key shape', $crEnded26('api_key', $S19), null, []);
+h19_control('H26 non-secret escaped CR-ended shape', $crEnded26('description', 'hello'));
+$unit26 = $enc19($builders26['base'][0]('password', $S19), 1) . "\n";
+$previous26 = [];
+foreach ([58000, 116000] as $size26) {
+    $prefix26 = "ordinary useful\n";
+    $count26 = intdiv($size26 - strlen($prefix26), strlen($unit26)) + 1;
+    $timed = $prefix26 . str_repeat($unit26, $count26);
+    assert_true(strlen($timed) >= $size26, "H26 timing {$size26}: input is at least {$size26} bytes");
+    foreach ([
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = h17_child($timed, $call);
+        assert_true($secs !== null && $secs < 2.0, sprintf('H26 timing %d via %s: took %s s (limit 2.0 s)', $size26, $via, $secs === null ? 'over 20 or failed' : sprintf('%.3f', $secs)));
+        $result = json_decode($stdout, true);
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H26 timing {$size26} via {$via}: not wiped, useful text survives");
+        assert_true(is_array($result) && ($result['leak'] ?? true) === false, "H26 timing {$size26} via {$via}: no secret in the output");
+        assert_true(is_array($result) && str_contains((string) ($result['text'] ?? ''), 'user: app'), "H26 timing {$size26} via {$via}: user: app kept");
+        // Above TEXT_MAX_CHARS the output is trimmed by design, so the exact sibling count is checked at 58000 only.
+        if ($via === 'redact_input' && $size26 === 58000) {
+            assert_true(is_array($result) && ($result['sib'] ?? 0) === $count26, "H26 timing {$size26} via redact_input: every unit keeps its user: app");
+        }
+        if (isset($previous26[$via]) && $secs !== null) {
+            assert_true($secs < 4 * $previous26[$via] + 0.25, "H26 timing via {$via}: bounded growth when the input doubles");
+        }
+        $previous26[$via] = $secs;
+    }
 }
 
 test_exit();
