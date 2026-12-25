@@ -11,10 +11,12 @@ final class TextScrubber
      * also inside a JSON-escaped string (`\"ab\\\"c\"`); deeper escapes keep the plain first-quote close. A value that
      * closes on a later line is redacted through its close (a quoted key can span lines); one that never closes is
      * redacted to the end of its line, so it never keeps its later words; that comes before the plain first-quote closers,
-     * which would otherwise end an unclosed value at an escaped quote.
+     * which would otherwise end an unclosed value at an escaped quote. A JSON-escaped value closing on a later line keeps
+     * the text after its close only when whitespace, `,` `;` `}` `]` `)` `"` `\` or the end follows, since that `\"` may
+     * open the next line's value; otherwise it is redacted to the end of the closing line.
      */
     private const QUOTED = '"(?:[^"\\\\]|\\\\[\s\S])*+"'
-        . '|\\\\"(?:[^"\\\\\n]|\\\\[^"\\\\\n]|\\\\\\\\(?:[^"\\\\\n]|\\\\\\\\|\\\\"))*+\\\\"'
+        . '|\\\\"(?:[^"\\\\\n]|\\\\[^"\\\\\n]|\\\\\\\\(?:[^"\\\\\n]|\\\\\\\\|\\\\"))*+\\\\"|\\\\"(?:[^"\\\\]|\\\\[^"\\\\]|\\\\\\\\(?:[^"\\\\]|\\\\\\\\|\\\\"))*+\\\\"(?:(?=[\s,;}\])"\\\\]|$)|[^\n]*+)'
         . '|\'(?:[^\'\\\\]|\\\\[\s\S])*+\''
         . '|(?:"|\\\\"|\')[^\n]*+'
         . '|\\\\*"[^"]*"|\\\\*\'[^\']*\''
