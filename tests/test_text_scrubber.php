@@ -35,6 +35,16 @@ declare(strict_types=1);
  *  - an unclosed quote (`password: "abc def`, `password: 'abc def`) loses the rest of its line, the next line stays;
  *  - a quoted value that closes on a later line is redacted through its closing quote (`password: "abc\ndef" tail`,
  *    single quotes, an escaped quote before the newline) and the text after the close stays;
+ *  - a JSON-escaped quoted value holding a real newline (`{"m":"password: \"ab cd<LF>SECRET2 more\" end"}`, the bare
+ *    `msg password: \"...` form) loses every part and keeps `end`, like the plain `"..."` form; with several newlines,
+ *    CRLF, `\'`, `token`/`api_key`/`secret` keys or an escaped JSON key the parts are gone (over-redaction accepted);
+ *    `note: \"ab<LF>cd\" end` keeps `end`; 300 KB of the leak shape scrubs in under a second;
+ *  - an unclosed `\"` value never closes on a later line's opening `\"` (a second key's value, quoted speech two lines
+ *    on, `\"x` glued to text), bare and JSON-wrapped: both values are gone (over-redaction accepted). Not required: an
+ *    opening `\"` followed by a space on the next line, and consecutive unclosed plain `"` values;
+ *  - a value closing on a later line with a word character right after the close (`\"docs token: \"SECRET2 more`)
+ *    redacts the rest of that line. Not required: a close followed by whitespace or `, ; } ] ) " \`, and a key ending
+ *    the closing line with its value on the next line;
  *  - an even number of backslashes before a quote closes the value (`password: "ab\\" end` keeps `end`);
  *  - an unclosed value holding an escaped quote (`password="abc\"def ghi jkl`, raw and escaped JSON, `'it\'s ...`,
  *    `Authorization: Bearer "a\"b c d`) is still redacted to the end of its line, leaving no fragment;
@@ -346,6 +356,107 @@ inbox_group('a quoted value closing on a later line, even backslashes before a q
         $out = TextScrubber::scrub($input, 300);
         assert_true(!str_contains($out, 'ab') && !str_contains($out, 'a"b'), "{$label}: the value is gone from '{$out}' (input {$input})");
         assert_true(str_contains($out, $tail), "{$label}: the text after the closing quote remains in '{$out}' (input {$input})");
+    }
+});
+
+inbox_group('a JSON-escaped quoted value holding a real newline is redacted whole', static function (): void {
+    $secrets = ['ab', 'cd', 'SECRET2', 'more'];
+    $keepEnd = [
+        'json-wrapped \\" across a newline' => "{\"m\":\"password: \\\"ab cd\nSECRET2 more\\\" end\"}",
+        'bare \\" across a newline' => "msg password: \\\"ab cd\nSECRET2 more\\\" end",
+        'plain " across a newline' => "password: \"ab cd\nSECRET2 more\" end",
+    ];
+
+    foreach ($keepEnd as $label => $input) {
+        $out = TextScrubber::scrub($input, 2000);
+
+        foreach ($secrets as $secret) {
+            assert_true(!str_contains($out, $secret), "{$label}: '{$secret}' is gone from '{$out}'");
+        }
+
+        assert_true($out !== '', "{$label}: the result is not empty");
+        assert_true(mb_strlen($out) <= 2000, "{$label}: within the bound");
+        assert_true(str_contains($out, 'end'), "{$label}: the text after the closing quote remains in '{$out}'");
+    }
+
+    $failClosed = [
+        'several newlines' => "{\"m\":\"password: \\\"ab\ncd\nSECRET2\nmore\\\" end\"}",
+        'CRLF inside' => "{\"m\":\"password: \\\"ab cd\r\nSECRET2 more\\\" end\"}",
+        'bare CRLF inside' => "msg password: \\\"ab cd\r\nSECRET2 more\\\" end",
+        "single-quoted \\'" => "msg password: \\'ab cd\nSECRET2 more\\' end",
+        "json-wrapped single-quoted \\'" => "{\"m\":\"password: \\'ab cd\nSECRET2 more\\' end\"}",
+        'token key' => "{\"m\":\"token: \\\"ab cd\nSECRET2 more\\\" end\"}",
+        'api_key = key' => "{\"m\":\"api_key=\\\"ab cd\nSECRET2 more\\\" end\"}",
+        'secret key' => "msg secret: \\\"ab cd\nSECRET2 more\\\" end",
+        'escaped json key' => "{\\\"password\\\": \\\"ab cd\nSECRET2 more\\\"} end",
+    ];
+
+    foreach ($failClosed as $label => $input) {
+        $out = TextScrubber::scrub($input, 2000);
+
+        foreach ($secrets as $secret) {
+            assert_true(!str_contains($out, $secret), "{$label}: '{$secret}' is gone from '{$out}'");
+        }
+
+        assert_true($out !== '', "{$label}: the result is not empty");
+        assert_true(mb_strlen($out) <= 2000, "{$label}: within the bound");
+    }
+
+    foreach (["{\"m\":\"note: \\\"ab\ncd\\\" end\"}", "note: \\\"ab\ncd\\\" end", "{\"m\":\"note: \\\"ab\r\ncd\\\" end\"}"] as $input) {
+        $out = TextScrubber::scrub($input, 2000);
+        assert_true(str_contains($out, 'note') && str_contains($out, 'end'), "a non-secret key keeps its text: '{$out}'");
+    }
+
+    foreach (['json-wrapped' => "{\"m\":\"password: \\\"ab cd\nSECRET2 more\\\" end\"} ", 'bare' => "msg password: \\\"ab cd\nSECRET2 more\\\" end\n"] as $label => $unit) {
+        $input = str_repeat($unit, intdiv(300 * 1024, strlen($unit)));
+        $start = microtime(true);
+        $out = TextScrubber::scrub($input, 2000);
+        $elapsed = microtime(true) - $start;
+        assert_true($elapsed < 1.0, "300 KB of the {$label} leak shape scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
+        assert_true($out !== '' && mb_strlen($out) <= 2000, "300 KB of the {$label} leak shape is not empty and within the bound");
+        assert_true(!str_contains($out, 'SECRET2'), "300 KB of the {$label} leak shape: 'SECRET2' is gone");
+    }
+});
+
+inbox_group('an unclosed escaped value never closes on the next value\'s opening \\"', static function (): void {
+    $cases = [
+        'two password keys' => ["password: \\\"hunter2\npassword: \\\"SECRET2 more", ['hunter2', 'SECRET2', 'more']],
+        'token then api_key' => ["token=\\\"abc\napi_key=\\\"SECRET2 more", ['abc', 'SECRET2', 'more']],
+        'two Bearer headers' => ["Authorization: Bearer \\\"abc\nAuthorization: Bearer \\\"SECRET2 x", ['abc', 'SECRET2']],
+        'quoted speech two lines later' => ["password: \\\"hunter2\nsome harmless note\nhe said \\\"SECRET2 hi\\\" ok", ['hunter2', 'SECRET2']],
+        'escaped quote glued to text' => ["password: \\\"ab\nSECRET2\\\"x end", ['ab', 'SECRET2']],
+    ];
+
+    foreach ($cases as $label => [$input, $secrets]) {
+        foreach (['bare' => $input, 'json-wrapped' => '{"m":"' . $input . '"}'] as $shape => $text) {
+            $out = TextScrubber::scrub($text, 2000);
+
+            foreach ($secrets as $secret) {
+                assert_true(!str_contains($out, $secret), "{$label} ({$shape}): '{$secret}' is gone from '{$out}'");
+            }
+
+            assert_true($out !== '', "{$label} ({$shape}): the result is not empty");
+            assert_true(mb_strlen($out) <= 2000, "{$label} ({$shape}): within the bound");
+        }
+    }
+});
+
+inbox_group('a later-line close followed by a word character redacts the rest of that line', static function (): void {
+    $cases = [
+        'token key after the close' => "password: \\\"hunter2\nsee \\\"docs token: \\\"SECRET2 more",
+        'plain quoted key after the close' => "password: \\\"hunter2\nsee \\\"docs and password: \"SECRET2 more\" ok",
+        'json-wrapped token key after the close' => "{\"m\":\"password: \\\"hunter2\nsee \\\"docs token: \\\"SECRET2 more\"}",
+    ];
+
+    foreach ($cases as $label => $input) {
+        $out = TextScrubber::scrub($input, 2000);
+
+        foreach (['hunter2', 'SECRET2', 'more'] as $secret) {
+            assert_true(!str_contains($out, $secret), "{$label}: '{$secret}' is gone from '{$out}'");
+        }
+
+        assert_true($out !== '', "{$label}: the result is not empty");
+        assert_true(mb_strlen($out) <= 2000, "{$label}: within the bound");
     }
 });
 
