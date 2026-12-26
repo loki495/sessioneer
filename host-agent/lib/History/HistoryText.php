@@ -85,10 +85,31 @@ RE;
      * lines indented deeper than the key's line (deeper than its "- " item
      * marker plus two). Measuring from the key line, not from the first
      * content line, keeps this linear: only a deeper key's block can sit
-     * inside another one.
+     * inside another one. A lone CR also starts a key line: redact() runs the
+     * rules once with it in place, and indentation measured from the raw line
+     * start would let a head after it claim no content or the sibling lines.
+     * A gutter or diff +/- at the raw line start still prefixes the whole line,
+     * so its body lines carry it: that match takes the text up to the last lone
+     * CR into the prefix and measures from there, unless the text after that
+     * CR starts with a gutter, a diff +/- or a space (a diff context lead) of
+     * its own: then it is a line of its own, as with the CR read as LF. After a
+     * gutter a space is indentation only when the next line carries a gutter
+     * too, since only then do the body lines share that prefix. Without such a
+     * prefix, or in that case, the line is left to the match after the CR.
+     * A match that takes text up to a CR needs at least one content line, and
+     * there a content line may leave out the diff column: the +/- before the
+     * CR need not be a diff lead, and a lead read as one would make every body
+     * line spend a column on it, so a body at the least indentation (or one
+     * after a deeper first line, as with |1) would not count and the head
+     * would be removed with the content left in place. Failing instead lets
+     * another gutter, lead or list-marker split, or the match after the CR,
+     * take it. The body's first content line is that requirement, not a
+     * separate lookahead, and a run of empty lines is taken in one step: a
+     * long blank run walked line by line on each attempt ran out of
+     * pcre.backtrack_limit, leaving only the bare marker.
      */
     private const BLOCK_LINES_RAW = <<<'RE'
-/^(?<g>[ \t]*+\d++(?:\t|\xE2\x86\x92))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ \t]*+)(- )?([^\n]*?\[redacted\])[|>](?=\r?\n|\z)(?:\r?\n(?:(?(g)[ \t]*+\d++(?:\t|\xE2\x86\x92))(?(d)[ +-]?)[ \t]*+(?=\r?\n|\z)|(?(g)[ \t]*+\d++(?:\t|\xE2\x86\x92))(?(d)[ +-])\3(?(4)  )[ \t]++[^\n]*+))*+/m
+/(?:^(?:(?=[ \t]*+\d++(?:\t|\xE2\x86\x92)|[+-](?![ ][^ \t\n]))(?<cr>)|)|(?<=\r)(?!\n))(?<g>[ \t]*+\d++(?:\t|\xE2\x86\x92))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?((?(cr)(?<crp>(?:[^\r\n]*+\r(?!\n))++(?![ \t]*+\d++(?:\t|\xE2\x86\x92)|[ ](?(g)(?![^\r\n]*+\r?\n[ \t]*+\d++(?:\t|\xE2\x86\x92)))|[+-](?![ ][^ \t\n])))?))(?<i>[ \t]*+)(?<l>- )?([^\r\n]*?\[redacted\])[|>](?=\r?\n|\z)(?:(?=\n\n)(?(g)(*FAIL))\n*(?=\n)|\r?\n(?(g)[ \t]*+\d++(?:\t|\xE2\x86\x92))(?(d)[ +-]?)[ \t]*+(?=\r?\n|\z))*+(?>\r?\n(?(g)[ \t]*+\d++(?:\t|\xE2\x86\x92))(?(d)(?(crp)[ +-]?|[ +-]))\k<i>(?(l)  )[ \t]++[^\n]*+(?:(?=\n\n)(?(g)(*FAIL))\n*(?=\n)|\r?\n(?:(?(g)[ \t]*+\d++(?:\t|\xE2\x86\x92))(?(d)[ +-]?)[ \t]*+(?=\r?\n|\z)|(?(g)[ \t]*+\d++(?:\t|\xE2\x86\x92))(?(d)(?(crp)[ +-]?|[ +-]))\k<i>(?(l)  )[ \t]++[^\n]*+))*+|(?(crp)(*FAIL)))/m
 RE;
 
     /**
@@ -121,10 +142,13 @@ RE;
      * At least one content line must carry the same prefix, so a plain
      * "password: |" line, whose key looks like a path, falls through to
      * BLOCK_LINES_RAW. The leading lookahead rejects a line that does not end
-     * in the sentinel after one scan.
+     * in the sentinel after one scan. A key line starts after a lone CR too,
+     * as in BLOCK_LINES_RAW, and a prefix at the raw line start takes the text
+     * up to the last lone CR with it. Only a raw line start scans past a lone
+     * CR: a scan to the line end from every CR was quadratic on progress output.
      */
     private const BLOCK_LINES_GREP_RAW = <<<'RE'
-/^(?=[^\n]*?\[redacted\][|>]\r?$)(?<pre>(?:(?<gp>[^\r\n:]{1,300}?)[:-])?(?<gn>\d++[:-])?)(?(gp)|(?(gn)|(*FAIL)))([ \t]*+)(- )?((?:[^\n\[]++|\[(?!redacted\][|>]\r?$))*+\[redacted\])[|>](?:\r?\n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ \t]*+(?=\r?\n|\z)|\4(?(5)  )[ \t]++[^\n]*+))++/m
+/(?:^|(?<=\r)(?!\n))(?=(?(?<=\r)[^\r\n]*?|[^\n]*?)\[redacted\][|>]\r?$)(?<pre>(?:(?<gp>[^\r\n:]{1,300}?)[:-])?(?<gn>\d++[:-])?(?:[^\r\n]*+\r(?!\n))*+)(?(gp)|(?(gn)|(*FAIL)))([ \t]*+)(- )?((?:[^\r\n\[]++|\[(?!redacted\][|>]\r?$))*+\[redacted\])[|>](?:\r?\n(?(gp)\k<gp>[:-])(?(gn)\d++[:-])(?:[ \t]*+(?=\r?\n|\z)|\4(?(5)  )[ \t]++[^\n]*+))++/m
 RE;
 
     /** The same inside a JSON string or a Python repr (' or b' at a raw line start). */
@@ -278,7 +302,7 @@ RE;
             [self::BLOCK_LINES_GREP_RAW, '$1$4$5$6'],
             [self::BLOCK_LINES_GREP_ESCAPED, '$1$4$5$6'],
             [self::BLOCK_LINES_GREP_DEEP, '$1$4$5$6'],
-            [self::BLOCK_LINES_RAW, '$1$2$3$4$5'],
+            [self::BLOCK_LINES_RAW, '$2$3$4$6$7$8'],
             [self::BLOCK_LINES_ESCAPED, '$1$2$3$4$5'],
             [self::BLOCK_LINES_DEEP, '$1$2$3$4$5'],
         ];

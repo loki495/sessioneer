@@ -41,9 +41,37 @@ declare(strict_types=1);
  *    to a later LF is not over-redacted; prefixes, comments, grep, long runs, controls and timing.
  *  - H26 (C3c): inside JSON-encoded text (depth 1 and 2) a head comment holding an escaped lone `\r` still ends at
  *    the escaped `\n`, so the escaped body is redacted; controls and timing.
+ *  - H27: a raw lone CR right before a secret block head (after a `- ` list item, before a grep-prefixed head,
+ *    before an indented head) does not let the block body escape; siblings stay, controls, idempotence, timing.
+ *    B1: a prefix before the CR; P1: a `+`/`-` lead before the CR and a gutter- or diff-prefixed head after it;
+ *    S1: a gutter before the CR and a head indented with plain spaces whose body lines carry the gutter;
+ *    R3: a `+`/`-` lead (spinner frame, diff-like) before the CR does not eat a column of a minimally indented body;
+ *    R4: the same lead with a `|1` indicator and a more-indented first line, and long blank-line runs after the head.
  *  - Accepted limits, deliberately not tested: C2 any other lead text (`out: `, `['`, `= '`) before escaped grep
  *    or diff text; C3 a JSON-escaped lone `\r`; C5 a head decoded one level too deep (R1); C6 text holding a
- *    foreign `[redacted]|#` loses its comment (no leak).
+ *    foreign `[redacted]|#` loses its comment (no leak); B2 an under-indented list-item head after a lone CR
+ *    (`x\r- password: |\n  S\nuser: app\n`, `x\r  - password: |\n    S\n  user: app\n`) leaks like its LF form,
+ *    which is invalid YAML, also after a gutter (`12\tx\r  - password: |\n13\t    S\n14\t  user: app\n`). A3 a
+ *    gutter lead, a lone CR and a diff `+` head whose body lines carry the gutter
+ *    (`12\tx\r+  password: |\n13\t+    S\n14\t+  user: app\n`) leaks like its LF form. P1 after a lone CR: a grep
+ *    prefix at the raw start and a head with the same grep prefix loses its sibling, as before; diff-context-space
+ *    leads and under-indented bodies behave like their LF forms (`" x\rpassword: |\n   S\n user: app\n"`,
+ *    `"f.yml:3:x\r  password: |\nf.yml-4-  S\n"`), as do the fuzz inputs `"password:\r |\n S\n"` and
+ *    `"[redacted]\r\n \r4-password: |- \n- S\n"`.
+ *    Also accepted after a lone CR, each over-redacting or matching its CR-as-LF form:
+ *    - A padded `cat -n` gutter lead with an empty-body head (`"     1\tx\rpassword: |\n- user: app\n"`): the diff lead
+ *      takes a padding space, so later lines starting with a space, `+` or `-` are read as body and erased; no leak.
+ *    - An empty body after a gutter lead loses the gutter siblings
+ *      (`"     1\tx\rpassword: |\n     2\tuser: app\n     3\thost: db\n"`), exactly like its CR-as-LF form.
+ *    - An outer empty-body head followed by a line starting with a lone CR and an inner head
+ *      (`"password: |\n\r  token: |\n  Zq7mW2xR8v\nuser: app\n"`) leaks: a body line starting with a lone CR ends
+ *      the block in the first pass.
+ *    - A sibling with whitespace before a lone CR is read as body (`"\t\rtoken:|\n \ruser: app"`); over-redaction.
+ *    - The fail-closed fallback to the bare `[redacted]`: space-only or CRLF blank lines after a CR-path head with
+ *      no body from about 90000 lines, and gutter blank lines after a gutter CR-path head from about 37000 lines.
+ *    - The list-marker give-up over-redacts (`"-\r- password: |\n-  user: app\n"`), as do a whitespace-only lead
+ *      (`"+  \r+ password: |"`) and a line indented exactly one space after a `+`/`-` lead and a CR-path head,
+ *      which is read as body.
  *
  * Only pure functions and env; no database, no tmux, no network.
  */
@@ -2789,6 +2817,193 @@ foreach ([58000, 116000] as $size26) {
             assert_true($secs < 4 * $previous26[$via] + 0.25, "H26 timing via {$via}: bounded growth when the input doubles");
         }
         $previous26[$via] = $secs;
+    }
+}
+
+echo "H27: a raw lone CR right before a secret block head\n";
+// Intent: when the only separator between earlier text and a secret block head is a raw lone CR, the block body
+// (S) is still removed and the following sibling line is kept, via redact(), clean() and redact_input(),
+// idempotently. Probes: a `- item` lead, a grep-prefixed head after a progress line, an indented head whose
+// indented sibling must survive, and a `  50%` lead (a probe, not a control). Variants cover other leads,
+// indicators and several CRs. B1: a prefix (grep `file:N:`/`N:`, `cat -n` gutter, diff `+`) at the raw line start,
+// before the lone CR, belongs to that line, so the body lines carrying the same prefix are still content to remove
+// and the prefixed sibling stays.
+// Controls: the `Progress` lead loses S, keeps the sibling and keeps its exact output; texts with no lone CR keep
+// their pinned output byte for byte; the same texts under `description` change only by each lone CR becoming LF.
+// Timing allows less than 4x the 58000 time plus 0.25 s when the input doubles. A JSON-escaped `\r` is out of scope.
+$lf27 = static fn (string $s): string => (string) preg_replace('/\r(?!\n)/', "\n", $s);
+$probes27 = [
+    'list item lead' => [static fn (string $k, string $b): string => "- item\r{$k}: |\n  {$b}\nuser: app\n", ['user: app', '[redacted]']],
+    'grep head after progress' => [static fn (string $k, string $b): string => "Progress\rf.yml:3:{$k}: |\nf.yml-4-  {$b}\nf.yml-5-user: app\n", ['f.yml-5-user: app']],
+    'indented head' => [static fn (string $k, string $b): string => "x\r  {$k}: |\n    {$b}\n  user: app\n", ['  user: app']],
+    '50% lead' => [static fn (string $k, string $b): string => "  50%\r{$k}: |\n  {$b}\nuser: app\n", ['user: app']],
+];
+$variants27 = [
+    'list item lead, | then >-' => static fn (string $k, string $b): string => "- item\r{$k}: >-\n  {$b}\nuser: app\n",
+    'list item lead, |- with comment' => static fn (string $k, string $b): string => "- item\r{$k}: |- # c\n  {$b}\nuser: app\n",
+    'star item lead' => static fn (string $k, string $b): string => "* item\r{$k}: |\n  {$b}\nuser: app\n",
+    'several lone CRs before the head' => static fn (string $k, string $b): string => "- a\r- b\r- c\r{$k}: |\n  {$b}\nuser: app\n",
+    'list item lead, two body lines' => static fn (string $k, string $b): string => "- item\r{$k}: |\n  {$b}\n  {$b}\nuser: app\n",
+    'grep head after list item' => static fn (string $k, string $b): string => "- item\rf.yml:3:{$k}: |\nf.yml-4-  {$b}\nf.yml-5-user: app\n",
+    'indented head after list item' => static fn (string $k, string $b): string => "- item\r  {$k}: |\n    {$b}\n  user: app\n",
+    'indented list-item head' => static fn (string $k, string $b): string => "x\r- {$k}: |\n    {$b}\n  user: app\n",
+];
+$b1Probes27 = [
+    'B1a grep prefix before the CR' => ["f.yml:3:x\rpassword: |\nf.yml-4-  {$S19}\nf.yml-5-user: app\n", 'f.yml-5-user: app'],
+    'B1b N: prefix before the CR' => ["3:x\rpassword: |\n4-  {$S19}\n5-user: app\n", '5-user: app'],
+    'B1c cat -n gutter before the CR' => ["1\tx\rpassword: |\n2\t  {$S19}\n3\tuser: app\n", "3\tuser: app"],
+    'B1d diff + before the CR' => ["+x\rpassword: |\n+  {$S19}\n+user: app\n", '+user: app'],
+    'B1e grep prefix, indented head' => ["f.yml:3:x\r  password: |\nf.yml-4-    {$S19}\nf.yml-5-  user: app\n", 'f.yml-5-  user: app'],
+    'B1f grep prefix, list-item heads' => ["f.yml:3:  - x\r  - password: |\nf.yml-4-      {$S19}\nf.yml-5-    user: app\n", 'f.yml-5-    user: app'],
+];
+foreach ($b1Probes27 as $label => [$in27, $keep27]) {
+    h19_fix("H27 {$label}", $in27, null, [$keep27]);
+}
+// P1: a `+`/`-` lead (diff-like) before the lone CR must not hide a head that carries its own gutter or diff prefix
+// after the CR; the result matches the LF form: body removed, prefixed sibling kept.
+$a27 = "\xE2\x86\x92";
+$p1Probes27 = [
+    'P1a - lead, cat -n head' => ["-\r   1\tpassword: |\n   2\t  {$S19}\n   3\tuser: app\n", "   3\tuser: app"],
+    'P1b --x lead, cat -n head' => ["--x\r   1\tpassword: |\n   2\t  {$S19}\n   3\tuser: app\n", "   3\tuser: app"],
+    'P1c ++x lead, cat -n head' => ["++x\r   1\tpassword: |\n   2\t  {$S19}\n   3\tuser: app\n", "   3\tuser: app"],
+    'P1d -- x lead, diff + head' => ["-- x\r+  password: |\n+    {$S19}\n+  user: app\n", '+  user: app'],
+    'P1e - lead, arrow gutter head' => ["-\r1{$a27}password: |\n2{$a27}  {$S19}\n3{$a27}user: app\n", "3{$a27}user: app"],
+    'P1f ++x lead, space-tab gutter head' => ["++x\r \tpassword: |\n \t  {$S19}\n \tuser: app\n", " \tuser: app"],
+    'P1g +x lead, diff + head' => ["+x\r+  password: |\n+    {$S19}\n+  user: app\n", '+  user: app'],
+    'P1h cat -n lead, cat -n indented head' => ["1\tx\r2\t  password: |\n3\t    {$S19}\n4\t  user: app\n", "4\t  user: app"],
+];
+foreach ($p1Probes27 as $label => [$in27, $keep27]) {
+    h19_fix("H27 {$label}", $in27, null, [$keep27]);
+}
+// S1: a gutter (`cat -n` `12\t`/`   1\t`, arrow) at the raw line start, then a lone CR, then a head indented with plain
+// spaces: the gutter still belongs to the head's line, so the body lines carrying that gutter are the head's body.
+// S is removed and a marker left via redact(), clean() and redact_input(), idempotently. The sibling at the head's
+// own indent stays, as in the same text with the gutter on the head line, also for a list-item head whose body is
+// deeper than the item content. S1f: the same lead with body lines carrying no gutter redacts like its CR-as-LF
+// form, sibling kept. Control: a `+` lead with a plain head (S gone).
+$s1Probes27 = [
+    'S1a cat -n lead, spaced head, repeated gutter number' => ["12\tprogress\r  password: |\n13\t    {$S19}\n13\t  user: app\n", ['[redacted]', "13\t  user: app"]],
+    'S1b cat -n lead, spaced head' => ["12\tprogress\r  password: |\n13\t    {$S19}\n14\t  user: app\n", ['[redacted]', "14\t  user: app"]],
+    'S1c space-tab gutter lead, spaced head' => ["   1\tprogress\r  password: |\n   2\t    {$S19}\n   3\t  user: app\n", ['[redacted]', "   3\t  user: app"]],
+    'S1d arrow gutter lead, spaced head' => ["1{$a27}progress\r  password: |\n2{$a27}    {$S19}\n3{$a27}  user: app\n", ['[redacted]', "3{$a27}  user: app"]],
+    'S1e cat -n lead, spaced list-item head, deeper body' => ["12\tprogress\r  - password: |\n13\t      {$S19}\n14\t  user: app\n", ['[redacted]', "14\t  user: app"]],
+    'S1f cat -n lead, spaced head, body without gutter' => ["12\tprogress\r  password: |\n    {$S19}\n  user: app\n", ['[redacted]', "\n  user: app\n"]],
+    'S1f arrow gutter lead, spaced head, body without gutter' => ["1{$a27}progress\r  password: |\n    {$S19}\n  user: app\n", ['[redacted]', "\n  user: app\n"]],
+    'S1f space-tab gutter lead, spaced head, body without gutter' => ["   1\tprogress\r  password: |\n    {$S19}\n  user: app\n", ['[redacted]', "\n  user: app\n"]],
+    'S1 control + lead, spaced head' => ["+progress\r  password: |\n+    {$S19}\n+  user: app\n", []],
+];
+foreach ($s1Probes27 as $label => [$in27, $keep27]) {
+    h19_fix("H27 {$label}", $in27, null, $keep27);
+}
+// R3: a `+`/`-` at the raw line start (a spinner frame or a diff-like lead, alone or after a gutter) before a lone CR
+// is not a diff marker for the head's body: a minimally indented body is still removed with a marker left, idempotently.
+// The sibling stays where it is a plain line after the body; after a gutter lead the gutter-prefixed sibling stays.
+$r3Probes27 = [
+    'R3a - spinner frame, list-item head' => ["-\r- password: |\n   {$S19}\nuser: app\n", ['[redacted]', "\nuser: app\n"]],
+    'R3b +x lead, list-item head' => ["+x\r- password: |\n   {$S19}\nuser: app\n", ['[redacted]', "\nuser: app\n"]],
+    'R3c several spinner frames, list-item head' => ["-\r\\\r|\r/\r- password: |\n   {$S19}\nuser: app\n", ['[redacted]', "\nuser: app\n"]],
+    'R3d space-tab gutter and + lead, one-space head' => ["   1\t+\r db_password: |\n   2\t  {$S19}\n   2\tuser: app\n", ['[redacted]', "   2\tuser: app"]],
+    'R3e cat -n gutter and + lead, one-space head' => ["12\t+\r password: |\n13\t  {$S19}\n14\tuser: app\n", ['[redacted]', "14\tuser: app"]],
+    'R3f gutter, space lead, marker line, |- head' => ["   1\t \r[redacted]\rtoken: |-\n   1\t {$S19}\n   1\t more\n   1\t user: app\n", ['[redacted]']],
+];
+foreach ($r3Probes27 as $label => [$in27, $keep27]) {
+    h19_fix("H27 {$label}", $in27, null, $keep27);
+}
+// R4: an explicit indentation indicator (`|1`) with a more-indented first line after a `-` lead (alone or after a
+// gutter) and a lone CR: every body line is removed with a marker left, idempotently, and the sibling stays where the
+// CR-as-LF form keeps it. Control: the same head with no lone CR loses S.
+$r4Probes27 = [
+    'R4a - spinner frame, list-item head, |1' => ["-\r- password: |1\n    {$S19}\n   {$S19}\n  user: app\n", ['[redacted]', "\n  user: app\n"]],
+    'R4b cat -n gutter and - lead, spaced head, |1' => ["   3\t-\r  password: |1\n   4\t    {$S19}\n   5\t   {$S19}\n   6\t  user: app\n", ['[redacted]']],
+    'R4 control list-item head, |1, no lone CR' => ["- password: |1\n    {$S19}\n   {$S19}\n  user: app\n", []],
+];
+foreach ($r4Probes27 as $label => [$in27, $keep27]) {
+    h19_fix("H27 {$label}", $in27, null, $keep27);
+}
+// R4c: a long run of blank (or space-only) lines after a head that follows a `-` lead and a lone CR must not exhaust
+// the regex limits: redact(), clean() and redact_input() each finish under 2 s, are not reduced to the bare marker,
+// keep `user: app` and leak no secret.
+$r4cInputs27 = [
+    'R4c 95000 blank lines, no body' => "-\rpassword: |\n" . str_repeat("\n", 95000) . "user: app\n",
+    'R4c 95000 blank lines, then a body' => "-\rpassword: |\n" . str_repeat("\n", 95000) . "  {$S19}\nuser: app\n",
+    'R4c 50000 space-only lines, list-item head, then a body' => "-\r- password: |\n" . str_repeat(" \n", 50000) . "   {$S19}\nuser: app\n",
+];
+foreach ($r4cInputs27 as $label => $in27) {
+    foreach ([
+        'redact' => '$t = HistoryText::redact($x);',
+        'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+        'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+    ] as $via => $call) {
+        [$secs, $stdout] = h17_child($in27, $call);
+        $result = json_decode($stdout, true);
+        assert_true($secs !== null && $secs < 2.0, sprintf('H27 %s via %s: took %s s (limit 2.0 s)', $label, $via, $secs === null ? 'over 20 or failed' : sprintf('%.3f', $secs)));
+        assert_true(is_array($result) && ($result['wiped'] ?? true) === false, "H27 {$label} via {$via}: not reduced to the bare marker");
+        assert_true(is_array($result) && ($result['sib'] ?? 0) >= 1, "H27 {$label} via {$via}: keeps 'user: app'");
+        assert_true(is_array($result) && ($result['leak'] ?? true) === false, "H27 {$label} via {$via}: no secret in the output");
+    }
+}
+foreach ($probes27 as $label => [$build, $keep27]) {
+    h19_fix("H27 {$label}", $build('password', $S19), null, $keep27);
+    $ok27 = $build('description', 'hello');
+    h19_control("H27 non-secret {$label}", $ok27, $lf27($ok27));
+    assert_equal(hredact($ok27), hredact((string) hredact($ok27)), "H27 non-secret {$label}: redact is idempotent");
+}
+foreach ($variants27 as $label => $build) {
+    $keep27 = str_contains($build('k', 'v'), 'f.yml-5-') ? 'f.yml-5-user: app' : 'user: app';
+    h19_fix("H27 variant {$label}", $build('password', $S19), null, [$keep27]);
+    $ok27 = $build('description', 'hello');
+    h19_control("H27 non-secret variant {$label}", $ok27, $lf27($ok27));
+}
+// The only lone-CR control: S gone, sibling kept, idempotent, exact output unchanged.
+h19_fix('H27 control Progress lead', "Progress\rpassword: |\n  {$S19}\nuser: app\n", null);
+assert_equal("Progress\npassword: [redacted]\nuser: app\n", hredact("Progress\rpassword: |\n  {$S19}\nuser: app\n"), 'H27 control Progress lead: redact output is unchanged');
+// No lone CR: pinned outputs, byte for byte, and idempotent.
+$pinned27 = [
+    'list item lead, LF' => ["- item\npassword: |\n  {$S19}\nuser: app\n", "- item\npassword: [redacted]\nuser: app\n"],
+    'list item lead, CRLF' => ["- item\r\npassword: |\n  {$S19}\nuser: app\n", "- item\r\npassword: [redacted]\nuser: app\n"],
+    'indented head, LF' => ["x\n  password: |\n    {$S19}\n  user: app\n", "x\n  password: [redacted]\n  user: app\n"],
+    'list item key' => ["- password: |\n    {$S19}\n  user: app\n", "- password: [redacted]\n  user: app\n"],
+    'grep head' => ["f.yml:3:password: |\nf.yml-4-  {$S19}\nf.yml-5-user: app\n", "f.yml:3:password: [redacted]\nf.yml-5-user: app\n"],
+];
+foreach ($pinned27 as $label => [$in27, $out27]) {
+    assert_equal($out27, hredact($in27), "H27 no lone CR {$label}: redact output is unchanged");
+    assert_equal($out27, clean($in27, HistoryText::TEXT_MAX_CHARS)['text'] ?? null, "H27 no lone CR {$label}: clean output is unchanged");
+    assert_equal(['input' => $out27], rin(['input' => $in27]), "H27 no lone CR {$label}: redact_input output is unchanged");
+    assert_equal($out27, hredact($out27), "H27 no lone CR {$label}: redact is idempotent");
+    $ok27 = str_replace([$S19, 'password'], ['hello', 'description'], $in27);
+    h19_control("H27 non-secret no lone CR {$label}", $ok27);
+}
+// Timing: each probe repeated after a useful prefix to 58000 and 116000 bytes; each run under 2 s, the 116000 run
+// under 4 times the 58000 run plus 0.25 s, not wiped to the marker, no secret in the output.
+$timedUnits27 = array_map(static fn (array $p): string => $p[0]('password', $S19), $probes27)
+    + array_map(static fn (array $p): string => $p[0], $b1Probes27)
+    + array_map(static fn (array $p): string => $p[0], $p1Probes27);
+$timedBuilders27 = array_map(
+    static fn (string $unit27): Closure => static fn (string $prefix27, int $size27): string => $prefix27 . str_repeat($unit27, intdiv($size27 - strlen($prefix27), strlen($unit27)) + 1),
+    $timedUnits27,
+);
+// One long run of lone CRs between a gutter and a head, the CR count scaling with the size.
+$timedBuilders27['P1 run of lone CRs after a 1\\t gutter'] = static fn (string $prefix27, int $size27): string => $prefix27 . "1\t" . str_repeat("\r", $size27) . "password: |\n2\t  {$S19}\n3\tuser: app\n";
+foreach ($timedBuilders27 as $label => $builder27) {
+    $previous27 = [];
+    foreach ([58000, 116000] as $size27) {
+        $prefix27 = "ordinary useful\n";
+        $timed = $builder27($prefix27, $size27);
+        assert_true(strlen($timed) >= $size27, "H27 timing {$label} {$size27}: input is at least {$size27} bytes");
+        foreach ([
+            'clean' => '$t = HistoryText::clean($x, HistoryText::TEXT_MAX_CHARS)["text"];',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs, $stdout] = h17_child($timed, $call);
+            assert_true($secs !== null && $secs < 2.0, sprintf('H27 timing %s %d via %s: took %s s (limit 2.0 s)', $label, $size27, $via, $secs === null ? 'over 20 or failed' : sprintf('%.3f', $secs)));
+            $result = json_decode($stdout, true);
+            assert_true(is_array($result) && ($result['wiped'] ?? true) === false && str_contains((string) ($result['text'] ?? ''), 'ordinary useful'), "H27 timing {$label} {$size27} via {$via}: not wiped, useful text survives");
+            assert_true(is_array($result) && ($result['leak'] ?? true) === false, "H27 timing {$label} {$size27} via {$via}: no secret in the output");
+            if (isset($previous27[$via]) && $secs !== null) {
+                assert_true($secs < 4 * $previous27[$via] + 0.25, sprintf('H27 timing %s via %s: bounded growth when the input doubles (%.3f s vs %.3f s)', $label, $via, $secs, $previous27[$via]));
+            }
+            $previous27[$via] = $secs;
+        }
     }
 }
 
