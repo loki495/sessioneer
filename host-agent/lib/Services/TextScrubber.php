@@ -7,10 +7,11 @@ namespace HostAgent\Services;
 final class TextScrubber
 {
     /**
-     * A quoted value, closed quotes first. Quotes honour backslash escapes at depth 0 (`"ab\"c"`) and double quotes
+     * A quoted value, closed quotes first. A triple-quoted value comes before the empty one and runs across lines to the
+     * first run of three or more of its quotes, which it takes whole, or to the end of the text. Quotes honour backslash escapes at depth 0 (`"ab\"c"`) and double quotes
      * also inside a JSON-escaped string (`\"ab\\\"c\"`); deeper escapes keep the plain first-quote close. A doubled quote
      * inside a plain value is part of it (`'it''s x'`) while the line holds another unescaped quote, else it closes
-     * the value (`"abc""`); scrub() first splits one that stands before a keyword key, its separator and a quote. An
+     * the value (`"abc""`); scrub() first splits a run of them that stands before a keyword key, its separator and a quote. An
      * empty value glued to a word is not empty, so it falls to the unclosed forms. A value that closes on a later line is redacted through its close (a quoted key can span lines), except where a later-line quote opens
      * the next value: a keyword key and its separator before that line's first quote (`password: "x`, `Bearer "x`,
      * `api key is: "x`; see LINE_KEY). The value then ends just before that key, which keeps its own match; value text
@@ -25,7 +26,8 @@ final class TextScrubber
      * key's value. Quote-free lines and runs of empty lines are taken whole, so each later line costs the PCRE
      * backtrack limit about one step.
      */
-    private const QUOTED = '""(?![A-Za-z0-9_])'
+    private const QUOTED = '"""(?:[^"]++|"(?!""))*+"*+'
+        . '|""(?![A-Za-z0-9_])'
         . '|"(?!")(?:[^"\\\\\n]|\\\\[^\n]|"")*+"'
         . '|"(?!")(?:[^"\\\\\n]|\\\\[^\n]|\\\\(?=\n)|""(?=(?:[^"\\\\\n]|\\\\[^\n])*+"))*+(?:\n+(?:[^"\\\\\n]|\\\\[^\n]|\\\\(?=\n))*+(?=\n|\z))*+'
         . '(?:\n(?![ \t]*+' . self::LINE_KEY . '")(?=[^\n]{0,' . self::KEY_LINE_MAX . '}+(?:\n|\z))(?:[^"\\\\\nA-Za-z0-9_]++|\\\\[^\n]|""(?=(?:[^"\\\\\n]|\\\\[^\n])*+")|(?!' . self::LINE_KEY . '")[A-Za-z0-9_]++)*+)?+'
@@ -33,6 +35,7 @@ final class TextScrubber
         . '|\\\\"(?:[^"\\\\\n]|\\\\[^"\\\\\n]|\\\\\\\\(?:[^"\\\\\n]|\\\\\\\\|\\\\"))*+\\\\"'
         . '|\\\\"(?:[^"\\\\]|\\\\[^"\\\\]|\\\\\\\\(?:[^"\\\\]|\\\\\\\\|\\\\"))*+\\\\"'
         . '(?:(?<![=:>]\\\\")(?<![=:>]\s\\\\")(?<!bearer\s\\\\"|basic\s\\\\"|digest\s\\\\"|token\s\\\\"|negotiate\s\\\\")(?=[\s,;}\])"\\\\]|$)|[^\n]*+(?:(?<=[=:])\s*+[^\n]*+)?)'
+        . '|\'\'\'(?:[^\']++|\'(?!\'\'))*+\'*+'
         . '|\'\'(?![A-Za-z0-9_])'
         . '|\'(?!\')(?:[^\'\\\\\n]|\\\\[^\n]|\'\')*+\''
         . '|\'(?!\')(?:[^\'\\\\\n]|\\\\[^\n]|\\\\(?=\n)|\'\'(?=(?:[^\'\\\\\n]|\\\\[^\n])*+\'))*+(?:\n+(?:[^\'\\\\\n]|\\\\[^\n]|\\\\(?=\n))*+(?=\n|\z))*+'
@@ -44,12 +47,21 @@ final class TextScrubber
     /** The longest closing line of a multi-line quoted value searched for a later key; each word there costs several
      * PCRE steps, so a longer line would exhaust the backtrack limit and empty the output. */
     private const KEY_LINE_MAX = 50000;
-    /** A keyword key and its separator, auth scheme or space, as it stands before a later-line quote that opens a value. */
-    private const LINE_KEY = '(?<![A-Za-z0-9_])(?=[A-Za-z0-9_]*?(?:token|secret|password|passwd|api[_-]?key|api\s+key|authorization|bearer))[A-Za-z0-9_]++(?:[ \t]++key)?+\\\\*["\']?\]?'
-        . '(?:[ \t]*+(?:=>|:=|:-|[=:])[ \t]*+(?:(?:basic|bearer|digest|token|negotiate)[ \t]++)?|[ \t]++is\b(?:[ \t]*+(?:=>|:=|:-|[=:]))?+[ \t]*+|[ \t]++)';
-    /** A comma that starts another keyword key and its separator. The keyword gate and the possessive key keep each comma to a few
+    /** A keyword key and its separator, auth scheme or space, as it stands before a later-line quote that opens a value.
+     * With a separator any word holding a keyword counts; with `is` or only a space the key must be a STRICT_KEY (or
+     * `api key is` and a separator), as the key rules need to redact that value. */
+    private const LINE_KEY = '(?<![A-Za-z0-9_])(?:(?=[A-Za-z0-9_]*?(?:token|secret|password|passwd|api[_-]?key|api\s+key|authorization|bearer))[A-Za-z0-9_]++(?:[ \t]++key)?+\\\\*["\']?\]?'
+        . '[ \t]*+(?:=>|:=|:-|[=:])[ \t]*+(?:(?:basic|bearer|digest|token|negotiate)[ \t]++)?'
+        . '|(?>' . self::STRICT_KEY . ')\\\\*["\']?\]?(?:[ \t]++is\b(?:[ \t]*+(?:=>|:=|:-|[=:]))?+[ \t]*+|[ \t]++)'
+        . '|api[ \t]++key[ \t]++is[ \t]*+(?:=>|:=|:-|[=:])[ \t]*+)';
+    /** A comma that starts another keyword key and its separator: any word holding a keyword before `=`, `:` or `=>`, a
+     * STRICT_KEY before `is`, or `api key is` and `=` or `:`. The keyword gate and the possessive key keep each comma to a few
      * PCRE steps, since 60K or more commas in one value would otherwise exhaust the backtrack limit and empty the output. */
-    private const COMMA_KEY = ',\\\\*["\']?(?=[A-Za-z0-9_]*?(?:token|secret|password|passwd|api[_-]?key|api\s+key|authorization|bearer))[A-Za-z0-9_]++(?:\s++key)?+\\\\*["\']?\]?(?:\s*(?:=>|[=:])|\s++is\b)';
+    private const COMMA_KEY = ',\\\\*["\']?(?:(?=[A-Za-z0-9_]*?(?:token|secret|password|passwd|api[_-]?key|api\s+key|authorization|bearer))[A-Za-z0-9_]++(?:\s++key)?+\\\\*["\']?\]?\s*(?:=>|[=:])'
+        . '|(?>' . self::STRICT_KEY . ')\\\\*["\']?\]?\s++is\b|api\s++key\s++is\s*+[=:])';
+    /** A key name in the strict grammar: an optional `prefix_`, the keyword and optional `_suffix` parts. Only such a name
+     * ends a value or opens a later-line one with `is` or no separator, so prose words that contain a keyword do not. */
+    private const STRICT_KEY = '(?:[A-Za-z0-9_]*?_)?(?:token|secret|password|passwd|api[_-]?key|authorization|bearer)(?:_[A-Za-z0-9]*)*+\b';
     /** An unquoted value. It ends at whitespace or at a COMMA_KEY, so `password=a,b,c` stays whole. A value run longer
      * than VALUE_RUN_MAX characters is redacted whole up to the next whitespace: its commas would exhaust the PCRE
      * backtrack limit and empty the output, and the length check rescans the run at each later key in it. */
@@ -63,10 +75,12 @@ final class TextScrubber
         // A Digest parameter list holds commas and quotes, so it goes to the end of its line.
         $q = self::QUOTED;
         $u = self::UNQUOTED;
-        // A doubled quote right before a keyword key, its separator and a quote is split in two first, so the plain
-        // quoted value closes there instead of reading `"abc"" token="` as one value and leaving the token's value bare.
+        // A run of quotes right before a keyword key, its separator and a quote is split first, so the plain quoted value
+        // closes there instead of reading `"abc"" token="` as one value and leaving the token's value bare. An even run
+        // gets a space before its last quote; an odd run stays whole, since it may close a triple-quoted value, and gets
+        // the space after it, which also ends an unquoted value glued to the key (`a"""token "x"`).
         // A guard inside QUOTED would cost PCRE steps per doubled quote and exhaust the backtrack limit on 1 MB of `a""`.
-        $text = preg_replace('/(["\'])\1(?=[ \t]*+' . self::LINE_KEY . '\1)/i', '$1 $1', $text) ?? '';
+        $text = preg_replace_callback('/(?<!")"{2,}+(?=[ \t]*+' . self::LINE_KEY . '")|(?<!\')\'{2,}+(?=[ \t]*+' . self::LINE_KEY . '\')/i', static fn (array $m): string => strlen($m[0]) % 2 === 0 ? substr($m[0], 0, -1) . ' ' . substr($m[0], -1) : $m[0] . ' ', $text) ?? '';
         $text = preg_replace('/(?<![A-Za-z0-9])(?:proxy-)?authorization\\\\*["\']?\s*(?::=|:-|[:=])\s*(?:' . $q . '|\\\\*["\']?digest[ \t][^\n]*+|(?:\\\\*["\']?(?:basic|bearer|digest|token|negotiate)\s+)?(?:' . $q . '|\\\\*["\']?[^\s"\',]+))/i', '[redacted]', $text) ?? '';
         // One start per word run and an atomic key: a long run of key-name characters (`token_token_...`) is scanned
         // once instead of backtracking per `_` group, which overflowed the PCRE stack and emptied the output. With no
