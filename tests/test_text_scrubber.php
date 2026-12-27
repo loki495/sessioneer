@@ -40,11 +40,34 @@ declare(strict_types=1);
  *    CRLF, `\'`, `token`/`api_key`/`secret` keys or an escaped JSON key the parts are gone (over-redaction accepted);
  *    `note: \"ab<LF>cd\" end` keeps `end`; 300 KB of the leak shape scrubs in under a second;
  *  - an unclosed `\"` value never closes on a later line's opening `\"` (a second key's value, quoted speech two lines
- *    on, `\"x` glued to text), bare and JSON-wrapped: both values are gone (over-redaction accepted). Not required: an
- *    opening `\"` followed by a space on the next line, and consecutive unclosed plain `"` values;
+ *    on, `\"x` glued to text), bare and JSON-wrapped: both values are gone (over-redaction accepted);
  *  - a value closing on a later line with a word character right after the close (`\"docs token: \"SECRET2 more`)
- *    redacts the rest of that line. Not required: a close followed by whitespace or `, ; } ] ) " \`, and a key ending
- *    the closing line with its value on the next line;
+ *    redacts the rest of that line. Not required: a close followed by whitespace or `, ; } ] ) " \`;
+ *  - a later-line quote right after `[=:]\s*` or an auth scheme opens a value and never closes the one before:
+ *    consecutive unclosed `password="` lines, an opening `\"` followed by a space, a plain `"` after an escaped one,
+ *    `\"\\` before the value, and a key ending the closing line with its value on the next line all lose every value;
+ *  - an unquoted value ends before a `,` followed by another keyword key (token, secret, password, passwd, api key,
+ *    authorization, bearer) and a separator (`token=abc,password: hunter2`), while a comma not followed by such a key
+ *    stays inside the value (`password=a,b,c` loses all three);
+ *  - a `-u` / `--user` credential argument in `user:pass` shape loses the whole argument, user name included (`curl -u
+ *    bob:hunter2`, `--user=`, quoted); `-u bob` and `-u` flags without that shape (`sort -u`, `ps -u root`) are
+ *    byte-identical to the input;
+ *  - `api key is` followed by a separator (`API Key is: hunter2`, `api key is = hunter2`) loses the value; `:=` and `:-`
+ *    separators lose the whole value (`PASSWORD := hunter2`, `token :- x`, `my_Bearer :-Bearer X`);
+ *  - `Authorization: Digest ...` loses the rest of its line (the whole parameter list); a doubled quote inside a quoted
+ *    value (`'it''s x'`, `"it""s x"`) is part of the value, while an empty `''` value keeps the text after it;
+ *  - a fixed list of prose, paths, URLs and code is byte-identical to the output of the code before these rules;
+ *  - 200-400 KB adversarial inputs for the rules above finish in under a second, are not empty and lose the planted
+ *    secret;
+ *  - a quoted value closing on a later line right after `=`, `:` or `>` (`password="AAAA<LF>BBBB=="<LF>next line`,
+ *    base64 padding, single quotes) is a close, not an opening: the value is redacted whole and the text after stays;
+ *  - an empty quoted value glued to the secret after a no-separator key (`Bearer secret:""SK1Q`) loses the secret;
+ *  - patch regressions (R1-R6 groups): 250-490 KB comma/`,a`/unclosed-quote-line runs give a non-empty result without
+ *    the secret in under a second; a doubled quote ending a line, or an unclosed value, never closes on a later line's
+ *    key value (`secret is "`, `:=`, `=>`, `api key is: "`); text on a later line before a key is redacted with the
+ *    value; a `-u` argument never cuts a quoted key value (`-u bob:"hunter 2"`); a multi-line value closing with a
+ *    doubled quote is redacted whole; a comma before an `is`-separated key (`token=abc,password is hunter2`) ends the
+ *    value and both lose their secret;
  *  - an even number of backslashes before a quote closes the value (`password: "ab\\" end` keeps `end`);
  *  - an unclosed value holding an escaped quote (`password="abc\"def ghi jkl`, raw and escaped JSON, `'it\'s ...`,
  *    `Authorization: Bearer "a\"b c d`) is still redacted to the end of its line, leaving no fragment;
@@ -66,6 +89,35 @@ declare(strict_types=1);
  *    `password: "Bearer `, escaped and unclosed quotes, `a://u/s:p`), scrub in under a second (linear time);
  *  - harmless text passes through unchanged;
  *  - QuickPromptService still scrubs to 240 (one reflection check lives here).
+ * Accepted limits (no assertions):
+ *  - a bare `API Key is hunter2` (no separator after `is`) reads like prose (`the api key is abc123 failed` is kept), so
+ *    its value may stay;
+ *  - a key in the middle of a later closing line whose own quoted value opens there and closes on a further line
+ *    (`password: \"hunter2<LF>see \"docs token: \"abc<LF>SECRET2\" end`) may leave the further line visible;
+ *  - a glued `-ubob:pw` credential and time-like `-u 10:30` are not covered; the line after a Digest header is not
+ *    asserted either way;
+ *  - `https://token@Bearer hunter2` may keep `hunter2`: the no-separator `token` takes `@Bearer` as its value;
+ *  - `Bearer SK2Q.api key=x` may keep `SK2Q`: letting a key prefix contain `.` would change every dotted key and make
+ *    `token ` before a long `a-` run quadratic;
+ *  - `-u` over-redaction of non-credential `x:y` arguments (`-u 1000:1000`, `-u python script.py:12`, `uniq -u a:b`)
+ *    is accepted; R7e only requires that `-u` never takes the next line;
+ *  - not asserted: `token:="n"SK7Q`, `secret := password hunter2`, `token,SK3Qapikey=` and `token:""token<LF>SK5Q`.
+ *  - the authorization rule runs before the key rules and can eat the closing quote of an earlier multi-line value
+ *    (`password="abc<LF>hunter2 Authorization: Digest response="r""`);
+ *  - the no-separator key form accepts any word containing a keyword, so part of a multi-line value may stay visible
+ *    (`password="abc<LF>xyzsecret " tail`);
+ *  - a `-u user:pass` inside a quoted string redacts the rest of the line (`echo "curl -u bob:pw" and then more prose`);
+ *  - with pcre.jit=0, 250 KB of `a""` after an unclosed `password="` may return '' (JIT on is fine);
+ *  - text glued after a closed quote with `:=`, `:-` or `is:` separators is not asserted.
+ *  - `-u` argument quoting with escaped quotes is only partly covered: `-u "bob:pa\"ss word"` leaves `ss word"`, and
+ *    `-u \"bob:hunter2\"` is not redacted.
+ * Patch regressions R7a-R7f: a doubled then escaped quote on the last line keeps the value open; 200-500 KB `,=`/`,a=`/
+ * `,a:`/`,ab=`/`,a=b` runs stay non-empty, secret-free and under a second; `-u user:pass` never eats a following key
+ * keyword (`secret`, `token`, `api key`, `Digest`) or an earlier value's closing quote; `-u` and a Digest header never
+ * reach across a line break. R8: a key ending in a quote followed by `,key=value` (`getenv('X',api_key='hunter2')`) loses
+ * the value, with or without a space after the comma.
+ * R9: a same-line doubled quote (`msg="login password="abc"" token="SECRET9"`) never hides a later key's quoted value;
+ * guards keep `it''s` values hidden and prose after an empty or closed value visible.
  * Assumption: a cut text may end with an ellipsis, so only the length bound is asserted.
  */
 
@@ -628,6 +680,423 @@ inbox_group('large input stays fast', static function (): void {
         assert_true($elapsed < 1.0, "large '{$label}' scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
         assert_true(mb_strlen($out) <= 300, "large '{$label}' still respects the bound");
     }
+});
+
+/** True when $needle appears in $out as a standalone run, not inside a longer word (so `a` is not found in `[redacted]`). */
+function scrub_has_word(string $out, string $needle): bool
+{
+    return preg_match('/(?<![A-Za-z0-9])' . preg_quote($needle, '/') . '(?![A-Za-z0-9])/', $out) === 1;
+}
+
+inbox_group('an unquoted value ends before a comma that starts another key', static function (): void {
+    $cases = [
+        ['token=abc,password: hunter2', ['abc', 'hunter2']],
+        ['token=abc,password=hunter2', ['abc', 'hunter2']],
+        ['token=abc,secret: hunter2', ['abc', 'hunter2']],
+        ['api_key=abc,token:hunter2 end', ['abc', 'hunter2']],
+        ['token=abc, password: hunter2', ['abc', 'hunter2']],
+    ];
+
+    foreach ($cases as [$input, $secrets]) {
+        $out = TextScrubber::scrub($input, 2000);
+
+        foreach ($secrets as $secret) {
+            assert_true(!str_contains($out, $secret), "'{$input}': '{$secret}' is gone from '{$out}'");
+        }
+
+        assert_true($out !== '', "'{$input}': the result is not empty");
+    }
+
+    $whole = TextScrubber::scrub('password=a,b,c', 2000);
+
+    foreach (['a', 'b', 'c'] as $part) {
+        assert_true(!scrub_has_word($whole, $part), "'password=a,b,c': '{$part}' is gone from '{$whole}'");
+    }
+
+    $plainKey = TextScrubber::scrub('password=alpha1,note=gamma3 end', 2000);
+    assert_true(!str_contains($plainKey, 'alpha1') && !str_contains($plainKey, 'gamma3'), "a comma before a non-keyword key stays inside the value: '{$plainKey}'");
+
+    $tail = TextScrubber::scrub('password=alpha1,beta2,gamma3 end', 2000);
+
+    foreach (['alpha1', 'beta2', 'gamma3'] as $part) {
+        assert_true(!str_contains($tail, $part), "'password=alpha1,beta2,gamma3 end': '{$part}' is gone from '{$tail}'");
+    }
+
+    assert_true(str_contains($tail, 'end'), "'password=alpha1,beta2,gamma3 end': 'end' remains in '{$tail}'");
+});
+
+inbox_group('a -u / --user credential argument is redacted', static function (): void {
+    $cases = [
+        'curl -u bob:hunter2 https://example.com end',
+        'curl --user bob:hunter2 https://example.com end',
+        'curl --user=bob:hunter2 https://example.com end',
+        "curl -u 'bob:hunter2' https://example.com end",
+        'curl --user "bob:hunter2" https://example.com end',
+    ];
+
+    foreach ($cases as $input) {
+        $out = TextScrubber::scrub($input, 2000);
+        assert_true(!str_contains($out, 'hunter2'), "'{$input}': 'hunter2' is gone from '{$out}'");
+        assert_true(!scrub_has_word($out, 'bob'), "'{$input}': the user name 'bob' is gone too from '{$out}'");
+        assert_true(str_contains($out, 'end'), "'{$input}': the text after the argument remains in '{$out}'");
+    }
+
+    $kept = [
+        'curl -u bob https://example.com' => 'curl -u bob https://example.com',
+        'sort -u names.txt | uniq -c' => 'sort -u names.txt | uniq -c',
+        'ps -u root -o pid,cmd' => 'ps -u root -o pid,cmd',
+        'use -u for unbuffered output' => 'use -u for unbuffered output',
+    ];
+
+    foreach ($kept as $input => $expected) {
+        assert_equal($expected, TextScrubber::scrub($input, 2000), "'{$input}' is byte-identical");
+    }
+});
+
+inbox_group('a spaced API key followed by is and a separator loses its value', static function (): void {
+    foreach (['API Key is: hunter2', 'api key is: hunter2', 'api key is = hunter2'] as $input) {
+        $out = TextScrubber::scrub($input, 2000);
+        assert_true(!str_contains($out, 'hunter2'), "'{$input}': 'hunter2' is gone from '{$out}'");
+        assert_true($out !== '', "'{$input}': the result is not empty");
+    }
+});
+
+inbox_group('the := and :- separators lose the whole value', static function (): void {
+    $out = TextScrubber::scrub('PASSWORD := hunter2', 2000);
+    assert_true(!str_contains($out, 'hunter2'), "'PASSWORD := hunter2': 'hunter2' is gone from '{$out}'");
+    assert_true($out !== '', "'PASSWORD := hunter2': the result is not empty");
+
+    $out = TextScrubber::scrub('token :- x', 2000);
+    assert_true(!scrub_has_word($out, 'x'), "'token :- x': 'x' is gone from '{$out}'");
+    assert_true($out !== '', "'token :- x': the result is not empty");
+
+    $out = TextScrubber::scrub('token :- VALUE9 end', 2000);
+    assert_true(!str_contains($out, 'VALUE9'), "'token :- VALUE9 end': 'VALUE9' is gone from '{$out}'");
+
+    $bearer = TextScrubber::scrub('my_Bearer :-Bearer X', 2000);
+    assert_true(!scrub_has_word($bearer, 'X'), "'my_Bearer :-Bearer X': 'X' is gone from '{$bearer}'");
+    assert_true($bearer !== '', "'my_Bearer :-Bearer X': the result is not empty");
+});
+
+inbox_group('a Digest authorization header loses its whole parameter list', static function (): void {
+    $input = 'Authorization: Digest username="a", response="abc123def"';
+    $out = TextScrubber::scrub($input, 2000);
+
+    foreach (['username', '"a"', 'response', 'abc123def'] as $part) {
+        assert_true(!str_contains($out, $part), "'{$input}': '{$part}' is gone from '{$out}'");
+    }
+
+    assert_true($out !== '', "'{$input}': the result is not empty");
+});
+
+inbox_group('a doubled quote is part of the quoted value', static function (): void {
+    foreach (["secret='it''s hunter2'", 'secret="it""s hunter2"'] as $input) {
+        $out = TextScrubber::scrub($input, 2000);
+
+        foreach (['it', 's hunter2', 'hunter2'] as $part) {
+            assert_true(!scrub_has_word($out, $part), "'{$input}': '{$part}' is gone from '{$out}'");
+        }
+
+        assert_true($out !== '', "'{$input}': the result is not empty");
+    }
+
+    foreach (["secret='it''s hunter2' end", 'secret="it""s hunter2" end'] as $input) {
+        $out = TextScrubber::scrub($input, 2000);
+        assert_true(!str_contains($out, 'hunter2'), "'{$input}': 'hunter2' is gone from '{$out}'");
+        assert_true(str_contains($out, 'end'), "'{$input}': the text after the closing quote remains in '{$out}'");
+    }
+
+    $empty = TextScrubber::scrub("secret='' then text", 2000);
+    assert_true(str_contains($empty, 'then text'), "an empty '' value keeps the text after it: '{$empty}'");
+});
+
+inbox_group('a later-line quote after a separator opens a value instead of closing one', static function (): void {
+    $out = TextScrubber::scrub("password=\"hunter1\npassword=\"hunter2\npassword=\"hunter3", 2000);
+
+    foreach (['hunter1', 'hunter2', 'hunter3'] as $secret) {
+        assert_true(!str_contains($out, $secret), "three unclosed password=\" lines: '{$secret}' is gone from '{$out}'");
+    }
+
+    assert_true($out !== '', 'three unclosed password=" lines: the result is not empty');
+
+    $shapes = [
+        '(a) \\" then a space' => "password: \\\"hunter2\npassword: \\\" SECRET2 more",
+        '(b) plain " on both lines' => "password: \"hunter2\npassword: \"SECRET2 more",
+        '(c) \\" then \\\\ before the value' => "password: \\\"hunter2\npassword: \\\"\\\\SECRET2 more",
+        '(d) key ending the closing line' => "password: \\\"hunter2\nsee \\\"docs and token:\nSECRET2",
+        '(d) variant, key right after the close' => "password: \\\"hunter2\nsee \\\"docs token:\nSECRET2 more",
+    ];
+
+    foreach ($shapes as $label => $input) {
+        $out = TextScrubber::scrub($input, 2000);
+        assert_true(!str_contains($out, 'SECRET2'), "{$label}: 'SECRET2' is gone from '{$out}'");
+        assert_true(!str_contains($out, 'hunter2'), "{$label}: 'hunter2' is gone from '{$out}'");
+        assert_true($out !== '', "{$label}: the result is not empty");
+    }
+});
+
+inbox_group('a multi-line quoted value whose close follows an equals sign is redacted whole', static function (): void {
+    $cases = [
+        ["password=\"AAAA\nBBBB==\"\nnext line", ['AAAA', 'BBBB'], 'next line'],
+        ["password=\"line1\nQUJDREVGRw==\" tail", ['line1', 'QUJDREVGRw'], 'tail'],
+        ["password=\"line1\nQUJDREVGRw==\n\"", ['line1', 'QUJDREVGRw'], null],
+        ["password='line1\nQUJDREVGRw=' tail", ['line1', 'QUJDREVGRw'], 'tail'],
+        ["password='AAAA\nBBBB=='\nnext line", ['AAAA', 'BBBB'], 'next line'],
+        ["token=\"x\nfoo:\" tail", ['foo'], 'tail'],
+        ["token=\"x\nHIDDENC:\" tail", ['HIDDENC'], 'tail'],
+        ["token=\"x\nHIDDENG>\" tail", ['HIDDENG'], 'tail'],
+        ["token='x\nHIDDENC:' tail", ['HIDDENC'], 'tail'],
+        ["token='x\nHIDDENG>' tail", ['HIDDENG'], 'tail'],
+    ];
+
+    foreach ($cases as [$input, $secrets, $kept]) {
+        $out = TextScrubber::scrub($input, 2000);
+        $label = json_encode($input);
+
+        foreach ($secrets as $secret) {
+            assert_true(!str_contains($out, $secret), "{$label}: '{$secret}' is gone from '{$out}'");
+        }
+
+        assert_true($out !== '', "{$label}: the result is not empty");
+
+        if ($kept !== null) {
+            assert_true(str_contains($out, $kept), "{$label}: '{$kept}' remains in '{$out}'");
+        }
+    }
+});
+
+inbox_group('an empty quoted value glued to the secret after a no-separator key', static function (): void {
+    $out = TextScrubber::scrub('Bearer secret:""SK1Q', 2000);
+    assert_true(!str_contains($out, 'SK1Q'), "'Bearer secret:\"\"SK1Q': 'SK1Q' is gone from '{$out}'");
+});
+
+inbox_group('unrelated prose, paths, URLs and code keep their earlier output', static function (): void {
+    $cases = [
+        'Run composer install, then npm ci, then tests.' => 'Run composer install, then npm ci, then tests.',
+        'name=foo,size=3,color: red' => 'name=foo,size=3,color: red',
+        'x := 5; y := x + 1' => 'x := 5; y := x + 1',
+        'echo ${NAME:-default} done' => 'echo ${NAME:-default} done',
+        'SELECT \'it\'\'s\' FROM t WHERE a = \'\'' => 'SELECT \'it\'\'s\' FROM t WHERE a = \'\'',
+        'sort -u names.txt | uniq -c' => 'sort -u names.txt | uniq -c',
+        'ps -u root -o pid,cmd' => 'ps -u root -o pid,cmd',
+        'ssh -p 2222 deploy@host' => 'ssh -p 2222 deploy@host',
+        'tail -f /var/log/syslog' => 'tail -f [path]',
+        'See https://example.com/docs/page?id=3 for details' => 'See https:/[path] for details',
+        'Mon 10:30, Tue 11:45' => 'Mon 10:30, Tue 11:45',
+        'func(a, b, c) returns 3' => 'func(a, b, c) returns 3',
+        'The tokens field lists 3 items, see secretary notes.' => 'The tokens field lists 3 items, see secretary notes.',
+        'Digest of changes: 4 files, 120 lines' => 'Digest of changes: 4 files, 120 lines',
+        'git log --author=bob --since=2.weeks' => 'git log --author=bob --since=2.weeks',
+        'time: 12:30, user: bob' => 'time: 12:30, user: bob',
+        'key_count=3,value_count=4' => 'key_count=3,value_count=4',
+        'a = b ? c : d' => 'a = b ? c : d',
+        '{"name":"app","version":"1.2.3"}' => '{"name":"app","version":"1.2.3"}',
+        'if (x == "a" || y == "b") { return; }' => 'if (x == "a" || y == "b") { return; }',
+        'it\'s fine, isn\'t it?' => 'it\'s fine, isn\'t it?',
+        'Status: done, Commits: none' => 'Status: done, Commits: none',
+        'curl https://example.com/api -H "Accept: application/json"' => 'curl https:/[path] -H "Accept: application/json"',
+        'docker compose up -d --build' => 'docker compose up -d --build',
+        'PATH=/usr/local/bin:/usr/bin' => 'PATH=[path]:[path]',
+        'Error: connection refused at 127.0.0.1:5432' => 'Error: connection refused at 127.0.0.1:5432',
+        'He said "hello" and "goodbye"' => 'He said "hello" and "goodbye"',
+        'retry in 5s, attempt 2 of 3' => 'retry in 5s, attempt 2 of 3',
+        'Waiting on Andres: pick a name, then merge' => 'Waiting on Andres: pick a name, then merge',
+        'use -u for unbuffered output' => 'use -u for unbuffered output',
+    ];
+
+    foreach ($cases as $input => $expected) {
+        assert_equal($expected, TextScrubber::scrub($input, 2000), "'{$input}' keeps its earlier output");
+    }
+});
+
+inbox_group('adversarial inputs for the comma, flag, separator and quote rules stay fast and still redact', static function (): void {
+    $inputs = [
+        "'token_' run" => ['password=PLANTED1 ' . str_repeat('token_', 50 * 1024) . '=x', 'PLANTED1'],
+        'repeated unclosed password="' => ['token: PLANTED2 ' . str_repeat('password="', 30 * 1024), 'PLANTED2'],
+        "many ',key:' joins" => [str_repeat('a=1,token:PLANTED3,', 16 * 1024), 'PLANTED3'],
+        "contract 'a=1,token:x,' joins" => ['password=PLANTED3B ' . str_repeat('a=1,token:x,', 25 * 1024), 'PLANTED3B'],
+        'many lines of password="' => [str_repeat("password=\"PLANTED4\n", 16 * 1024), 'PLANTED4'],
+        'many lines of password: \\"' => [str_repeat("password: \\\"PLANTED5\n", 15 * 1024), 'PLANTED5'],
+        'repeated -u user:pass' => [str_repeat('curl -u bob:PLANTED6 ', 15 * 1024), 'PLANTED6'],
+        'repeated doubled quotes' => [str_repeat("secret='it''s PLANTED7' ", 13 * 1024), 'PLANTED7'],
+        'repeated Digest headers' => [str_repeat('Authorization: Digest username="a", response="PLANTED8"' . "\n", 6 * 1024), 'PLANTED8'],
+        'repeated API Key is:' => [str_repeat('API Key is: PLANTED9 ', 15 * 1024), 'PLANTED9'],
+        'repeated :=' => [str_repeat('PASSWORD := PLANTEDA ', 15 * 1024), 'PLANTEDA'],
+        'value with a long run of commas' => ['token=PLANTEDB,' . str_repeat('a,', 150 * 1024) . ' end', 'PLANTEDB'],
+        'long ,a run then a key' => ['password=PLANTEDC' . str_repeat(',a', 150 * 1024) . ',token:x', 'PLANTEDC'],
+    ];
+
+    foreach ($inputs as $label => [$input, $secret]) {
+        $start = microtime(true);
+        $out = TextScrubber::scrub($input, 2000);
+        $elapsed = microtime(true) - $start;
+        assert_true($elapsed < 1.0, "adversarial {$label} (" . round(strlen($input) / 1024) . ' KB) scrubs in under 1 second (took ' . round($elapsed, 3) . 's)');
+        assert_true($out !== '', "adversarial {$label}: the result is not empty (no PCRE failure)");
+        assert_true(mb_strlen($out) <= 2000, "adversarial {$label}: within the bound");
+        assert_true(!str_contains($out, $secret), "adversarial {$label}: '{$secret}' is gone");
+    }
+});
+
+inbox_group('patch regressions: big comma and line runs stay non-empty and redact (R1)', static function (): void {
+    $inputs = [
+        'R1a long comma run' => 'password=PLANTED' . str_repeat(',', 250875) . ' end',
+        'R1b long ,a run' => 'password=PLANTED' . str_repeat(',a', 200118) . ' end',
+        'R1c unclosed secret=" then x lines' => 'secret="PLANTED' . str_repeat("x\n", 200118),
+        'R1d unclosed secret=" then 40-char lines' => 'secret="PLANTED' . str_repeat("0123456789012345678901234567890123456789\n", 12000),
+    ];
+
+    foreach ($inputs as $label => $input) {
+        $start = microtime(true);
+        $out = TextScrubber::scrub($input, 2000);
+        $elapsed = microtime(true) - $start;
+        assert_true($elapsed < 1.0, "{$label}: scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
+        assert_true($out !== '', "{$label}: the result is not empty");
+        assert_true(!str_contains($out, 'PLANTED'), "{$label}: 'PLANTED' is gone");
+    }
+});
+
+/** Asserts every needle is gone from the scrubbed input and the result is not empty. */
+function scrub_hides(string $group, string $input, array $needles): void
+{
+    $out = TextScrubber::scrub($input, 2000);
+    $shown = json_encode($input, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+    foreach ($needles as $needle) {
+        assert_true(!str_contains($out, $needle), "{$group} {$shown}: '{$needle}' is gone from '{$out}'");
+    }
+
+    assert_true($out !== '', "{$group} {$shown}: the result is not empty");
+}
+
+inbox_group('patch regressions: a doubled quote at line end never closes on a later key (R2)', static function (): void {
+    foreach ([
+        "password=\"SK1Q\"\"\nsecret is \"SK2Q\" end",
+        "password=\"SK1Q\"\"\npassword:=\"SK2Q\" end",
+        "password=\"SK1Q\"\"\n'token' => \"SK2Q\" end",
+        "password=\"SK1Q\"\"\n\$cfg['api_key'] => \"SK2Q\" end",
+        "secret='SK1Q''\nsecret is 'SK2Q' end",
+        "password=\"SK1Q\"\", \nsecret is \"SK2Q\" end",
+    ] as $input) {
+        scrub_hides('R2', $input, ['SK1Q', 'SK2Q']);
+    }
+
+    scrub_hides('R2', "password=\"hunter1\npassword:=\"hunter2\npassword:=\"hunter3", ['hunter1', 'hunter2', 'hunter3']);
+
+    foreach (['password := "hunter2"', "'token' => \"hunter2\"", 'api key is: "hunter2"'] as $line2) {
+        scrub_hides('R2', "password=\"hunter1\n" . $line2, ['hunter1', 'hunter2']);
+    }
+});
+
+inbox_group('patch regressions: continuation text before a later-line key is redacted (R3)', static function (): void {
+    foreach (['token: "', 'Bearer "', 'my token "', 'api key: "'] as $key) {
+        scrub_hides('R3', "password=\"hunter1\nZZcontpart " . $key . 'abc" end', ['hunter1', 'ZZcontpart', 'abc']);
+    }
+
+    scrub_hides('R3', "secret='hunter1\nZZcontpart token: 'abc' end", ['hunter1', 'ZZcontpart', 'abc']);
+    scrub_hides('R3', "secret=\"line one\nline two with my password \"quoted\" ok\"", ['line one', 'line two with my', 'quoted']);
+});
+
+inbox_group('patch regressions: a -u argument never cuts a quoted key value (R4)', static function (): void {
+    scrub_hides('R4', '-u x:password="a b c"', ['b c']);
+    scrub_hides('R4', '-u password:"hunter 2"', ['hunter', '2"']);
+    scrub_hides('R4', "curl -u x:token='a b c' URL", ['b c']);
+    scrub_hides('R4', "-u\npassword:\"hunter 2\"", ['hunter']);
+    scrub_hides('R4', 'curl -u bob:"hunter 2" URL', ['hunter', '2"']);
+});
+
+inbox_group('patch regressions: a multi-line value closing with a doubled quote (R5)', static function (): void {
+    scrub_hides('R5', "password=\"abc\ndef\"\" tail", ['abc', 'def']);
+    scrub_hides('R5', "password='abc\ndef'' tail", ['abc', 'def']);
+});
+
+inbox_group('patch regressions: a comma before an is-separated key ends the value (R6)', static function (): void {
+    scrub_hides('R6', 'token=abc,api key is: hunter2', ['abc', 'hunter2']);
+    scrub_hides('R6', 'token=abc,password is hunter2', ['abc', 'hunter2']);
+});
+
+inbox_group('patch regressions: a doubled then escaped quote on the last line never ends the value (R7a)', static function (): void {
+    scrub_hides('R7a', "password=\"abc\nhunter2\"\"\\\" end", ['hunter2']);
+    scrub_hides('R7a', "password=\"abc\nhunter2\"\" x\\\"", ['hunter2']);
+    scrub_hides('R7a', "password='abc\nhunter2'' x\\'", ['hunter2']);
+    scrub_hides('R7a', "password='abc\nhunter2''\\' end", ['hunter2']);
+    scrub_hides('R7a', 'apikey "' . "\nSK4Q\"\"\\\"", ['SK4Q']);
+});
+
+inbox_group('patch regressions: comma and separator runs stay within the backtrack limit (R7b)', static function (): void {
+    foreach ([
+        'password=,= x200000' => 'password=PLANTED' . str_repeat(',=', 200000),
+        'password=,a= x166666' => 'password=PLANTED' . str_repeat(',a=', 166666),
+        'password=,a: x166666' => 'password=PLANTED' . str_repeat(',a:', 166666),
+        'token=,ab= x125000' => 'token=PLANTED' . str_repeat(',ab=', 125000),
+        'token=,a=b x125000' => 'token=PLANTED' . str_repeat(',a=b', 125000),
+    ] as $label => $input) {
+        $start = microtime(true);
+        $out = TextScrubber::scrub($input, 2000);
+        $elapsed = microtime(true) - $start;
+        assert_true($elapsed < 1.0, "R7b {$label}: scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
+        assert_true($out !== '', "R7b {$label}: the result is not empty");
+        assert_true(!str_contains($out, 'PLANTED'), "R7b {$label}: 'PLANTED' is gone");
+    }
+});
+
+inbox_group('patch regressions: a -u argument never eats a keyword the key rules need (R7c)', static function (): void {
+    scrub_hides('R7c', 'curl -u bob:secret hunter2', ['hunter2']);
+    scrub_hides('R7c', 'curl -u admin:token abc123', ['abc123']);
+    scrub_hides('R7c', '-u :api key:SK0Q', ['SK0Q']);
+    scrub_hides('R7c', '--user=apikey:Digest SK4Q', ['SK4Q']);
+});
+
+inbox_group('patch regressions: a -u argument never eats the close of an earlier value (R7d)', static function (): void {
+    scrub_hides('R7d', "password=\"abc\ndef curl -u x:\" end", ['abc', 'def']);
+});
+
+inbox_group('patch regressions: a -u flag never reaches across a line break (R7e)', static function (): void {
+    $out = TextScrubber::scrub("Run sort -u\nhttps://example.com/docs ok", 2000);
+    assert_true(str_contains($out, 'ok'), "R7e 'Run sort -u<LF>https://...': 'ok' remains in '{$out}'");
+    assert_true(!str_contains($out, 'sort -u [redacted]'), "R7e 'Run sort -u<LF>https://...': the next line is not taken as the -u argument in '{$out}'");
+    assert_equal('cut -d: -f1 | sort -u error:missing file', TextScrubber::scrub("cut -d: -f1 | sort -u\nerror:missing file", 2000), "R7e 'cut -d: -f1 | sort -u<LF>error:missing file' is unchanged apart from whitespace");
+});
+
+inbox_group('patch regressions: the Digest rule never crosses a line break into a hidden value (R7f)', static function (): void {
+    scrub_hides('R7f', "authorization:Digest\nSK1Q", ['SK1Q']);
+});
+
+inbox_group('patch regressions: a quote-ended key followed by a comma and another key (R8)', static function (): void {
+    foreach (["getenv('MY_SECRET',api_key='hunter2')", '"password",token="hunter2"', 'x("token",secret="hunter2")', "Bearer',token='hunter2'"] as $input) {
+        scrub_hides('R8', $input, ['hunter2']);
+        scrub_hides('R8 guard', str_replace(',', ', ', $input), ['hunter2']);
+    }
+
+    scrub_hides('R8 guard', 'token=abc,password: hunter2', ['abc', 'hunter2']);
+    $out = TextScrubber::scrub('password=a,b,c', 2000);
+    foreach (['a', 'b', 'c'] as $needle) {
+        assert_true(!scrub_has_word($out, $needle), "R8 guard 'password=a,b,c': '{$needle}' is gone from '{$out}'");
+    }
+    assert_true($out !== '', "R8 guard 'password=a,b,c': the result is not empty");
+    scrub_hides('R8 guard', 'token "a b"', ['a b']);
+    scrub_hides('R8 guard', 'Bearer "x y"', ['x y']);
+});
+
+inbox_group('patch regressions: a same-line doubled quote before a later key and quoted value (R9)', static function (): void {
+    scrub_hides('R9a', 'msg="login password="abc"" token="SECRET9"', ['SECRET9', 'abc']);
+    scrub_hides('R9a', "msg='login password='abc'' token='SECRET9'", ['SECRET9', 'abc']);
+    scrub_hides('R9a', 'x password="abc"" secret="SECRET9" y', ['SECRET9']);
+    $out = TextScrubber::scrub('password="a""b" token="SECRET9"', 2000);
+    foreach (['a', 'b', 'SECRET9'] as $needle) {
+        assert_true(!scrub_has_word($out, $needle), "R9a guard 'password=\"a\"\"b\" token=\"SECRET9\"': '{$needle}' is gone from '{$out}'");
+    }
+    assert_true($out !== '', "R9a guard 'password=\"a\"\"b\"': the result is not empty");
+    scrub_hides('R9b guard', "secret='it''s hunter2'", ['hunter2']);
+    $out = TextScrubber::scrub("secret='' then text", 2000);
+    assert_true(str_contains($out, 'then text'), "R9b guard \"secret='' then text\": 'then text' is kept in '{$out}'");
+    $out = TextScrubber::scrub('password="abc" and more prose', 2000);
+    assert_true(str_contains($out, 'and more prose') && !str_contains($out, 'abc'), "R9b guard 'password=\"abc\" and more prose': 'abc' is gone and the prose is kept in '{$out}'");
+});
+
+inbox_group('patch regressions: non-regression strings', static function (): void {
+    scrub_hides('non-regression', "password=\"AAAA\nBBBB==\"", ['AAAA', 'BBBB']);
+    assert_equal('the api key is abc123 failed', TextScrubber::scrub('the api key is abc123 failed', 2000), "'the api key is abc123 failed' is unchanged");
+    assert_equal('Your API key is invalid', TextScrubber::scrub('Your API key is invalid', 2000), "'Your API key is invalid' is unchanged");
 });
 
 inbox_group('control characters, whitespace and trimming', static function (): void {
