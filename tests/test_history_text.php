@@ -47,6 +47,17 @@ declare(strict_types=1);
  *    S1: a gutter before the CR and a head indented with plain spaces whose body lines carry the gutter;
  *    R3: a `+`/`-` lead (spinner frame, diff-like) before the CR does not eat a column of a minimally indented body;
  *    R4: the same lead with a `|1` indicator and a more-indented first line, and long blank-line runs after the head.
+ *  - H28 (accepted limit, pinned): a plain-comment block head inside an escaped fragment with no JSON string
+ *    (`$ printf 'password: | # c\\n  S\\nuser: app\\n' > f && cat f`, or bare text) followed by a raw line break
+ *    is redacted from the head to that raw break, so the escaped siblings and the rest of the raw line are lost; the
+ *    secret is always removed and later raw lines stay. Comment-free forms, double-quoted printf forms, the form with
+ *    no trailing raw break, raw comments holding `\\n` and plain YAML keep their exact outputs. Also the
+ *    `pass:|#pass:|#"pass:` idempotence family, a seeded idempotence fuzz and an advisory 1 s guard at 200 and
+ *    400 KB. A fix that defers the head to keep the tail leaked in review, so test any fix against: a bare quote in
+ *    a body line, an indentation indicator, later heads on the same raw line, a grep-lead-only line, a regex error
+ *    read as no body, quadratic time on lone-CR lines, and the H28b shapes.
+ *  - H28b: fail closed for the same commented escaped head after leading spaces or a lone CR (B1), and with blank
+ *    raw lines between the head line and an indented secret line (B2): the secret is gone, a marker stays.
  *  - Accepted limits, deliberately not tested: C2 any other lead text (`out: `, `['`, `= '`) before escaped grep
  *    or diff text; C3 a JSON-escaped lone `\r`; C5 a head decoded one level too deep (R1); C6 text holding a
  *    foreign `[redacted]|#` loses its comment (no leak); B2 an under-indented list-item head after a lone CR
@@ -3005,6 +3016,328 @@ foreach ($timedBuilders27 as $label => $builder27) {
             $previous27[$via] = $secs;
         }
     }
+}
+
+echo "H28: a plain-comment block head in an escaped fragment before a raw line break\n";
+// Intent: pins the accepted limit for `password: | # <plain comment>` inside an escaped fragment with no JSON string
+// (a single-quoted `$ printf '...'`, or bare text), whose escaped breaks are one or two literal backslashes plus `n`,
+// followed by a raw line break: the redaction runs from the head to that raw break, so the escaped siblings and the
+// rest of the raw line are lost, while the secret is always removed and later raw lines stay. The Contract example
+// has its exact output pinned; the other commented forms (`# generated`, a comment with a bare `#`, a comment holding
+// a second secret) assert only the secret gone, a marker and idempotence, never the lost tail. A future fix must
+// update these pins deliberately. Fully kept, with exact outputs: every comment-free form, the double-quoted printf
+// forms with a comment, the form with no trailing raw newline, a raw comment holding a literal `\\n` and a raw YAML
+// block with a trailing comment; non-secret texts stay byte for byte. All via redact(), clean() and redact_input().
+/** redact(), clean(TEXT_MAX_CHARS) and redact_input() all give $expected; no $secrets; every $keep stays; idempotent. */
+function h28_fix(string $label, string $in, string $expected, array $secrets, array $keep): void
+{
+    $viaInput = rin(['input' => $in]);
+    $outs = [
+        'redact' => hredact($in),
+        'clean' => clean($in, HistoryText::TEXT_MAX_CHARS)['text'] ?? null,
+        'redact_input' => is_array($viaInput) ? ($viaInput['input'] ?? null) : null,
+    ];
+    foreach ($outs as $via => $out) {
+        assert_equal($expected, $out, "{$label}: {$via} gives the exact output");
+        foreach ($secrets as $s) {
+            assert_true(is_string($out) && !str_contains($out, $s), "{$label}: {$via} removes '{$s}'");
+        }
+        foreach ($keep as $k) {
+            assert_true(is_string($out) && str_contains($out, $k), "{$label}: {$via} keeps '{$k}'");
+        }
+    }
+    assert_equal($outs['redact'], hredact((string) $outs['redact']), "{$label}: redact is idempotent");
+    assert_equal($viaInput, rin(['input' => (string) $outs['redact_input']]), "{$label}: redact_input is idempotent");
+}
+
+/** The secret is gone from redact(), clean(TEXT_MAX_CHARS) and redact_input(); a marker is left; both are idempotent. */
+function h28_gone(string $label, string $in, string $secret): void
+{
+    assert_true(str_contains($in, $secret), "{$label}: precondition: the input holds '{$secret}'");
+    $viaInput = rin(['input' => $in]);
+    $outs = [
+        'redact' => hredact($in),
+        'clean' => clean($in, HistoryText::TEXT_MAX_CHARS)['text'] ?? null,
+        'redact_input' => is_array($viaInput) ? ($viaInput['input'] ?? null) : null,
+    ];
+    foreach ($outs as $via => $out) {
+        assert_true(is_string($out) && !str_contains($out, $secret), "{$label}: {$via} removes '{$secret}'");
+        assert_true(is_string($out) && str_contains($out, '[redacted]'), "{$label}: {$via} leaves a marker");
+    }
+    assert_equal($outs['redact'], hredact((string) $outs['redact']), "{$label}: redact is idempotent");
+    assert_equal($viaInput, rin(['input' => (string) $outs['redact_input']]), "{$label}: redact_input is idempotent");
+}
+
+$S28 = 'Zq7mW2xR8v';
+$T28 = 'Tk9pQ4wL2m';
+$two28 = '\\\\n';
+$one28 = '\\n';
+assert_equal(3, strlen($two28), 'H28 precondition: the two-level escaped break is two backslashes and n');
+assert_equal(2, strlen($one28), 'H28 precondition: the one-level escaped break is one backslash and n');
+
+// The Contract example, verbatim.
+$in28 = "$ printf 'password: | # generated\\\\n  S3cretValue\\\\nuser: app\\\\n' > config.yml && cat config.yml\nnext line stays\n";
+$free28 = "$ printf 'password: |\\\\n  S3cretValue\\\\nuser: app\\\\n' > config.yml && cat config.yml\nnext line stays\n";
+$out28 = "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && cat config.yml\nnext line stays\n";
+assert_true(substr_count($in28, $two28) === 3 && !str_contains($in28, '\\\\\\'), 'H28 precondition: the Contract input holds three two-backslash escaped breaks and no longer backslash run');
+h28_fix('H28 Contract example, comment-free form (pinned)', $free28, $out28, ['S3cretValue'], ['user: app', "' > config.yml && cat config.yml\n", "\nnext line stays\n"]);
+h28_fix('H28 accepted limit, Contract example, plain comment (pinned loss of the raw line tail)', $in28, "$ printf 'password: [redacted]\nnext line stays\n", ['S3cretValue'], []);
+$noLf28 = "$ printf 'password: | # generated\\\\n  S3cretValue\\\\nuser: app\\\\n' > config.yml && cat config.yml";
+h28_fix('H28 Contract example, plain comment, no trailing raw newline', $noLf28, "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && cat config.yml", ['S3cretValue'], ['user: app', 'cat config.yml']);
+
+// label => [builder taking the comment text ('' for the comment-free form), pinned d738305 output of that form, keep].
+$shapes28 = [
+    'printf single-quoted, two backslashes' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > config.yml && cat config.yml\nnext line stays\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && cat config.yml\nnext line stays\n",
+        ['user: app', 'cat config.yml', 'next line stays'],
+    ],
+    'printf single-quoted, one backslash' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$one28}  {$S28}{$one28}user: app{$one28}' > config.yml && cat config.yml\nnext line stays\n",
+        "$ printf 'password: [redacted]\\nuser: app\\n' > config.yml && cat config.yml\nnext line stays\n",
+        ['user: app', 'cat config.yml', 'next line stays'],
+    ],
+    'printf double-quoted, two backslashes' => [
+        static fn (string $c): string => "$ printf \"password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}\" > config.yml && cat config.yml\nnext line stays\n",
+        "$ printf \"password: [redacted]\\\\nuser: app\\\\n\" > config.yml && cat config.yml\nnext line stays\n",
+        ['user: app', 'cat config.yml', 'next line stays'],
+    ],
+    'printf double-quoted, one backslash' => [
+        static fn (string $c): string => "$ printf \"password: |{$c}{$one28}  {$S28}{$one28}user: app{$one28}\" > config.yml && cat config.yml\nnext line stays\n",
+        "$ printf \"password: [redacted]\\nuser: app\\n\" > config.yml && cat config.yml\nnext line stays\n",
+        ['user: app', 'cat config.yml', 'next line stays'],
+    ],
+    'bare fragment, two backslashes' => [
+        static fn (string $c): string => "password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28} then more\nnext line stays\n",
+        "password: [redacted]\\\\nuser: app\\\\n then more\nnext line stays\n",
+        ['user: app', 'then more', 'next line stays'],
+    ],
+    'bare fragment, one backslash' => [
+        static fn (string $c): string => "password: |{$c}{$one28}  {$S28}{$one28}user: app{$one28} then more\nnext line stays\n",
+        "password: [redacted]\\nuser: app\\n then more\nnext line stays\n",
+        ['user: app', 'then more', 'next line stays'],
+    ],
+    'several siblings' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}host: db{$two28}port: 5432{$two28}' > config.yml && cat config.yml\nnext line stays\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\nhost: db\\\\nport: 5432\\\\n' > config.yml && cat config.yml\nnext line stays\n",
+        ['user: app', 'host: db', 'port: 5432', 'next line stays'],
+    ],
+    'several body lines' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}  {$S28}{$two28}user: app{$two28}' > config.yml && cat config.yml\nnext line stays\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && cat config.yml\nnext line stays\n",
+        ['user: app', 'next line stays'],
+    ],
+    'more raw lines after' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > config.yml && cat config.yml\nnext line stays\nand another\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && cat config.yml\nnext line stays\nand another\n",
+        ['user: app', 'next line stays', 'and another'],
+    ],
+    'CRLF raw line end' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > config.yml && cat config.yml\r\nnext line stays\r\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && cat config.yml\r\nnext line stays\r\n",
+        ['user: app', 'cat config.yml', 'next line stays'],
+    ],
+    '>- indicator' => [
+        static fn (string $c): string => "$ printf 'password: >-{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > config.yml && cat config.yml\nnext line stays\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && cat config.yml\nnext line stays\n",
+        ['user: app', 'cat config.yml', 'next line stays'],
+    ],
+    'another token value after the fragment' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > config.yml && echo 'token: {$T28}'\nnext line stays\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml && echo 'token: [redacted]\nnext line stays\n",
+        ['user: app', 'token: [redacted]', 'next line stays'],
+    ],
+    'another block head after the fragment' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > a.yml && printf 'password: |{$two28}  {$T28}{$two28}host: db{$two28}' > b.yml\nnext line stays\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > a.yml && printf 'password: [redacted]\\\\nhost: db\\\\n' > b.yml\nnext line stays\n",
+        ['user: app', 'host: db', '> b.yml', 'next line stays'],
+    ],
+    'another commented block head after the fragment' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > a.yml && printf 'password: |{$c}{$two28}  {$T28}{$two28}host: db{$two28}' > b.yml\nnext line stays\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > a.yml && printf 'password: [redacted]\\\\nhost: db\\\\n' > b.yml\nnext line stays\n",
+        ['user: app', 'host: db', '> b.yml', 'next line stays'],
+    ],
+    'a raw YAML block head on the next line' => [
+        static fn (string $c): string => "$ printf 'password: |{$c}{$two28}  {$S28}{$two28}user: app{$two28}' > config.yml\npassword: |{$c}\n  {$T28}\nhost: db\n",
+        "$ printf 'password: [redacted]\\\\nuser: app\\\\n' > config.yml\npassword: [redacted]\nhost: db\n",
+        ['user: app', '> config.yml', 'host: db'],
+    ],
+];
+$comments28 = [
+    'plain comment' => ' # generated',
+    'comment with a bare #' => ' # gen # by tool',
+    'secret on the head line, in the comment' => " # {$T28} note",
+];
+foreach ($shapes28 as $sLabel => [$build28, $pinned28, $keep28]) {
+    h28_fix("H28 {$sLabel} / comment-free form (pinned)", $build28(''), $pinned28, [$S28, $T28], $keep28);
+    foreach ($comments28 as $cLabel => $com28) {
+        $withComment28 = $build28($com28);
+        assert_true(str_contains($withComment28, $com28) && str_contains($withComment28, $S28), "H28 {$sLabel} / {$cLabel}: precondition: the input holds the comment and the secret");
+        if (str_contains($sLabel, 'double-quoted')) {
+            h28_fix("H28 {$sLabel} / {$cLabel}", $withComment28, $pinned28, [$S28, $T28], $keep28);
+            continue;
+        }
+        foreach (str_contains($withComment28, $T28) ? [$S28, $T28] : [$S28] as $secret28) {
+            h28_gone("H28 accepted limit {$sLabel} / {$cLabel}", $withComment28, $secret28);
+        }
+    }
+    $ok28 = str_replace([$S28, $T28, 'password', 'token'], ['hello', 'world', 'description', 'note'], $build28(' # generated'));
+    h19_control("H28 non-secret {$sLabel}", $ok28);
+}
+
+// Must not change: a raw comment holding a literal backslash-n, and a raw YAML block with a trailing comment.
+h28_fix('H28 raw comment holding a literal \\\\n', "# C:\\\\new\npassword: | # c:\\\\new\n  S3cret\nuser: app\n", "# C:\\\\new\npassword: [redacted]\nuser: app\n", ['S3cret'], ['# C:\\\\new', 'user: app']);
+h28_fix('H28 raw YAML block with a trailing comment', "password: | # c\n  S\nuser: app\nnext\n", "password: [redacted]\nuser: app\nnext\n", [], ['user: app', 'next']);
+h28_fix('H28 raw YAML block with a trailing comment, real secret', "password: | # c\n  {$S28}\nuser: app\nnext\n", "password: [redacted]\nuser: app\nnext\n", [$S28], ['user: app', 'next']);
+foreach ([
+    'shell comment' => "$ echo 'hello' # say hi\nnext line stays\n",
+    'escaped comment in prose' => "run: make # build\\nnext: x\nlater\n",
+    'non-secret printf block head' => "$ printf 'notes: | # generated\\\\n  hello\\\\nuser: app\\\\n' > notes.yml && cat notes.yml\nnext line stays\n",
+    'markdown heading and list comment' => "# heading\n- item # note\n  more text\n",
+    'URL fragment' => "see https://example.test/page#anchor\nok\n",
+    'windows path comment' => "# C:\\\\new\nnotes: | # c:\\\\new\n  hello\nuser: app\n",
+] as $pLabel => $prose28) {
+    h19_control("H28 non-secret prose {$pLabel}", $prose28);
+}
+
+echo "H28: idempotence of the pass:|#pass:|#\"pass: family\n";
+// Intent: nested `pass:|#` heads with a quote before the last `pass:` and a raw or escaped break before `r`, in six
+// quoting variants, come back the same from a second redact() and redact_input(), hold a marker, and keep no
+// `|#` comment text (the value of the first `pass:` is gone). Regression pins: idempotent at d738305.
+foreach ([
+    "pass:|#pass:|#\"pass:\nr",
+    "\"pass:|#pass:|#\"pass:\nr",
+    "\"pass:|#pass:|#\\\"pass:\\nr\"",
+    "pass:|#pass:|#\\\"pass:\\nr",
+    "pass:|#pass:|#\"pass:\\nr",
+    "\"pass:|#pass:|#\"pass:\\nr",
+] as $x28) {
+    $label28 = 'H28 pass family ' . json_encode($x28);
+    $once28 = hredact($x28);
+    assert_true(is_string($once28), "{$label28}: redact returns a string");
+    assert_equal($once28, hredact((string) $once28), "{$label28}: redact is idempotent");
+    $rinOnce28 = rin(['input' => $x28]);
+    assert_equal($rinOnce28, rin(['input' => is_array($rinOnce28) ? (string) ($rinOnce28['input'] ?? '') : '']), "{$label28}: redact_input is idempotent");
+    assert_true(is_string($once28) && str_contains($once28, '[redacted]'), "{$label28}: a marker is present");
+    assert_true(is_string($once28) && !str_contains($once28, '|#') && substr_count($once28, 'pass:') === 1, "{$label28}: no comment text of the first head survives");
+}
+
+echo "H28: seeded idempotence fuzz\n";
+// Intent: 3000 deterministic short strings (length 1 to 24) over the characters and tokens of the head-comment
+// shapes never make redact() or redact_input() throw or return a non-string, and a second pass changes nothing.
+// A failure message lists the five shortest counterexamples.
+mt_srand(3081);
+$alphabet28 = ['p', 'a', 's', ':', '|', '#', '"', '\\', 'n', 'r', "\n", "\r", "\t", '-', ' ', 'pass:', 'password:', 'token:', '|', '#'];
+$crash28 = [];
+$notIdem28 = [];
+for ($i28 = 0; $i28 < 3000; $i28++) {
+    $len28 = mt_rand(1, 24);
+    $f28 = '';
+    for ($j28 = 0; $j28 < $len28; $j28++) {
+        $f28 .= $alphabet28[mt_rand(0, count($alphabet28) - 1)];
+    }
+    $a28 = hredact($f28);
+    $r28 = rin(['input' => $f28]);
+    if (!is_string($a28) || !is_array($r28) || !is_string($r28['input'] ?? null)) {
+        $crash28[$f28] = true;
+        continue;
+    }
+    if ($a28 !== hredact($a28) || $r28 !== rin(['input' => $r28['input']])) {
+        $notIdem28[$f28] = true;
+    }
+}
+$shortest28 = static function (array $set): string {
+    $keys = array_map('strval', array_keys($set));
+    usort($keys, static fn (string $x, string $y): int => strlen($x) <=> strlen($y) ?: strcmp($x, $y));
+
+    return implode(', ', array_map(static fn (string $k): string => (string) json_encode($k), array_slice($keys, 0, 5)));
+};
+assert_equal(0, count($crash28), 'H28 fuzz: no input makes redact() or redact_input() fail (' . $shortest28($crash28) . ')');
+assert_equal(0, count($notIdem28), 'H28 fuzz: redact() and redact_input() are idempotent on every input (' . $shortest28($notIdem28) . ')');
+
+echo "H28: advisory timing at 200 KB and 400 KB\n";
+// Intent (a guard only): repeated `password: | # x` blocks and an unbroken `password:|#` run of 200 KB and 400 KB
+// each finish in under 1 s via redact() and redact_input(), measured inside a child process around the call alone,
+// and never return an empty string.
+/** Times one call on the stdin payload inside a 20 s capped child; returns [seconds or null, output length]. */
+function h28_child(string $payload, string $code): array
+{
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . '; use HostAgent\\History\\HistoryText; '
+        . '$x = stream_get_contents(STDIN); $s = hrtime(true); ' . $code . ' $e = (hrtime(true) - $s) / 1e9;'
+        . ' echo json_encode(["secs" => $e, "len" => is_string($t) ? strlen($t) : -1]);';
+    $proc = proc_open(['timeout', '-k', '1', '20', 'php', '-r', $script], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return [null, -1];
+    }
+    fwrite($pipes[0], $payload);
+    fclose($pipes[0]);
+    $result = json_decode((string) stream_get_contents($pipes[1]), true);
+    stream_get_contents($pipes[2]);
+    $exit = proc_close($proc);
+
+    return $exit === 0 && is_array($result) ? [(float) $result['secs'], (int) $result['len']] : [null, -1];
+}
+
+foreach (['repeated commented blocks' => "password: | # x\n  S\nuser: app\n", 'unbroken password:|# run' => 'password:|#'] as $label28 => $unit28) {
+    foreach ([200000, 400000] as $size28) {
+        $timed28 = str_repeat($unit28, intdiv($size28, strlen($unit28)) + 1);
+        foreach ([
+            'redact' => '$t = HistoryText::redact($x);',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs28, $len28] = h28_child($timed28, $call);
+            assert_true($secs28 !== null && $secs28 < 1.0, sprintf('H28 timing %s %d via %s: took %s s (limit 1.0 s)', $label28, $size28, $via, $secs28 === null ? 'over 20 or failed' : sprintf('%.3f', $secs28)));
+            assert_true($len28 > 0, "H28 timing {$label28} {$size28} via {$via}: the output is not empty ({$len28} bytes)");
+        }
+    }
+}
+
+echo "H28b: a commented escaped head after leading spaces or a lone CR, and blank raw lines before the body\n";
+// Intent: fail closed. B1: when spaces (2 or 4) or spaces and a lone CR come before the quote or the head
+// (`  $ printf '`, `    printf '`, `  x = '`, `  - '`, `  \r$ printf '`, a bare `\r` head), a commented escaped
+// block head must still lose its body secret. B2: blank raw lines (LF, CRLF, lone CR, two or three, a grep
+// context line, a diff `+`/`-`/space lead, a space-only line) between an escaped-break head line and an indented
+// secret line must not let the secret through. Only the secret's absence, a marker and idempotence are asserted
+// (via redact(), clean() and redact_input()), not the text kept after the head. These shapes guard any fix of the
+// H28 accepted limit that defers the head instead of redacting to the raw break. The comment-free forms of the B1
+// cases keep their body as sibling text, so they are not tested here.
+
+$b1Cases28 = [
+    'B1 two spaces, $ printf, two backslashes' => "  \$ printf 'password: | # generated\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n",
+    'B1 four spaces, printf, one backslash' => "    printf 'password: | # generated\\n    ZqK\\nuser: app\\n' > c.yml\nnext line\n",
+    'B1 space and lone CR, secret:>#' => " \rsecret:>#\\n ZqK\\n\n",
+    'B1 two spaces and lone CR, bare head' => "  \rpassword: | # generated\\n  ZqK\\nuser: app\\n\nnext line\n",
+];
+foreach (['x = \'' => "x = '", '- \'' => "- '", 'lone CR, $ printf \'' => "\r\$ printf '"] as $pLabel28 => $pre28) {
+    foreach ([2, 4] as $lead28) {
+        foreach ([2, 4] as $indent28) {
+            foreach (['two backslashes' => $two28, 'one backslash' => $one28] as $bLabel28 => $br28) {
+                $b1Cases28["B1 {$lead28} spaces, {$pLabel28}, body indent {$indent28}, {$bLabel28}"] = str_repeat(' ', $lead28) . $pre28
+                    . "password: | # generated{$br28}" . str_repeat(' ', $indent28) . "ZqK{$br28}user: app{$br28}' > c.yml\nnext line\n";
+            }
+        }
+    }
+}
+foreach ($b1Cases28 as $label28 => $in28) {
+    h28_gone("H28b {$label28}", $in28, 'ZqK');
+}
+$b2Cases28 = [
+    'B2 one blank LF line' => "password: | # a\\n  b\\n\n\n  S3cret\n",
+    'B2 one blank line, two backslashes' => "password: | # a\\\\n  b\\\\n\n\n  S3cret\n",
+    'B2 CRLF blank line' => "password: | # a\\n  b\\n\r\n\r\n  S3cret\r\n",
+    'B2 lone CR blank line' => "password: | # a\\n  b\\n\r\r  S3cret\r",
+    'B2 grep context blank line' => "f.yml:1:password: | # a\\n  b\\n\nf.yml-2-\nf.yml-3-  S3cret\n",
+    'B2 grep context blank line, CRLF' => "f.yml:1:password: | # a\\n  b\\n\r\nf.yml-2-\r\nf.yml-3-  S3cret\r\n",
+    'B2 two blank lines' => "password: | # a\\n  b\\n\n\n\n  S3cret\n",
+    'B2 three blank lines' => "password: | # a\\n  b\\n\n\n\n\n  S3cret\n",
+    'B2 diff + blank line' => "+password: | # a\\n  b\\n\n+\n+  S3cret\n",
+    'B2 diff + blank line, CRLF' => "+password: | # a\\n  b\\n\r\n+\r\n+  S3cret\r\n",
+    'B2 diff - blank line' => "-password: | # a\\n  b\\n\n-\n-  S3cret\n",
+    'B2 diff context-space blank line' => " password: | # a\\n  b\\n\n \n   S3cret\n",
+    'B2 space-only blank line' => "password: | # a\\n  b\\n\n  \n  S3cret\n",
+];
+foreach ($b2Cases28 as $label28 => $in28) {
+    h28_gone("H28b {$label28}", $in28, 'S3cret');
 }
 
 test_exit();
