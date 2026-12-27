@@ -118,6 +118,12 @@ declare(strict_types=1);
  *  - text glued directly after a closing triple quote (`token """secret"""SECRET1`) keeps `SECRET1`, like plain quotes;
  *  - a run of 4 or 5 quotes as a value redacts to the end of the text (fails closed);
  *  - a triple-quoted value closes at the next run of 3 or more quotes, even on a later line.
+ *  - an escaped quote inside a triple-quoted value keeps the first value open, so a later triple-quoted value leaks:
+ *    `token="""a\""" password: """ X """` leaks `X`, and so does `token="""say \"hi\"""" password="""X"""` (the
+ *    doubled-quote split counts the escaped quote in an even run);
+ *  - `token="""abc\` at the end of the text leaves the trailing backslash;
+ *  - after a comma, `token=abc,api key\" is: hunter2` and `token=abc,api key] is: hunter2` keep the second value: the
+ *    key rule's lookahead allows only a plain quote after `key` (unchanged from before R12).
  * Patch regressions R7a-R7f: a doubled then escaped quote on the last line keeps the value open; 200-500 KB `,=`/`,a=`/
  * `,a:`/`,ab=`/`,a=b` runs stay non-empty, secret-free and under a second; `-u user:pass` never eats a following key
  * keyword (`secret`, `token`, `api key`, `Digest`) or an earlier value's closing quote; `-u` and a Digest header never
@@ -158,6 +164,21 @@ declare(strict_types=1);
  *    still lose the later key's value; prose with a triple or even quote run and no keyword is byte-identical to the
  *    output of the code before R10; 1 MB of `"""" token="` and `a"""token "` is non-empty in under a second.
  * Accepted limit: in `... Authorization ""SECRET2Z" mysecret is: SECRET3Z,SECRET4Z` the last two values are not asserted.
+ * R12 (security review of the R10 commit):
+ *  - R12a: after a comma, a spaced `api key is` followed by `=` or `:` ends the value even with a key prefix or a quote
+ *    after `key` (`token=abc,my_api key is: hunter2 ok`, `token=abc,"api key" is: hunter2 ok`, `db_api key is =`): both
+ *    values are gone and `ok` stays; `token=abc,api key is: hunter2` and `token=abc,mysecret is fine` keep their R10
+ *    behaviour, and `the api key is abc123 failed` is unchanged;
+ *  - R12b: inside an open multi-line value, a later-line `my_api key is: "x` or `db_api key is = "x` (double or single
+ *    quotes) opens its own value: the first value and SECRETX are gone and `tail` stays, like `api key is: "x`;
+ *  - R12c: a backslash-escaped quote run inside a triple-quoted value (`password="""ab\"""cd SECRETY ef""" tail`, the
+ *    `'''` / `\'''` form) does not close it: every word is gone and `tail` stays; a value ending in two backslashes
+ *    before the closing run loses its text and keeps `tail`; 1 MB of `"""\`, `a\"""` (and the `'''` forms) after a
+ *    planted `password="""` value is non-empty, loses the marker and finishes in under a second.
+ * R13 (review of the R12 fix): an open quoted value is not ended at a later line's `api key] is:` or `api key\" is:`,
+ * which the key rule does not redact, so `password="abc<LF>api key] is: ""SECRET1""` and
+ * `password="abc<LF>my_api key\" is: ""SECRET1""` (and the single-quote forms) lose `abc` and `SECRET1`; a later-line
+ * `my_api key is: "SECRET1" tail` still opens its own value and keeps `tail`.
  * Assumption: a cut text may end with an ellipsis, so only the length bound is asserted.
  */
 
@@ -1374,6 +1395,63 @@ inbox_group('patch regressions: a run of quotes before a later key never hides t
         assert_true($elapsed < 1.0, "R11 guard {$label}: scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
         assert_true($out !== '', "R11 guard {$label}: the result is not empty");
     }
+});
+
+inbox_group('patch regressions: spaced api keys after a comma or on a later line, escaped triple quotes (R12)', static function (): void {
+    foreach ([
+        'token=abc,my_api key is: hunter2 ok',
+        'token=abc,"api key" is: hunter2 ok',
+        'token=abc,my_api key is = hunter2 ok',
+        'token=abc,db_api key is: hunter2 ok',
+    ] as $input) {
+        scrub_hides_keeps('R12a', $input, ['abc', 'hunter2'], ['ok']);
+    }
+
+    scrub_hides('R12a guard', 'token=abc,api key is: hunter2', ['abc', 'hunter2']);
+    scrub_hides_keeps('R12a guard', 'token=abc,mysecret is fine', ['abc', 'mysecret'], ['is fine']);
+    assert_equal('the api key is abc123 failed', TextScrubber::scrub('the api key is abc123 failed', 2000), "R12a guard 'the api key is abc123 failed' is unchanged");
+
+    foreach ([
+        "password=\"abc\nmy_api key is: \"SECRETX\" tail",
+        "password=\"abc\ndb_api key is = \"SECRETX\" tail",
+        "password='abc\nmy_api key is: 'SECRETX' tail",
+    ] as $input) {
+        scrub_hides_keeps('R12b', $input, ['abc', 'SECRETX'], ['tail']);
+    }
+
+    scrub_hides_keeps('R12b guard', "password=\"abc\napi key is: \"SECRETX\" tail", ['abc', 'SECRETX'], ['tail']);
+
+    scrub_hides_keeps('R12c', 'password="""ab\"""cd SECRETY ef""" tail', ['ab', 'cd', 'SECRETY', 'ef'], ['tail']);
+    scrub_hides_keeps('R12c', "password='''ab\\'''cd SECRETY ef''' tail", ['ab', 'cd', 'SECRETY', 'ef'], ['tail']);
+    scrub_hides_keeps('R12c', 'password="""abc\\\\""" tail', ['abc'], ['tail']);
+    scrub_hides_keeps('R12c', "password='''abc\\\\''' tail", ['abc'], ['tail']);
+
+    foreach ([
+        '1 MB of """\\ after password="""PLANTED' => 'password="""PLANTED ' . str_repeat('"""\\', 256 * 1024),
+        '1 MB of a\\""" after password="""PLANTED' => 'password="""PLANTED ' . str_repeat('a\\"""', 205 * 1024),
+        "1 MB of '''\\ after password='''PLANTED" => "password='''PLANTED " . str_repeat("'''\\", 256 * 1024),
+        "1 MB of a\\''' after password='''PLANTED" => "password='''PLANTED " . str_repeat("a\\'''", 205 * 1024),
+    ] as $label => $input) {
+        $start = microtime(true);
+        $out = TextScrubber::scrub($input, 2000);
+        $elapsed = microtime(true) - $start;
+        assert_true($elapsed < 1.0, "R12c {$label}: scrubs in under 1 second (took " . round($elapsed, 3) . 's)');
+        assert_true($out !== '', "R12c {$label}: the result is not empty");
+        assert_true(!str_contains($out, 'PLANTED'), "R12c {$label}: 'PLANTED' is gone");
+    }
+});
+
+inbox_group('patch regressions: an open value never ends before a later-line key the key rule cannot redact (R13)', static function (): void {
+    foreach ([
+        "password=\"abc\napi key] is: \"\"SECRET1\"\"",
+        "password=\"abc\nmy_api key\\\" is: \"\"SECRET1\"\"",
+        "password='abc\napi key] is: ''SECRET1''",
+        "password='abc\nmy_api key\\' is: ''SECRET1''",
+    ] as $input) {
+        scrub_hides('R13', $input, ['abc', 'SECRET1']);
+    }
+
+    scrub_hides_keeps('R13 guard', "password=\"abc\nmy_api key is: \"SECRET1\" tail", ['abc', 'SECRET1'], ['tail']);
 });
 
 inbox_group('patch regressions: non-regression strings', static function (): void {

@@ -8,7 +8,8 @@ final class TextScrubber
 {
     /**
      * A quoted value, closed quotes first. A triple-quoted value comes before the empty one and runs across lines to the
-     * first run of three or more of its quotes, which it takes whole, or to the end of the text. Quotes honour backslash escapes at depth 0 (`"ab\"c"`) and double quotes
+     * first run of three or more of its quotes not started by a backslash escape, which it takes whole, or to the end of
+     * the text. Quotes honour backslash escapes at depth 0 (`"ab\"c"`) and double quotes
      * also inside a JSON-escaped string (`\"ab\\\"c\"`); deeper escapes keep the plain first-quote close. A doubled quote
      * inside a plain value is part of it (`'it''s x'`) while the line holds another unescaped quote, else it closes
      * the value (`"abc""`); scrub() first splits a run of them that stands before a keyword key, its separator and a quote. An
@@ -26,7 +27,7 @@ final class TextScrubber
      * key's value. Quote-free lines and runs of empty lines are taken whole, so each later line costs the PCRE
      * backtrack limit about one step.
      */
-    private const QUOTED = '"""(?:[^"]++|"(?!""))*+"*+'
+    private const QUOTED = '"""(?:[^"\\\\]++|\\\\[\s\S]|"(?!""))*+"*+'
         . '|""(?![A-Za-z0-9_])'
         . '|"(?!")(?:[^"\\\\\n]|\\\\[^\n]|"")*+"'
         . '|"(?!")(?:[^"\\\\\n]|\\\\[^\n]|\\\\(?=\n)|""(?=(?:[^"\\\\\n]|\\\\[^\n])*+"))*+(?:\n+(?:[^"\\\\\n]|\\\\[^\n]|\\\\(?=\n))*+(?=\n|\z))*+'
@@ -35,7 +36,7 @@ final class TextScrubber
         . '|\\\\"(?:[^"\\\\\n]|\\\\[^"\\\\\n]|\\\\\\\\(?:[^"\\\\\n]|\\\\\\\\|\\\\"))*+\\\\"'
         . '|\\\\"(?:[^"\\\\]|\\\\[^"\\\\]|\\\\\\\\(?:[^"\\\\]|\\\\\\\\|\\\\"))*+\\\\"'
         . '(?:(?<![=:>]\\\\")(?<![=:>]\s\\\\")(?<!bearer\s\\\\"|basic\s\\\\"|digest\s\\\\"|token\s\\\\"|negotiate\s\\\\")(?=[\s,;}\])"\\\\]|$)|[^\n]*+(?:(?<=[=:])\s*+[^\n]*+)?)'
-        . '|\'\'\'(?:[^\']++|\'(?!\'\'))*+\'*+'
+        . '|\'\'\'(?:[^\'\\\\]++|\\\\[\s\S]|\'(?!\'\'))*+\'*+'
         . '|\'\'(?![A-Za-z0-9_])'
         . '|\'(?!\')(?:[^\'\\\\\n]|\\\\[^\n]|\'\')*+\''
         . '|\'(?!\')(?:[^\'\\\\\n]|\\\\[^\n]|\\\\(?=\n)|\'\'(?=(?:[^\'\\\\\n]|\\\\[^\n])*+\'))*+(?:\n+(?:[^\'\\\\\n]|\\\\[^\n]|\\\\(?=\n))*+(?=\n|\z))*+'
@@ -48,17 +49,21 @@ final class TextScrubber
      * PCRE steps, so a longer line would exhaust the backtrack limit and empty the output. */
     private const KEY_LINE_MAX = 50000;
     /** A keyword key and its separator, auth scheme or space, as it stands before a later-line quote that opens a value.
-     * With a separator any word holding a keyword counts; with `is` or only a space the key must be a STRICT_KEY (or
-     * `api key is` and a separator), as the key rules need to redact that value. */
+     * With a separator any word holding a keyword counts; with `is` or only a space the key must be a STRICT_KEY (or a
+     * SPACED_API_KEY), as the key rules need to redact that value. */
     private const LINE_KEY = '(?<![A-Za-z0-9_])(?:(?=[A-Za-z0-9_]*?(?:token|secret|password|passwd|api[_-]?key|api\s+key|authorization|bearer))[A-Za-z0-9_]++(?:[ \t]++key)?+\\\\*["\']?\]?'
         . '[ \t]*+(?:=>|:=|:-|[=:])[ \t]*+(?:(?:basic|bearer|digest|token|negotiate)[ \t]++)?'
         . '|(?>' . self::STRICT_KEY . ')\\\\*["\']?\]?(?:[ \t]++is\b(?:[ \t]*+(?:=>|:=|:-|[=:]))?+[ \t]*+|[ \t]++)'
-        . '|api[ \t]++key[ \t]++is[ \t]*+(?:=>|:=|:-|[=:])[ \t]*+)';
+        . '|' . self::SPACED_API_KEY . '[ \t]*+)';
     /** A comma that starts another keyword key and its separator: any word holding a keyword before `=`, `:` or `=>`, a
-     * STRICT_KEY before `is`, or `api key is` and `=` or `:`. The keyword gate and the possessive key keep each comma to a few
+     * STRICT_KEY before `is`, or a SPACED_API_KEY. The keyword gate and the possessive key keep each comma to a few
      * PCRE steps, since 60K or more commas in one value would otherwise exhaust the backtrack limit and empty the output. */
     private const COMMA_KEY = ',\\\\*["\']?(?:(?=[A-Za-z0-9_]*?(?:token|secret|password|passwd|api[_-]?key|api\s+key|authorization|bearer))[A-Za-z0-9_]++(?:\s++key)?+\\\\*["\']?\]?\s*(?:=>|[=:])'
-        . '|(?>' . self::STRICT_KEY . ')\\\\*["\']?\]?\s++is\b|api\s++key\s++is\s*+[=:])';
+        . '|(?>' . self::STRICT_KEY . ')\\\\*["\']?\]?\s++is\b|' . self::SPACED_API_KEY . ')';
+    /** A spaced `api key` with an optional `prefix_` and one optional closing quote, then `is` and a separator: only the
+     * shape the key rule's `api key` lookahead redacts, so COMMA_KEY and LINE_KEY never end the earlier value before a
+     * key whose value then stays bare (`api key] is:`, `api key\" is:`); one shared shape keeps them aligned. */
+    private const SPACED_API_KEY = '(?>(?:[A-Za-z0-9_]*?_)?api\s++key)["\']?\s++is\s*+(?:=>|:=|:-|[=:])';
     /** A key name in the strict grammar: an optional `prefix_`, the keyword and optional `_suffix` parts. Only such a name
      * ends a value or opens a later-line one with `is` or no separator, so prose words that contain a keyword do not. */
     private const STRICT_KEY = '(?:[A-Za-z0-9_]*?_)?(?:token|secret|password|passwd|api[_-]?key|authorization|bearer)(?:_[A-Za-z0-9]*)*+\b';
