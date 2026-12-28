@@ -302,7 +302,8 @@ al_group('C3 step_open', static function (): void {
         'OPEN task, old Handoff and a fresh note' => [[al_comment(1, 'Handoff: old', $first - 10), al_comment(2, 'Note: fresh', $now - 5)], true],
     ];
     foreach ($cases as $label => [$comments, $refuses]) {
-        world(['task_state' => 'OPEN', 'task_comments' => $comments, 'seed' => ['first_seen' => $first]]);
+        // spawned_at is pinned: its default is time() - 3600 read at seed time, one second later than $first when the clock ticks between.
+        world(['task_state' => 'OPEN', 'task_comments' => $comments, 'seed' => ['first_seen' => $first, 'spawned_at' => $first]]);
         $before = snapshot();
         $reply = fin(['from' => 'cc-fin', 'keep' => false]);
         if ($refuses) {

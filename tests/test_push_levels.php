@@ -74,7 +74,7 @@ for ($i = 0; $i < 40; $i++) {
     }
 }
 
-$subscription = ['endpoint' => "http://127.0.0.1:{$port}/ok", 'keys' => ['p256dh' => $b64url("\x04" . $ec['ec']['x'] . $ec['ec']['y']), 'auth' => $b64url(random_bytes(16))]];
+$subscription = ['endpoint' => "http://127.0.0.1:{$port}/ok", 'keys' => ['p256dh' => $b64url("\x04" . str_pad($ec['ec']['x'], 32, "\0", STR_PAD_LEFT) . str_pad($ec['ec']['y'], 32, "\0", STR_PAD_LEFT)), 'auth' => $b64url(random_bytes(16))]];
 PushSubscriptionStore::add_push_subscription($subscription);
 
 const PL_T = 1_800_000_000;
