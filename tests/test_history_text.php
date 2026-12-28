@@ -58,6 +58,40 @@ declare(strict_types=1);
  *    read as no body, quadratic time on lone-CR lines, and the H28b shapes.
  *  - H28b: fail closed for the same commented escaped head after leading spaces or a lone CR (B1), and with blank
  *    raw lines between the head line and an indented secret line (B2): the secret is gone, a marker stays.
+ *  - H29: fail closed for the comment-free forms of the H28b shapes. H29a: an escaped block body after spaces
+ *    before the quote or head (`  $ printf '`, `    printf '`, `  x = '`, `  - '`, `  - `, 1, 2 or 4 spaces) or
+ *    after spaces and a lone CR (`  \rpassword: |\\n  S`, ` \rsecret:>\\n S`) loses its secret; matrix members
+ *    already redacted keep their exact output. H29b: blank raw lines (LF, CRLF, lone CR, grep `f.yml-2-`, diff,
+ *    gutter, space-only) between an escaped-break head line and an indented raw line do not let the secret through;
+ *    H29b3 the same after a head indented by spaces (`  password: |\\n  b\\n\n\n  S\n`, LF, CRLF, lone CR).
+ *    H29c: ordinary text (prose, code, shell, YAML, diffs, grep, `cat -n`, CRLF) and near-miss controls keep their
+ *    exact output. H29d: 200 KB of these shapes finishes in under 1 s and 400 KB in under 2 s, with no secret.
+ *    Still leaking, outside the contract: an arrow gutter at a raw line start (`1→password: |\\n  S`), a raw body
+ *    after an escaped head with no escaped break before it (`password: |\\n  b\n  S`), and escaped grep blocks whose
+ *    body lines carry the grep prefix, one or two backslashes deep, which have no raw extension
+ *    (`f.yml:1:password: |\\nf.yml-2-  b\\n\nf.yml-3-  S\n`). Also leaking at 342d943: a raw-tab `cat -n` gutter
+ *    before an escaped second head and its body (`  password: |\\n b\\n  12\tpassword: |\\n13\t  S\\nuser: x\\n\n`,
+ *    `1\t- password: |\\n12\t  password: |\\n13\t-  S\\nuser: x\\n\n`, `\t` a raw tab); CRLF endings of the escaped
+ *    shape (`  password: |\\n  S\r\n`, ` password: |\\n S\r\n`); a raw head, a blank line, then a body line starting
+ *    with a lone CR (`pass:|\n\r S`); a head after an escaped break with a raw-line body (`-\\napikey:|\n S`); and a
+ *    tab-indented escaped body (`apikey:|\\n\tS`).
+ *    Accepted limits: A2 after a secret escaped block whose last escaped break meets a raw break, the raw lines that
+ *    follow are read as body and removed: column-0 `- item` and `+ added` lines, grep context and gutter lines, later
+ *    indented paragraphs, and a same-indent sibling (`  password: |\\n    x\\n  user: app\n` loses `user: app`).
+ *    A3 beyond about 150K to 200K blank lines pcre.backtrack_limit makes redact() return only the marker (fail
+ *    closed); an escaped head followed by many short raw lines reaches it from about 200 KB (blank lines) to 335 KB
+ *    (short indented lines), where 342d943 stayed past 450 KB. Callers cap input near 58K.
+ *    A5 a lone CR inside a raw line after the raw tail leaks a second head's body, which 342d943 redacted: the raw
+ *    tail treats a lone CR as a line separator, so the first pass ends mid-line and the second head has no start
+ *    anchor; after CR becomes LF the body is under-indented (`password: |\\n\n a\rtoken: |\\n  \rS`,
+ *    `password: |\\n\n -\rtoken: |\\n- S`, the same with `+`, the two-backslash form
+ *    `password: |\\\\n\n a\rtoken: |\\\\n  \rS` and the escaped-CRLF form `password: |\\r\\n\r\n a\rtoken: |\\r\\n  \rS`).
+ *  - H30: fail closed for a second head after an escaped block, the sentinel (first) head always redacted. H30a: a second head ended
+ *    by a lone CR, then a blank or space-only line ending in LF or CRLF, then a raw body; the pure CRLF form stays
+ *    redacted. H30b: a second head whose body carries a `+`/`-` column the first block lacks.
+ *    H30c: spaces or tabs after the final escaped break before the raw break (one or two backslashes, LF, CRLF,
+ *    with or without a blank line). H30d: siblings after those shapes that 342d943 kept stay. H30e: near-miss and
+ *    ordinary texts keep their exact 342d943 output. H30f: 200 KB in under 1 s and 400 KB in under 2 s, no secret.
  *  - Accepted limits, deliberately not tested: C2 any other lead text (`out: `, `['`, `= '`) before escaped grep
  *    or diff text; C3 a JSON-escaped lone `\r`; C5 a head decoded one level too deep (R1); C6 text holding a
  *    foreign `[redacted]|#` loses its comment (no leak); B2 an under-indented list-item head after a lone CR
@@ -3299,8 +3333,8 @@ echo "H28b: a commented escaped head after leading spaces or a lone CR, and blan
 // context line, a diff `+`/`-`/space lead, a space-only line) between an escaped-break head line and an indented
 // secret line must not let the secret through. Only the secret's absence, a marker and idempotence are asserted
 // (via redact(), clean() and redact_input()), not the text kept after the head. These shapes guard any fix of the
-// H28 accepted limit that defers the head instead of redacting to the raw break. The comment-free forms of the B1
-// cases keep their body as sibling text, so they are not tested here.
+// H28 accepted limit that defers the head instead of redacting to the raw break. The comment-free forms of the B1 and
+// B2 cases are tested in H29.
 
 $b1Cases28 = [
     'B1 two spaces, $ printf, two backslashes' => "  \$ printf 'password: | # generated\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n",
@@ -3338,6 +3372,397 @@ $b2Cases28 = [
 ];
 foreach ($b2Cases28 as $label28 => $in28) {
     h28_gone("H28b {$label28}", $in28, 'S3cret');
+}
+
+echo "H29: comment-free escaped block bodies after an indented lead or a lone CR, and blank raw lines before a raw body\n";
+// Intent: fail closed for the comment-free forms of the H28b shapes. H29a (group 1): spaces before the quote or the
+// head (`  $ printf '`, `    printf '`, `  x = '`, `  - '`, `  - `), or spaces and a lone CR before it, must not
+// make an escaped body line count as text outside the block: the secret `ZqK` is gone. H29b (group 2): blank raw
+// lines (LF, CRLF, lone CR, a grep context line and the other H28b B2 blank shapes) between an escaped-break head line
+// and an indented raw line must not let the secret `S3cret` through; H29b3 does the same with the head indented by
+// spaces. Both via redact(), clean() and redact_input(), a marker left, idempotent (h28_gone). Members of the H29a
+// matrix already redacted at 342d943 keep their exact output (body gone, escaped sibling and raw tail kept). H29c: a
+// corpus of ordinary text and near-miss controls keeps its exact 342d943 output. H29d: 200 KB of these shapes finishes
+// in under 1 s and 400 KB in under 2 s, with no secret and, via redact(), a marker. Only the secret's absence is
+// required of the leaking shapes, not which text after the head is kept. H29a3 (`- ` with no quote) is required even
+// though its raw-LF form stays the accepted limit B2.
+$S29 = 'ZqK';
+$T29 = 'S3cret';
+
+// H29a1: the reported repros, verbatim.
+$a1Cases29 = [
+    'H29a1 two spaces, $ printf, two backslashes' => "  \$ printf 'password: |\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n",
+    'H29a1 four spaces, printf, two backslashes' => "    printf 'password: |\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n",
+    'H29a1 two spaces, x = quote, two backslashes' => "  x = 'password: |\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n",
+    'H29a1 two spaces, list item, two backslashes' => "  - password: |\\\\n  ZqK\\\\nuser: app\\\\n\nnext line\n",
+    'H29a1 space and lone CR, secret:>' => " \rsecret:>\\n ZqK\n",
+    'H29a1 two spaces and lone CR, bare head' => "  \rpassword: |\\n  ZqK\\nuser: app\\n\nnext line\n",
+];
+assert_equal(3, substr_count($a1Cases29['H29a1 two spaces, $ printf, two backslashes'], $two28), 'H29a1 precondition: the printf repro holds three two-backslash escaped breaks');
+assert_true(!str_contains($a1Cases29['H29a1 two spaces, $ printf, two backslashes'], '\\\\\\'), 'H29a1 precondition: the printf repro holds no longer backslash run');
+foreach ($a1Cases29 as $label29 => $in29) {
+    h28_gone($label29, $in29, $S29);
+}
+
+// H29a2: lead width 1, 2 or 4 spaces x quote or CR prefix x body indent 1, 2 or 4 x one or two backslashes.
+// H29a3: the same lead widths with a list-item head and no quote (`  - password: |\n  ZqK...`).
+$prefixes29 = [
+    '$ printf \'' => "\$ printf '",
+    'printf \'' => "printf '",
+    'x = \'' => "x = '",
+    '- \'' => "- '",
+    'lone CR, $ printf \'' => "\r\$ printf '",
+    'lone CR, bare head' => "\r",
+    'list item, no quote' => '- ',
+];
+$breaks29 = ['two backslashes' => $two28, 'one backslash' => $one28];
+$build29 = static function (int $lead, string $pre, int $indent, string $br) use ($S29): string {
+    $tail = str_contains($pre, "'") ? "' > c.yml\nnext line\n" : "\nnext line\n";
+
+    return str_repeat(' ', $lead) . $pre . "password: |{$br}" . str_repeat(' ', $indent) . "{$S29}{$br}user: app{$br}" . $tail;
+};
+// Already redacted at 342d943 (prefix label => [lead, indent] pairs): exact output, body gone, everything else kept.
+$kept29 = [
+    '$ printf \'' => [[1, 2], [1, 4], [2, 4]],
+    'printf \'' => [[1, 2], [1, 4], [2, 4]],
+    'x = \'' => [[1, 2], [1, 4], [2, 4]],
+    '- \'' => [[1, 4]],
+    'lone CR, $ printf \'' => [[1, 2], [1, 4], [2, 4]],
+    'lone CR, bare head' => [[1, 2], [1, 4], [2, 4]],
+    'list item, no quote' => [[1, 4]],
+];
+foreach ($prefixes29 as $pLabel29 => $pre29) {
+    $group29 = $pLabel29 === 'list item, no quote' ? 'H29a3' : 'H29a2';
+    foreach ([1, 2, 4] as $lead29) {
+        foreach ([1, 2, 4] as $indent29) {
+            foreach ($breaks29 as $bLabel29 => $br29) {
+                $in29 = $build29($lead29, $pre29, $indent29, $br29);
+                $label29 = "{$group29} {$lead29} spaces, {$pLabel29}, body indent {$indent29}, {$bLabel29}";
+                h28_gone($label29, $in29, $S29);
+                if (in_array([$lead29, $indent29], $kept29[$pLabel29], true)) {
+                    $expected29 = str_replace(['|' . $br29 . str_repeat(' ', $indent29) . $S29 . $br29, "\r"], ['[redacted]' . $br29, "\n"], $in29);
+                    h28_fix("{$label29} (already redacted, pinned)", $in29, $expected29, [$S29], ['user: app', 'next line']);
+                }
+            }
+        }
+    }
+}
+
+// H29a4: more lone-CR leads: several CRs, other indicators and keys, a tab before the CR.
+$a4Cases29 = [
+    'H29a4 space and lone CR, secret:>, two backslashes' => " \rsecret:>\\\\n ZqK\\\\n\n",
+    'H29a4 space and lone CR, secret:>-' => " \rsecret:>-\\n ZqK\\n\n",
+    'H29a4 two spaces and lone CR, |-' => "  \rpassword: |-\\n  ZqK\\nuser: app\\n\nnext line\n",
+    'H29a4 two spaces and lone CR, token key' => "  \rtoken: |\\n  ZqK\\nuser: app\\n\nnext line\n",
+    'H29a4 two spaces and lone CR, api_key key' => "  \rapi_key: >\\n  ZqK\\nuser: app\\n\nnext line\n",
+    'H29a4 two spaces and lone CR, two body lines' => "  \rpassword: |\\n  ZqK\\n  ZqK\\nuser: app\\n\nnext line\n",
+    'H29a4 two spaces and lone CR, no sibling' => "  \rpassword: |\\n  ZqK\\n\nnext line\n",
+    'H29a4 several space-and-CR runs' => "  \r  \r  \rpassword: |\\n  ZqK\\nuser: app\\n\nnext line\n",
+    'H29a4 four spaces, lone CR, then two spaces before the head' => "    \r  password: |\\n    ZqK\\n  user: app\\n\nnext line\n",
+    'H29a4 two spaces, lone CR, CRLF raw end' => "  \rpassword: |\\n  ZqK\\nuser: app\\n\r\nnext line\r\n",
+    'H29a4 two spaces, lone CR, no raw end' => "  \rpassword: |\\n  ZqK\\nuser: app\\n",
+];
+foreach ($a4Cases29 as $label29 => $in29) {
+    h28_gone($label29, $in29, $S29);
+}
+
+// H29b: blank raw lines before an indented raw body line.
+$b1Cases29 = [
+    'H29b1 one blank LF line' => "password: |\\n  b\\n\n\n  S3cret\n",
+    'H29b1 CRLF blank line' => "password: |\\n  b\\n\r\n\r\n  S3cret\r\n",
+    'H29b1 lone CR blank line' => "password: |\\n  b\\n\r\r  S3cret\r",
+    'H29b1 grep context blank line' => "f.yml:1:password: |\\n  b\\n\nf.yml-2-\nf.yml-3-  S3cret\n",
+];
+$b2Cases29 = [
+    'H29b2 one blank line, two backslashes' => "password: |\\\\n  b\\\\n\n\n  S3cret\n",
+    'H29b2 two blank lines' => "password: |\\n  b\\n\n\n\n  S3cret\n",
+    'H29b2 three blank lines' => "password: |\\n  b\\n\n\n\n\n  S3cret\n",
+    'H29b2 two CRLF blank lines' => "password: |\\n  b\\n\r\n\r\n\r\n  S3cret\r\n",
+    'H29b2 two lone CR blank lines' => "password: |\\n  b\\n\r\r\r  S3cret\r",
+    'H29b2 grep context blank line, CRLF' => "f.yml:1:password: |\\n  b\\n\r\nf.yml-2-\r\nf.yml-3-  S3cret\r\n",
+    'H29b2 diff + blank line' => "+password: |\\n  b\\n\n+\n+  S3cret\n",
+    'H29b2 diff + blank line, CRLF' => "+password: |\\n  b\\n\r\n+\r\n+  S3cret\r\n",
+    'H29b2 diff - blank line' => "-password: |\\n  b\\n\n-\n-  S3cret\n",
+    'H29b2 diff context-space blank line' => " password: |\\n  b\\n\n \n   S3cret\n",
+    'H29b2 space-only blank line' => "password: |\\n  b\\n\n  \n  S3cret\n",
+    'H29b2 cat -n gutter blank line' => "1\tpassword: |\\n  b\\n\n2\t\n3\t  S3cret\n",
+    'H29b2 body indent 4' => "password: |\\n    b\\n\n\n    S3cret\n",
+    'H29b2 > indicator' => "password: >\\n  b\\n\n\n  S3cret\n",
+    'H29b2 >- indicator' => "password: >-\\n  b\\n\n\n  S3cret\n",
+    'H29b2 token key' => "token: |\\n  b\\n\n\n  S3cret\n",
+    'H29b2 empty escaped body' => "password: |\\n\n\n  S3cret\n",
+];
+// H29b3: the head indented with spaces, escaped body at the same indent, then blank raw lines and the raw body.
+$b3Cases29 = [
+    'H29b3 indented head, LF blank line' => "  password: |\\n  b\\n\n\n  S3cret\n",
+    'H29b3 indented head, CRLF blank line' => "  password: |\\n  b\\n\r\n\r\n  S3cret\r\n",
+    'H29b3 indented head, lone CR blank line' => "  password: |\\n  b\\n\r\r  S3cret\r",
+];
+foreach ($b1Cases29 + $b2Cases29 + $b3Cases29 as $label29 => $in29) {
+    h28_gone($label29, $in29, $T29);
+}
+
+// H29c: ordinary text and near-miss controls keep their exact 342d943 output (null: the input itself).
+$corpus29 = [
+    'prose' => ["The deploy finished in 3 minutes.\nNo errors were reported.\n", null],
+    'prose, indented paragraphs and blank lines' => ["  Indented note\n\n\n  continues here\n", null],
+    'PHP code' => ["<?php\nfunction f(\$a) {\n    return \$a . \"\\n\";\n}\n", null],
+    'shell printf without a key' => ["  \$ printf 'hello\\\\nworld\\\\n' > out.txt\n  \$ cat out.txt\nhello\nworld\n", null],
+    'indented printf, non-secret block head' => ["  \$ printf 'notes: |\\\\n  hello\\\\nuser: app\\\\n' > c.yml\nnext line\n", null],
+    'indented x = quote, non-secret block head' => ["  x = 'description: |\\n  hello\\nuser: app\\n'\nnext line\n", null],
+    'indented list item, non-secret block head' => ["  - description: |\\n  hello\\nuser: app\\n\nnext line\n", null],
+    'indented list item quote, non-secret block head' => ["  - 'notes: |\\n  hi\\nuser: app\\n'\n", null],
+    'spaces and lone CR, non-secret block head' => ["  \rdescription: |\\n  hello\\nuser: app\\n\nnext line\n", "  \ndescription: |\\n  hello\\nuser: app\\n\nnext line\n"],
+    'raw YAML non-secret block with blank lines' => ["notes: |\n  a\n\n\n  b\nuser: app\n", null],
+    'escaped non-secret block, blank raw line, indented raw line' => ["notes: |\\n  b\\n\n\n  hello\n", null],
+    'escaped non-secret block, CRLF blank line' => ["notes: |\\n  b\\n\r\n\r\n  hello\r\n", null],
+    'escaped non-secret block, lone CR blank line' => ["notes: |\\n  b\\n\r\r  hello\r", "notes: |\\n  b\\n\n\n  hello\n"],
+    'grep output' => ["src/a.php:12:    \$x = 1;\nsrc/a.php-13-\nsrc/a.php-14-    return \$x;\n", null],
+    'grep, escaped non-secret block, context blank line' => ["f.yml:1:notes: |\\n  b\\n\nf.yml-2-\nf.yml-3-  hello\n", null],
+    'unified diff' => ["diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n-old line\n+new line\n context\n", null],
+    'diff of a non-secret YAML block' => ["+notes: |\n+  a\n+\n+  b\n", null],
+    'cat -n gutter' => ["     1\t<?php\n     2\t\n     3\techo 'hi';\n", null],
+    'CRLF text' => ["line one\r\nline two\r\n\r\n  indented\r\n", null],
+    'progress bar with lone CRs' => ["  10%\r  50%\r 100%\rdone\n", "  10%\n  50%\n 100%\ndone\n"],
+    'JSON with an escaped printf' => ["{\"cmd\":\"printf 'a\\\\nb'\",\"ok\":true}", null],
+    'markdown' => ["# Title\n\n- item one\n  - nested\n\n```\ncode\n```\n", null],
+    'shell pipes' => ["    a | b\n    c || d\n", null],
+    'compose-style YAML with blank lines' => ["  - name: web\n    image: nginx\n\n\n    ports:\n      - 80\n", null],
+    'raw YAML secret block, blank lines, deeper line' => ["password: |\n  b\n\n\n  S3cret\n", "password: [redacted]"],
+    'raw YAML secret block, sibling' => ["password: |\n  S3cret\nuser: app\n", "password: [redacted]\nuser: app\n"],
+    'raw YAML secret block, CRLF' => ["password: |\r\n  S3cret\r\nuser: app\r\n", "password: [redacted]\nuser: app\r\n"],
+    'escaped secret printf, no lead, two backslashes' => ["\$ printf 'password: |\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n", "\$ printf 'password: [redacted]\\\\nuser: app\\\\n' > c.yml\nnext line\n"],
+    'escaped secret printf, no lead, one backslash' => ["\$ printf 'password: |\\n  ZqK\\nuser: app\\n' > c.yml\nnext line\n", "\$ printf 'password: [redacted]\\nuser: app\\n' > c.yml\nnext line\n"],
+    'escaped secret printf, tab lead' => ["\t\$ printf 'password: |\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n", "\t\$ printf 'password: [redacted]\\\\nuser: app\\\\n' > c.yml\nnext line\n"],
+    'escaped secret block, sibling, blank raw lines, indented raw line' => ["password: |\\n  b\\nuser: app\\n\n\n  more text\n", "password: [redacted]\\nuser: app\\n\n\n  more text\n"],
+    'escaped secret block, blank raw lines, unindented raw line' => ["password: |\\n  b\\n\n\nuser: app\n", "password: [redacted]\\n\n\nuser: app\n"],
+    'one-line escaped password value' => ["\"password: hunter2\\nuser: app\"", "\"password: [redacted] app\""],
+];
+foreach ($corpus29 as $cLabel29 => [$in29, $out29]) {
+    if ($out29 === null) {
+        h19_control("H29c {$cLabel29}", $in29);
+        continue;
+    }
+    h28_fix("H29c {$cLabel29}", $in29, $out29, [], []);
+}
+
+echo "H29d: timing at 200 KB and 400 KB\n";
+/** Times one call on the stdin payload inside a 20 s capped child; returns [seconds or null, length, has marker, holds ZqK or S3cret]. */
+function h29_child(string $payload, string $code): array
+{
+    $script = 'require ' . var_export(dirname(__DIR__) . '/vendor/autoload.php', true) . '; use HostAgent\\History\\HistoryText; '
+        . '$x = stream_get_contents(STDIN); $s = hrtime(true); ' . $code . ' $e = (hrtime(true) - $s) / 1e9;'
+        . ' echo json_encode(["secs" => $e, "len" => is_string($t) ? strlen($t) : -1, "marker" => is_string($t) && str_contains($t, "[redacted]"),'
+        . ' "leak" => !is_string($t) || str_contains($t, "ZqK") || str_contains($t, "S3cret")]);';
+    $proc = proc_open(['timeout', '-k', '1', '20', 'php', '-r', $script], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+    if (!is_resource($proc)) {
+        return [null, -1, false, true];
+    }
+    fwrite($pipes[0], $payload);
+    fclose($pipes[0]);
+    $result = json_decode((string) stream_get_contents($pipes[1]), true);
+    stream_get_contents($pipes[2]);
+    $exit = proc_close($proc);
+
+    return $exit === 0 && is_array($result) ? [(float) $result['secs'], (int) $result['len'], (bool) $result['marker'], (bool) $result['leak']] : [null, -1, false, true];
+}
+
+$repeat29 = static fn (string $unit): Closure => static fn (int $size): string => str_repeat($unit, intdiv($size, strlen($unit)) + 1);
+$timed29 = [
+    'repeated indented printf units' => $repeat29($a1Cases29['H29a1 two spaces, $ printf, two backslashes']),
+    'repeated list-item units' => $repeat29($a1Cases29['H29a1 two spaces, list item, two backslashes']),
+    'repeated space-and-CR units' => $repeat29($a1Cases29['H29a1 two spaces and lone CR, bare head']),
+    'repeated blank-line units' => $repeat29($b1Cases29['H29b1 one blank LF line']),
+    'repeated grep blank-line units' => $repeat29($b1Cases29['H29b1 grep context blank line']),
+    'one space run before the quote' => static fn (int $size): string => str_repeat(' ', $size) . "\$ printf 'password: |\\\\n  ZqK\\\\nuser: app\\\\n' > c.yml\nnext line\n",
+    'one run of space-and-CR leads' => static fn (int $size): string => str_repeat("  \r", intdiv($size, 3) + 1) . "password: |\\n  ZqK\\nuser: app\\n\nnext line\n",
+    'one run of lone CRs after spaces' => static fn (int $size): string => '  ' . str_repeat("\r", $size) . "password: |\\n  ZqK\\nuser: app\\n\nnext line\n",
+    'one LF blank-line run before the body' => static fn (int $size): string => "password: |\\n  b\\n" . str_repeat("\n", $size) . "  S3cret\n",
+    'one CRLF blank-line run before the body' => static fn (int $size): string => "password: |\\n  b\\n" . str_repeat("\r\n", intdiv($size, 2) + 1) . "  S3cret\r\n",
+    'one lone-CR blank-line run before the body' => static fn (int $size): string => "password: |\\n  b\\n" . str_repeat("\r", $size) . "  S3cret\r",
+    'one grep blank-line run before the body' => static fn (int $size): string => "f.yml:1:password: |\\n  b\\n\n" . str_repeat("f.yml-2-\n", intdiv($size, 9) + 1) . "f.yml-3-  S3cret\n",
+];
+foreach ($timed29 as $label29 => $builder29) {
+    foreach ([200000, 400000] as $size29) {
+        $payload29 = $builder29($size29);
+        assert_true(strlen($payload29) >= $size29, "H29d {$label29} {$size29}: the input is at least {$size29} bytes");
+        foreach ([
+            'redact' => '$t = HistoryText::redact($x);',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs29, $len29, $marker29, $leak29] = h29_child($payload29, $call);
+            $limit29 = $size29 === 200000 ? 1.0 : 2.0;
+            assert_true($secs29 !== null && $secs29 < $limit29, sprintf('H29d %s %d via %s: took %s s (limit %.1f s)', $label29, $size29, $via, $secs29 === null ? 'over 20 or failed' : sprintf('%.3f', $secs29), $limit29));
+            assert_true($len29 > 0, "H29d {$label29} {$size29} via {$via}: the output is not empty ({$len29} bytes)");
+            if ($via === 'redact') {
+                // redact_input trims a long string, which can cut the head off, so only redact() must keep a marker.
+                assert_true($marker29, "H29d {$label29} {$size29} via redact: the output holds a marker");
+            }
+            assert_true(!$leak29, "H29d {$label29} {$size29} via {$via}: no secret in the output");
+        }
+    }
+}
+
+echo "H30: a second head after a lone CR, a gutter or diff column on a second head's body, whitespace before the raw break\n";
+// Intent: fail closed for a second head after an escaped block. H30a: a second escaped head ended by a lone CR, then a blank or
+// space-only line ending in LF or CRLF, then a raw body; all redacted at 342d943, the pure CRLF ending must stay
+// redacted. H30b: a second head whose body carries a `+`/`-` column that the first block lacks (one or two
+// backslashes, escaped CRLF); the raw-tab `cat -n` gutter forms leak at 342d943 too and are listed in the header. H30c: spaces or tabs after the final escaped break, before the raw break
+// (one or two backslashes, LF, CRLF or lone CR, with or without a blank raw line, an indented head, another key).
+// Each: every secret is gone, the sentinel (first) head stays redacted, a marker is left, via redact(), clean() and
+// redact_input(), both idempotent. Which other text survives is not required, except H30d: a sibling or later raw
+// line that 342d943 kept after these shapes stays. H30e: near-misses of these shapes (non-secret keys, siblings at a
+// shallower indent, a `- item` after a sibling, gutter or diff text with no secret head, whitespace after an escaped
+// break in a non-secret block) and ordinary lone-CR text keep their exact 342d943 output. H30f: timing guard.
+/** No $secrets and $first in redact(), clean(TEXT_MAX_CHARS) and redact_input(); every $keep stays; a marker; idempotent. */
+function h30_gone(string $label, string $in, array $secrets, string $first, array $keep = []): void
+{
+    foreach ($secrets as $s) {
+        assert_true(str_contains($in, $s), "{$label}: precondition: the input holds '{$s}'");
+    }
+    $viaInput = rin(['input' => $in]);
+    $outs = [
+        'redact' => hredact($in),
+        'clean' => clean($in, HistoryText::TEXT_MAX_CHARS)['text'] ?? null,
+        'redact_input' => is_array($viaInput) ? ($viaInput['input'] ?? null) : null,
+    ];
+    foreach ($outs as $via => $out) {
+        foreach ($secrets as $s) {
+            assert_true(is_string($out) && !str_contains($out, $s), "{$label}: {$via} removes '{$s}'");
+        }
+        assert_true(is_string($out) && str_contains($out, $first), "{$label}: {$via} keeps the first head redacted (" . json_encode($first) . ')');
+        foreach ($keep as $k) {
+            assert_true(is_string($out) && str_contains($out, $k), "{$label}: {$via} keeps '{$k}'");
+        }
+    }
+    assert_equal($outs['redact'], hredact((string) $outs['redact']), "{$label}: redact is idempotent");
+    assert_equal($viaInput, rin(['input' => (string) $outs['redact_input']]), "{$label}: redact_input is idempotent");
+}
+
+// H30a: label => [input, sentinel head as redacted, secret].
+$a30 = [
+    'H30a 1 lone CR, CRLF blank line, CRLF body' => ["  password: |\\n    a\\n  token: |\r\r\n    ZqK\r\n", '  password: [redacted]', 'ZqK'],
+    'H30a 2 lone CR, space-only LF line' => ["  password: |\\n    a\\n  token: |\r \n    ZqK\n", '  password: [redacted]', 'ZqK'],
+    'H30a 3 two lone CRs, CRLF' => ["  password: |\\n    a\\n  token: |\r\r\r\n    ZqK\r\n", '  password: [redacted]', 'ZqK'],
+    'H30a 4 two backslashes, lone CR, CRLF' => ["  password: |\\\\n    a\\\\n  token: |\r\r\n    ZqK\r\n", '  password: [redacted]', 'ZqK'],
+    'H30a 5 fuzz minimum' => [" apikey:|\\n secret:|\r\r\n  ZQ2Q", ' apikey:[redacted]', 'ZQ2Q'],
+    'H30a pure CRLF ending (regression)' => ["  password: |\\n    a\\n  token: |\r\n    ZqK\r\n", '  password: [redacted]', 'ZqK'],
+];
+foreach ($a30 as $label30 => [$in30, $first30, $secret30]) {
+    h30_gone($label30, $in30, [$secret30], $first30);
+}
+
+// H30b: label => [input, sentinel head as redacted, secret].
+$b30 = [
+    'H30b 2 - column on the second body' => ["- password: |\\n    a\\n  password: |\\n-  ZqK\\n", '- password: [redacted]', 'ZqK'],
+    'H30b 4 two backslashes, folded, + column' => ["- secret: >\\\\n  b\\\\n  password: >\\\\n+    ZQ1Q'\n", '- secret: [redacted]', 'ZQ1Q'],
+    'H30b 5 escaped CRLF, |+, - column' => ["- + secret: |+\\r\\n +user: app\\r\\n +secret: |+\\r\\n-  ZQ1Q\\r\\n'", '- + secret: [redacted]', 'ZQ1Q'],
+];
+foreach ($b30 as $label30 => [$in30, $first30, $secret30]) {
+    h30_gone($label30, $in30, [$secret30], $first30);
+}
+
+// H30c: whitespace between the final escaped break and the raw break.
+$c30 = [
+    'H30c space, blank line' => "password: |\\n  b\\n \n\n  S3cret\n",
+    'H30c tab, blank line' => "password: |\\n  b\\n\t\n\n  S3cret\n",
+    'H30c spaces and tabs, blank line' => "password: |\\n  b\\n \t  \t\n\n  S3cret\n",
+    'H30c two backslashes, space and tab' => "password: |\\\\n  b\\\\n \t\n\n  S3cret\n",
+    'H30c two backslashes, space' => "password: |\\\\n  b\\\\n \n\n  S3cret\n",
+    'H30c space, CRLF' => "password: |\\n  b\\n \r\n\r\n  S3cret\r\n",
+    'H30c space, lone CR (regression)' => "password: |\\n  b\\n \r\r  S3cret\r",
+    'H30c space, no blank line' => "password: |\\n  b\\n \n  S3cret\n",
+    'H30c tab, no blank line' => "password: |\\n  b\\n\t\n  S3cret\n",
+    'H30c space, two blank lines' => "password: |\\n  b\\n \n\n\n  S3cret\n",
+    'H30c space, then a space-only line' => "password: |\\n  b\\n \n  \n  S3cret\n",
+    'H30c indented head, space' => "  password: |\\n  b\\n \n\n  S3cret\n",
+    'H30c token key, tab' => "token: |\\n  b\\n\t\n\n  S3cret\n",
+];
+foreach ($c30 as $label30 => $in30) {
+    $first30 = str_starts_with(ltrim($in30), 'token') ? 'token: [redacted]' : 'password: [redacted]';
+    h30_gone($label30, $in30, ['S3cret'], $first30);
+}
+
+// H30d: label => [input, sentinel head as redacted, secrets, kept text (kept at 342d943)].
+$d30 = [
+    'H30d empty second head, lone CR, column-0 sibling' => ["  password: |\\n    a\\n  token: |\r\r\nuser: app\n", '  password: [redacted]', [], ['user: app']],
+    'H30d empty second head, lone CR, CRLF blank, sibling' => ["  password: |\\n    a\\n  token: |\r\r\n\r\nuser: app\r\n", '  password: [redacted]', [], ["user: app\r\n"]],
+    'H30d CRLF second head, body, sibling' => ["  password: |\\n    a\\n  token: |\r\n    ZqK\r\nuser: app\r\n", '  password: [redacted]', ['ZqK'], ["user: app\r\n"]],
+    'H30d lone CR second head, body, sibling' => ["  password: |\\n    a\\n  token: |\r\r\n    ZqK\r\nuser: app\r\n", '  password: [redacted]', ['ZqK'], ["user: app\r\n"]],
+    'H30d lone CR second head, body, later line' => ["  password: |\\n    a\\n  token: |\r\r\n    ZqK\r\n\r\nnext line\r\n", '  password: [redacted]', ['ZqK'], ["next line\r\n"]],
+    'H30d - column body, escaped sibling' => ["- password: |\\n    a\\n  password: |\\n-  ZqK\\nuser: app\\n", '- password: [redacted]', ['ZqK'], ['user: app']],
+    'H30d + column body, two backslashes, later raw line' => ["- secret: >\\\\n  b\\\\n  password: >\\\\n+    ZQ1Q'\nnext line\n", '- secret: [redacted]', ['ZQ1Q'], ["\nnext line\n"]],
+];
+foreach ($d30 as $label30 => [$in30, $first30, $secrets30, $keep30]) {
+    h30_gone($label30, $in30, $secrets30, $first30, $keep30);
+}
+
+// H30e: label => [input, exact 342d943 output (null: the input itself)].
+$e30 = [
+    'two heads, lone CR, non-secret keys' => ["  notes: |\\n    a\\n  title: |\r\r\n    hello\r\n", "  notes: |\\n    a\\n  title: |\n\r\n    hello\r\n"],
+    'two heads, lone CR, non-secret keys, two backslashes' => ["  notes: |\\\\n    a\\\\n  title: |\r\r\n    hello\r\n", "  notes: |\\\\n    a\\\\n  title: |\n\r\n    hello\r\n"],
+    'two heads, lone CR and space, non-secret keys' => ["  notes: |\\n    a\\n  title: |\r \n    hello\n", "  notes: |\\n    a\\n  title: |\n \n    hello\n"],
+    'two bare heads, lone CR, non-secret keys' => [" notes:|\\n title:|\r\r\n  hello", " notes:|\\n title:|\n\r\n  hello"],
+    'secret head, sibling, then lone CR before CRLF' => ["  password: |\\n    a\\nuser: app\\n\r\r\nnext\n", "  password: [redacted]\\nuser: app\\n\n\r\nnext\n"],
+    'secret head, sibling, lone CR, indented raw line' => ["password: |\\n  a\\nuser: app\\n\r\r\n  indented later\n", "password: [redacted]\\nuser: app\\n\n\r\n  indented later\n"],
+    'secret head, lone CR before a column-0 sibling' => ["  password: |\\n    a\\n\ruser: app\n", "  password: [redacted]\\n\nuser: app\n"],
+    'secret head, sibling, inline token value, lone CR' => ["  password: |\\n    a\\nuser: app\\n  token: x\r\r\n    more\r\n", "  password: [redacted]\\nuser: app\\n  token: [redacted]\n\r\n    more\r\n"],
+    'list secret head, column-0 sibling, - item' => ["- password: |\\n    a\\nuser: app\\n-  item\\n", "- password: [redacted]\\nuser: app\\n-  item\\n"],
+    'list secret head, sibling, second head, - item' => ["- password: |\\n    a\\nuser: app\\n  password: |\\n-  item\\n", "- password: [redacted]\\nuser: app\\n  password: [redacted]"],
+    'list head, non-secret second head, - body' => ["- notes: |\\n    a\\n  description: |\\n-  hello\\n", null],
+    'gutter, list head, non-secret second head, - body' => ["1\t- notes: |\\n12\t  title: |\\n13\t-  hello\\nuser: x\\n\n", null],
+    'gutter on a non-secret head line' => ["  notes: |\\n b\\n  12\ttitle: |\\n13\t  hello\\nuser: x\\n\n", null],
+    'indented gutter, non-secret head' => ["  12\tnotes: |\\n13\t  hello\\nuser: x\\n\n", null],
+    'folded heads, two backslashes, + body, non-secret' => ["- notes: >\\\\n  b\\\\n  title: >\\\\n+    hello'\n", null],
+    'diff |+ heads, escaped CRLF, non-secret' => ["- + notes: |+\\r\\n +user: app\\r\\n +title: |+\\r\\n-  hello\\r\\n'", null],
+    'non-secret escaped block, space before the raw break' => ["notes: |\\n  b\\n \n\n  hello\n", null],
+    'non-secret escaped block, tab before the raw break' => ["notes: |\\n  b\\n\t\n\n  hello\n", null],
+    'non-secret escaped block, two backslashes, space and tab' => ["notes: |\\\\n  b\\\\n \t\n\n  hello\n", null],
+    'escaped sibling, space before the raw break' => ["user: app\\n \n\n  plain text\n", null],
+    'progress with a lone CR before CRLF' => ["  50%\r\r\n  done\r\n", "  50%\n\r\n  done\r\n"],
+    'build log, lone CRs before CRLF' => ["Building...\r\r\nDone\r\n", "Building...\n\r\nDone\r\n"],
+    'token count text, lone CR' => ["  token count: 12\r\r\n  next\r\n", "  token count: 12\n\r\n  next\r\n"],
+    'markdown list, lone CR' => ["- item\r\r\n  - nested\r\n", "- item\n\r\n  - nested\r\n"],
+    'cat -n gutter with a - item' => ["12\tline\n13\t-  item\n", null],
+    'diff of a non-secret block head' => ["+ notes: |\n+  text\n user: app\n", null],
+    'trailing spaces after escaped breaks in prose' => ["Line one\\n \nLine two\\n\t\n\n  Line three\n", null],
+];
+foreach ($e30 as $eLabel30 => [$in30, $out30]) {
+    if ($out30 === null) {
+        h19_control("H30e {$eLabel30}", $in30);
+        continue;
+    }
+    h28_fix("H30e {$eLabel30}", $in30, $out30, [], []);
+}
+
+echo "H30f: timing at 200 KB and 400 KB\n";
+// Intent (a guard): repeated H30a, H30b and H30c units, and one long whitespace run before the raw break, finish in
+// under 1 s at 200 KB and 2 s at 400 KB inside a capped child, with no secret and, via redact(), a marker.
+$timed30 = [
+    'repeated lone-CR second-head units' => $repeat29($a30['H30a 1 lone CR, CRLF blank line, CRLF body'][0]),
+    'repeated - column units' => $repeat29($b30['H30b 2 - column on the second body'][0]),
+    'repeated whitespace-before-break units' => $repeat29($c30['H30c two backslashes, space and tab']),
+    'one whitespace run before the raw break' => static fn (int $size): string => "password: |\\n  b\\n" . str_repeat(" \t", intdiv($size, 2) + 1) . "\n\n  S3cret\n",
+    'one lone-CR run after a second head' => static fn (int $size): string => "  password: |\\n    a\\n  token: |" . str_repeat("\r", $size) . "\r\n    ZqK\r\n",
+];
+foreach ($timed30 as $label30 => $builder30) {
+    foreach ([200000, 400000] as $size30) {
+        $payload30 = $builder30($size30);
+        assert_true(strlen($payload30) >= $size30, "H30f {$label30} {$size30}: the input is at least {$size30} bytes");
+        foreach ([
+            'redact' => '$t = HistoryText::redact($x);',
+            'redact_input' => '$t = HistoryText::redact_input(["input" => $x])["input"];',
+        ] as $via => $call) {
+            [$secs30, $len30, $marker30, $leak30] = h29_child($payload30, $call);
+            $limit30 = $size30 === 200000 ? 1.0 : 2.0;
+            assert_true($secs30 !== null && $secs30 < $limit30, sprintf('H30f %s %d via %s: took %s s (limit %.1f s)', $label30, $size30, $via, $secs30 === null ? 'over 20 or failed' : sprintf('%.3f', $secs30), $limit30));
+            assert_true($len30 > 0, "H30f {$label30} {$size30} via {$via}: the output is not empty ({$len30} bytes)");
+            if ($via === 'redact') {
+                assert_true($marker30, "H30f {$label30} {$size30} via redact: the output holds a marker");
+            }
+            assert_true(!$leak30, "H30f {$label30} {$size30} via {$via}: no secret in the output");
+        }
+    }
 }
 
 test_exit();
