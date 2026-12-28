@@ -795,7 +795,7 @@ Implementation: `UiController::attention()` makes one `attention` host call, plu
 What that means in practice:
 
 - The **first** load only registers the worker; from the next load on, whatever was read is cached. A page never opened on the device answers "Not saved offline yet".
-- While a served copy is shown, a pill at the top says **Offline - saved N ago**, and the page carries `data-offline="1"`. The next successful read, or a fresh online load, clears it.
+- While a served copy is shown, a pill at the top says **Offline - saved N ago**, and the page carries `data-offline="1"`. The next successful read, or a fresh online load, clears it. The dashboard and session pages clear it from their own polls; the Attention and Loose ends pages clear it from the `/attention-count` read that `ui-attention-badge.js` makes on every load (`X-Sessioneer-Offline: 1` keeps or shows the pill, any other answer hides it).
 - A POST (send, answer, rename) is never answered from cache: offline it fails like any other network error.
 - Everything is per **origin**. The same site reached through two hostnames (Cloudflare and a Tailscale `*.ts.net` name) has two independent caches and two Home Screen apps.
 - Nothing expires by itself. A cache entry stays until iOS or the user removes it: Safari's **Settings → Safari → Advanced → Website Data**, or storage pressure. A Home Screen web app is exempt from the 7-day cap on script-writable storage that a plain Safari tab gets, which is the main reason to install it; the page also asks for persistent storage.

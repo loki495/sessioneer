@@ -104,6 +104,58 @@ try {
         }
     });
 
+    $group('offline pill: a fresh /attention-count read clears it, a cached one shows it', static function () use ($stack, $base, &$page): void {
+        // The page has already made its own read by the time the stray signal is raised, so the badge script is run a second time
+        // against a real XHR whose answer headers are patched: the service worker that adds X-Sessioneer-Offline is not in this stack.
+        $rerun = static function (bool $cached): string {
+            $flag = $cached ? 'true' : 'false';
+
+            return <<<JS
+(function () {
+  var cached = {$flag};
+  var get = XMLHttpRequest.prototype.getResponseHeader;
+  XMLHttpRequest.prototype.getResponseHeader = function (name) {
+    var key = String(name).toLowerCase();
+    if (cached && key === 'x-sessioneer-offline') { return '1'; }
+    if (cached && key === 'x-sessioneer-cached-at') { return new Date(Date.now() - 3 * 3600000).toUTCString(); }
+    return get.call(this, name);
+  };
+  window.dispatchEvent(new Event('offline'));
+  var script = document.createElement('script');
+  script.src = '/js/ui-attention-badge.js?rerun=' + Date.now();
+  document.head.appendChild(script);
+  return true;
+}())
+JS;
+        };
+        $pill = static function () use (&$page): ?array {
+            $v = ibb($page, '(function () { var b = document.getElementById("sess-offline"); return b ? { hidden: b.hidden, text: window.__ib.norm(b.textContent), flag: document.documentElement.getAttribute("data-offline") } : null; }())');
+
+            return is_array($v) ? $v : null;
+        };
+        foreach (['/attention', '/loose-ends'] as $path) {
+            foreach ([false, true] as $cached) {
+                $label = "{$path} " . ($cached ? 'cached' : 'fresh');
+                ($stack['state'])(['attention' => attn_populated(), 'count' => ['ok' => true, 'count' => 3, 'stale' => false]]);
+                assert_true(ibb_open($page, $base, $path, [], true, 0), "{$label}: loads");
+                $first = wait_for($pill, static fn (?array $v): bool => $v !== null && $v['hidden'] === true, 3.0);
+                assert_equal(true, $first['hidden'] ?? null, "{$label}: a normal load shows no pill");
+                assert_true(count(($stack['requests'])('attention_count')) >= 1, "{$label}: the page read /attention-count");
+                assert_equal(true, ibb($page, str_replace('{$flag}', $cached ? 'true' : 'false', $rerun($cached))), "{$label}: the stray signal and a second read are sent");
+                $shown = wait_for($pill, static fn (?array $v): bool => $v !== null && $v['hidden'] === false, 0.3);
+                $after = wait_for($pill, static fn (?array $v): bool => $v !== null && ($v['hidden'] === false) === $cached, 4.0);
+                usleep(300000);
+                $after = $pill();
+                if ($cached) {
+                    assert_equal([false, '1'], [$after['hidden'] ?? null, $after['flag'] ?? null], "{$label}: a cached answer leaves the pill shown");
+                    assert_contains('Offline - saved 3 h ago', (string)($after['text'] ?? ''), "{$label}: the pill says when the copy was saved");
+                } else {
+                    assert_equal([true, null], [$after['hidden'] ?? null, $after['flag'] ?? null], "{$label}: a fresh 200 hides the pill the stray signal raised");
+                }
+            }
+        }
+    });
+
     $group('continue: one tap, one request, disabled in flight, then Started', static function () use ($stack, $base, &$page, $line, $tap, $started): void {
         ($stack['state'])(['attention' => attn_populated(), 'count' => ['ok' => true, 'count' => 2, 'stale' => false], 'delay_ms' => ['attention_continue' => 700],
             'continue_replies' => [['ok' => true, 'name' => 'claude-headless-9991', 'step_id' => 101]]]);
