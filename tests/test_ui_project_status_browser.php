@@ -201,7 +201,7 @@ try {
         assert_equal(true, cdp_evaluate($page, PSB_NO_OVERFLOW), 'the embed has no horizontal scroll');
         assert_true(cdp_navigate($page, $base . '/'), 'the dashboard loads');
         cdp_evaluate($page, "(function () { var f = document.getElementById('ui-detail-frame'); f.hidden = false; f.setAttribute('src', '/project-status?embed=1'); }())");
-        assert_true(psb_wait($page, "(function () { var d = document.getElementById('ui-detail-frame').contentDocument; return !!(d && d.querySelector('.ps-card')); }())"), 'the page loads inside the pane');
+        assert_true(psb_wait($page, "(function () { var d = document.getElementById('ui-detail-frame').contentDocument; return !!(d && d.readyState === 'complete' && d.querySelector('.ps-card')); }())"), 'the page loads inside the pane, scripts included');
         cdp_evaluate($page, "document.getElementById('ui-detail-frame').contentDocument.querySelector('a[href^=\"/session?session=claude-headless-live\"]').click()");
         assert_true(psb_wait($page, "location.search === '?session=claude-headless-live'"), 'a session link in the pane opens through the shell');
         assert_equal([], cdp_drain_console_errors($page), 'no script errors');

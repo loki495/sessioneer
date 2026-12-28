@@ -482,7 +482,7 @@ try {
     $ecKeyResource = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
     $ecDetails = openssl_pkey_get_details($ecKeyResource);
     $b64url = fn(string $d): string => rtrim(strtr(base64_encode($d), '+/', '-_'), '=');
-    $fakeP256dh = $b64url("\x04" . $ecDetails['ec']['x'] . $ecDetails['ec']['y']);
+    $fakeP256dh = $b64url("\x04" . str_pad($ecDetails['ec']['x'], 32, "\0", STR_PAD_LEFT) . str_pad($ecDetails['ec']['y'], 32, "\0", STR_PAD_LEFT));
     $fakeAuth = $b64url(random_bytes(16));
 
     $unreachableSubscription = ['endpoint' => 'http://127.0.0.1:1/nothing-listens-here', 'keys' => ['p256dh' => $fakeP256dh, 'auth' => $fakeAuth]];
