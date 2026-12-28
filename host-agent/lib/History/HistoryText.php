@@ -113,15 +113,43 @@ RE;
 RE;
 
     /**
+     * Raw lines continuing an escaped block that ends in an escaped break
+     * right before a raw one: blank lines, then indented lines. Blank and
+     * content lines may carry a gutter, a grep prefix or a diff +/-. Their
+     * depth is not compared with the key's, since the two indentations come
+     * from different layers. Without an indented line nothing is taken. A
+     * line holding another head's sentinel ends the run, so that head keeps
+     * it and its own match removes its body.
+     */
+    private const RAW_BODY_AFTER_ESCAPED = <<<'RE'
+(?:(?:\r\n?|\n)(?:[ \t]*+\d++(?:\t|\xE2\x86\x92)|(?:[^\r\n:]{1,300}?[:-])?\d++[:-]|[+-])?[ \t]*+(?=[\r\n]|\z))*+(?:\r\n?|\n)(?:[ \t]*+\d++(?:\t|\xE2\x86\x92)|(?:[^\r\n:]{1,300}?[:-])?\d++[:-]|[+-])?[ \t]++(?![^\r\n]*?\[redacted\][|>](?:\\|[\r\n]|\z))[^\r\n]*+(?:(?:\r\n?|\n)(?:[ \t]*+\d++(?:\t|\xE2\x86\x92)|(?:[^\r\n:]{1,300}?[:-])?\d++[:-]|[+-])?(?:[ \t]*+(?=[\r\n]|\z)|[ \t]++(?![^\r\n]*?\[redacted\][|>](?:\\|[\r\n]|\z))[^\r\n]*+))*+
+RE;
+
+    /**
      * The same inside a JSON string: lines start after a \n escape or the
      * opening quote and end at the closing quote. A ' or b' at a raw line
      * start opens a Python repr; the line-start alternatives leave it to them
      * so it is never taken as part of the key line. The key line is scanned
      * possessively up to the sentinel: a lazy group ran out of JIT stack on a
-     * long line with no quote.
+     * long line with no quote. At a raw line start the spaces, quote or lone
+     * CR before the key may lie outside the escaped text, so the key's depth
+     * there is unknown: any indented line counts as content, unless it ends in
+     * a sentinel (a sibling head: taken here, its sentinel would go and its
+     * body stay), holds a lone CR (later rules measure the next raw line from
+     * it) or is cut short by an escape (the next head's key line starts
+     * there); such a line keeps the key's depth rule. The raw lines after the
+     * last escaped break are taken too, also after spaces before an LF; a
+     * lone CR there is the line's content, as without the raw lines, and an
+     * escaped line after the break that ends in a sentinel is a head of its
+     * own. A content line holding a head a lone CR ends takes the indented raw
+     * lines after it as well, since that head's sentinel goes with the line.
      */
     private const BLOCK_LINES_ESCAPED = <<<'RE'
-/(?:^(?!b?')|(?<=\n)(?!b?')|(?<=^')|(?<=^b')|(?<=\n')|(?<=\nb')|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?<g>[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?=(?:\\r)?\\n)(?:(?:\\r)?\\n(?:(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-]?)[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-])\3(?(4)  )[ ]++(?:[^\\"\n]++|\\[^rn\n])*+))*+/
+/(?:(?:^|(?<=\n))(?!b?')(?<rs>)|(?<=^')|(?<=^b')|(?<=\n')|(?<=\nb')|(?<=(?<!\\)(?:\\\\){0,20}\\n)|(?<=(?<!\\)(?:\\\\){0,20}"))(?<g>[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:\\r)?\\n))*+\[redacted\])[|>](?=(?:\\r)?\\n)(?:(?>(?:\\r)?\\n(?:[ \t]++(?=\r?\n))?(?=[\r\n])(?!(?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:(?:\\r)?\\n|[\r\n]|\z)))*+\[redacted\][|>](?:(?:\\r)?\\n|[\r\n]|\z))
+RE . self::RAW_BODY_AFTER_ESCAPED . <<<'RE'
+)|(?:\\r)?\\n(?:(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?(d)[ +-]?)[ ]*+(?=(?:\\r)?\\n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\t|\xE2\x86\x92|\\u2192))(?:(?(rs)(?!(?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>](?:(?:\\r)?\\n|[\r\n]|\z)))*+\[redacted\][|>](?:(?:\\r)?\\n|[\r\n]|\z))(?(d)[+-]?)[ ]++(?=(?:[^\\"\n\r]++|\\[^rn\n])*+(?:\\[rn]|"|\n|\z))|(*FAIL))|(?(d)[ +-])\4(?(5)  )[ ]++)(?:(?=(?:[^\\"\n\[]++|\\[^rn\n]|\[(?!redacted\][|>]\r(?!\n)))*+\[redacted\][|>]\r(?!\n))(?:[^\\"\n]++|\\[^rn\n])*+(?>
+RE . self::RAW_BODY_AFTER_ESCAPED . <<<'RE'
+)?|(?:[^\\"\n]++|\\[^rn\n])*+)))*+/
 RE;
 
     /**
@@ -130,10 +158,15 @@ RE;
      * the whole block. A shorter run is an outer-level escape or the inner
      * string's closing quote, so it ends the block. Only a single quoted key
      * can precede the rest of the line; repeated quotes cannot make every
-     * possible start scan the whole line again.
+     * possible start scan the whole line again. A raw line start counts any
+     * indented line as content, as in BLOCK_LINES_ESCAPED.
      */
     private const BLOCK_LINES_DEEP = <<<'RE'
-/(?:^|(?<=\n)|(?<=\\n)|(?<="))(?<g>[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:\\++"[^\\"\n]++\\++")?(?:[^\\"\n\[]++|\\++[^rn\n\\"]|\[(?!redacted\][|>](?:\\++r)?\\{2,}+n))*+\[redacted\])[|>](?=(?:\\++r)?(?<nb>\\{2,}+)n)(?:(?:\k<nb>r)?\k<nb>n(?:(?(g)[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))(?(d)[ +-]?)[ ]*+(?=(?:\k<nb>r)?\k<nb>n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))(?(d)[ +-])\3(?(4)  )[ ]++(?:[^\\"\n]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?)*+))*+/
+/(?:(?:^|(?<=\n))(?<rs>)|(?<=\\n)|(?<="))(?<g>[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))?(?<d>[ ]|[+-](?![ ][^ \t\n]))?([ ]*+)(- )?((?:\\++"[^\\"\n]++\\++")?(?:[^\\"\n\[]++|\\++[^rn\n\\"]|\[(?!redacted\][|>](?:\\++r)?\\{2,}+n))*+\[redacted\])[|>](?=(?:\\++r)?(?<nb>\\{2,}+)n)(?:(?>(?:\k<nb>r)?\k<nb>n(?:[ \t]++(?=\r?\n))?(?=[\r\n])(?!(?:[^\\"\n\[]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?|\[(?!redacted\][|>](?:(?:\k<nb>r)?\k<nb>n|[\r\n]|\z)))*+\[redacted\][|>](?:(?:\k<nb>r)?\k<nb>n|[\r\n]|\z))
+RE . self::RAW_BODY_AFTER_ESCAPED . <<<'RE'
+)|(?:\k<nb>r)?\k<nb>n(?:(?(g)[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))(?(d)[ +-]?)[ ]*+(?=(?:\k<nb>r)?\k<nb>n|\\*"|\z)|(?(g)[ ]*+\d++(?:\\++t|\xE2\x86\x92|\\++u2192))(?:(?(rs)(?!(?:[^\\"\n\[]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?|\[(?!redacted\][|>](?:(?:\k<nb>r)?\k<nb>n|[\r\n]|\z)))*+\[redacted\][|>](?:(?:\k<nb>r)?\k<nb>n|[\r\n]|\z))(?(d)[+-]?)[ ]++(?=(?:[^\\"\n\r]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n\r]?)*+(?:\k<nb>[rn]|\\*"|\n|\z))|(*FAIL))|(?(d)[ +-])\4(?(5)  )[ ]++)(?:(?=(?:[^\\"\n\[]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?|\[(?!redacted\][|>]\r(?!\n)))*+\[redacted\][|>]\r(?!\n))(?:[^\\"\n]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?)*+(?>
+RE . self::RAW_BODY_AFTER_ESCAPED . <<<'RE'
+)?|(?:[^\\"\n]++|(?=\k<nb>)(?!\k<nb>[rn])\\++[^\\\n]?)*+)))*+/
 RE;
 
     /**
@@ -303,8 +336,8 @@ RE;
             [self::BLOCK_LINES_GREP_ESCAPED, '$1$4$5$6'],
             [self::BLOCK_LINES_GREP_DEEP, '$1$4$5$6'],
             [self::BLOCK_LINES_RAW, '$2$3$4$6$7$8'],
-            [self::BLOCK_LINES_ESCAPED, '$1$2$3$4$5'],
-            [self::BLOCK_LINES_DEEP, '$1$2$3$4$5'],
+            [self::BLOCK_LINES_ESCAPED, '$2$3$4$5$6'],
+            [self::BLOCK_LINES_DEEP, '$2$3$4$5$6'],
         ];
 
         return $patterns;
