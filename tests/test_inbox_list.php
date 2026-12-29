@@ -8,7 +8,7 @@ declare(strict_types=1);
  * Claude sidecars (no process, no tmux, no manager). Intent notes per group:
  *  - annotate: a batch of rows gains record, seen and inbox, in the same order, with the rest of each row untouched;
  *    `blocks` counts the listed sessions that wait on a session with a live entry; waiting-since is kept across calls;
- *  - interactive: the warning counts non-worker sessions in needs_you, running, your_move or problem, exactly;
+ *  - interactive: the warning counts non-worker sessions in the four needs_* buckets, running, your_move or problem, exactly;
  *    the limit is host config, default 3;
  *  - list action: every real row carries the three keys (Contract 1), unread/changes follow what was stored and
  *    viewed, a pending prompt's since is the first observation and survives later lists, and a conversation-less
@@ -83,7 +83,7 @@ inbox_group('annotate: the three keys and what they are built from', static func
     assert_equal([], (array)$out[2]['record'], 'a row with no conversation id has an empty record');
     assert_equal(null, $out[2]['seen'], 'and seen null');
     assert_equal([], (array)$out[3]['record'], 'a conversation with nothing stored has an empty record');
-    assert_equal('needs_you', $out[0]['inbox']['bucket'], 'A: the status line makes it needs_you');
+    assert_equal('needs_decide', $out[0]['inbox']['bucket'], 'A: the legacy status line makes it needs_decide');
     assert_equal(ibl_t(9000), $out[0]['inbox']['since'], 'A: since is the status line stamp');
     assert_equal(true, $out[0]['inbox']['unread'], 'A: the agent spoke last and it was never viewed');
     assert_equal('running', $out[1]['inbox']['bucket'], 'B: working');
@@ -141,10 +141,12 @@ inbox_group('annotate: the waiting time of a pending prompt', static function ()
 inbox_group('interactive_count and interactive_limit', static function (): void {
     $r = static fn (string $bucket, string $kind = 'user'): array => ['kind' => $kind, 'inbox' => ['bucket' => $bucket]];
     assert_equal(0, InboxService::interactive_count([]), 'no rows: 0');
-    assert_equal(3, InboxService::interactive_count([$r('needs_you'), $r('running'), $r('your_move')]), 'exactly 3 interactive sessions');
-    assert_equal(4, InboxService::interactive_count([$r('needs_you'), $r('running'), $r('your_move'), $r('problem')]), 'a fourth makes 4: every one of the four buckets counts');
+    assert_equal(3, InboxService::interactive_count([$r('needs_prompt'), $r('running'), $r('your_move')]), 'exactly 3 interactive sessions');
+    assert_equal(4, InboxService::interactive_count([$r('needs_run'), $r('running'), $r('your_move'), $r('problem')]), 'a fourth makes 4');
+    assert_equal(4, InboxService::interactive_count([$r('needs_prompt'), $r('needs_run'), $r('needs_review'), $r('needs_decide')]), 'each of the four needs_* buckets counts');
+    assert_equal(0, InboxService::interactive_count([$r('needs_you')]), 'the old needs_you bucket no longer counts');
     assert_equal(0, InboxService::interactive_count([$r('waiting'), $r('idle'), $r('waiting')]), 'waiting and idle do not count');
-    assert_equal(1, InboxService::interactive_count([$r('needs_you', 'worker'), $r('running', 'worker'), $r('your_move', 'worker'), $r('problem', 'worker'), $r('needs_you')]), 'workers never count');
+    assert_equal(1, InboxService::interactive_count([$r('needs_prompt', 'worker'), $r('needs_run', 'worker'), $r('needs_review', 'worker'), $r('needs_decide', 'worker'), $r('running', 'worker'), $r('your_move', 'worker'), $r('problem', 'worker'), $r('needs_decide')]), 'workers never count');
     assert_equal(2, InboxService::interactive_count([['inbox' => ['bucket' => 'running']], ['kind' => null, 'inbox' => ['bucket' => 'problem']]]), 'a row with no kind is not a worker');
     assert_equal(5, InboxService::interactive_count(array_fill(0, 5, $r('running'))), 'a repeated bucket counts every row');
     assert_equal(3, InboxService::interactive_limit(), 'the default limit is 3');
@@ -206,7 +208,7 @@ inbox_group('list action: a pending prompt is timed from its first observation',
     inbox_make_session($root, $name, $conv, [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-A')]);
     $first = inbox_listed()[$name] ?? [];
     $t1 = $first['inbox']['since'] ?? null;
-    assert_equal('needs_you', $first['inbox']['bucket'] ?? null, 'a pending prompt is needs_you');
+    assert_equal('needs_prompt', $first['inbox']['bucket'] ?? null, 'a pending prompt is needs_prompt');
     assert_true(is_int($t1) && abs($t1 - time()) <= 2, 'its since is about now (first observation)');
     sleep(2);
     assert_equal($t1, inbox_listed()[$name]['inbox']['since'] ?? null, 'a later list keeps the first observation time');
@@ -257,7 +259,7 @@ inbox_group('session_detail carries record, seen and inbox for its row', static 
     assert_equal(true, $detail['ok'] ?? null, 'session_detail succeeds' . (($detail['ok'] ?? false) === true ? '' : ' - got ' . json_encode($detail)));
     assert_equal('Detail goal', $detail['record']['goal']['value'] ?? null, 'the detail has the stored record');
     assert_equal($row['seen'] ?? 'x', $detail['seen'] ?? 'y', 'and the same seen as the list row');
-    assert_equal('needs_you', $detail['inbox']['bucket'] ?? null, 'and its inbox bucket');
+    assert_equal('needs_decide', $detail['inbox']['bucket'] ?? null, 'and its inbox bucket');
     assert_equal($row['inbox'] ?? 'x', $detail['inbox'] ?? 'y', 'identical to the list row inbox');
     $none = 'claude-headless-1700000042';
     inbox_make_session($root, $none, null, []);
@@ -287,7 +289,7 @@ inbox_group('session_detail: since is the list\'s, no wait time is written, othe
     assert_true(is_int($sinceA) && is_int($sinceB), 'both pending prompts were observed by the list');
     sleep(2);
     $detail = dispatch_action(['action' => 'session_detail', 'session' => $a]);
-    assert_equal('needs_you', $detail['inbox']['bucket'] ?? null, 'the detail of a pending prompt is needs_you');
+    assert_equal('needs_prompt', $detail['inbox']['bucket'] ?? null, 'the detail of a pending prompt is needs_prompt');
     assert_equal($sinceA, $detail['inbox']['since'] ?? null, 'and its since is the stored first-seen time, the same as the list\'s');
     dispatch_action(['action' => 'session_detail', 'session' => $b]);
     $again = inbox_listed();
@@ -298,7 +300,7 @@ inbox_group('session_detail: since is the list\'s, no wait time is written, othe
     inbox_make_session($root, $c, 'ffffffff-6666-4666-8666-ffffffffff03', [['user', 'Go'], ['assistant', 'May I?']], ['status' => 'blocked', 'blocked' => inbox_prompt('req-dc')]);
     $before = time();
     $detailC = dispatch_action(['action' => 'session_detail', 'session' => $c]);
-    assert_equal('needs_you', $detailC['inbox']['bucket'] ?? null, 'a never listed pending prompt is needs_you in its detail');
+    assert_equal('needs_prompt', $detailC['inbox']['bucket'] ?? null, 'a never listed pending prompt is needs_prompt in its detail');
     assert_true(is_int($detailC['inbox']['since'] ?? null), 'with an int since (its activity: nothing is stored yet)');
     sleep(2);
     $listedC = inbox_listed()[$c]['inbox']['since'] ?? null;

@@ -74,9 +74,13 @@ inbox_group('stop hook: the section format stores the same state a single line d
     assert_equal('Waiting on other work: CI at noon.', state_value('sec-1', 'state'), 'state is the Status phrase');
     assert_equal(['CI at noon', 'review by the second session'], state_value('sec-1', 'waiting_items'), 'waiting_items holds one entry per line');
 
-    wi_stop('sec-2', wi_reply('Waiting on Andres: pick the branch.') . "\n```dibs\nclaim 5\n```\n[complete 5 | sha=abc1234 | n]\n");
-    assert_equal('Waiting on Andres: pick the branch.', state_value('sec-2', 'state'), 'a trailing dibs block does not hide the phrase');
+    wi_stop('sec-2', wi_reply('Waiting on Andres to decide: pick the branch.') . "\n```dibs\nclaim 5\n```\n[complete 5 | sha=abc1234 | n]\n");
+    assert_equal('Waiting on Andres to decide: pick the branch.', state_value('sec-2', 'state'), 'a trailing dibs block does not hide the phrase');
     assert_equal([], state_value('sec-2', 'waiting_items'), 'no Waiting on section: an empty list is stored');
+
+    wi_stop('sec-4', wi_reply('Waiting on Andres to run: the migration.', "run: the migration\nreview: the diff\nwhich branch"));
+    assert_equal('Waiting on Andres to run: the migration.', state_value('sec-4', 'state'), 'a new phrase is stored as the state');
+    assert_equal(['run: the migration', 'review: the diff', 'which branch'], state_value('sec-4', 'waiting_items'), 'tagged and untagged lines are stored as written');
 
     wi_stop('sec-3', "## Result\nx\n\n## Waiting on\none\n\n## Status\nSafe to archive this session.\n");
     assert_equal(['one'], state_value('sec-3', 'waiting_items'), 'one line: one item');
@@ -119,7 +123,11 @@ inbox_group('stop hook sad paths: no status, empty section, CRLF, fenced section
 inbox_group('inbox: the bucket still follows the status phrase, one per session', static function (): void {
     $row = inbox_ui_row('s1', 'idle');
     $record = ['state' => ['value' => 'Waiting on Andres: pick the branch.', 'at' => WI_SINCE], 'waiting_items' => ['value' => ['a', 'b'], 'at' => WI_SINCE]];
-    assert_equal('needs_you', InboxService::classify($row, $record, null, null, 0)['bucket'] ?? null, 'a Waiting on Andres phrase is needs_you whatever the items');
+    assert_equal('needs_decide', InboxService::classify($row, $record, null, null, 0)['bucket'] ?? null, 'a legacy Waiting on Andres phrase is needs_decide whatever the items');
+    $record['state']['value'] = 'Waiting on Andres to run: the migration.';
+    assert_equal('needs_run', InboxService::classify($row, $record, null, null, 0)['bucket'] ?? null, 'a Waiting on Andres to run phrase is needs_run');
+    $record['state']['value'] = 'Waiting on Andres to review: the diff.';
+    assert_equal('needs_review', InboxService::classify($row, $record, null, null, 0)['bucket'] ?? null, 'a Waiting on Andres to review phrase is needs_review');
     $record['state']['value'] = 'Waiting on other work: CI.';
     assert_equal('waiting', InboxService::classify($row, $record, null, null, 0)['bucket'] ?? null, 'a Waiting on other work phrase is waiting whatever the items');
 });
