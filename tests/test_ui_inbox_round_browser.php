@@ -311,6 +311,24 @@ try {
         assert_equal([], inbox_requests($log, 'answer_prompt'), 'and not as a prompt answer');
     });
 
+    $group('Blocked prompt: the agent text before it is shown above the question, once', static function () use (&$page, $base, $set, $now): void {
+        $said = ['role' => 'assistant', 'timestamp' => '2026-01-01T12:05:00Z', 'blocks' => [['kind' => 'text', 'text' => 'Tests pass. Ready to push.']], 'line' => 9];
+        $set([inbox_ui_row('said', 'needs_you', ['since' => $now - 100, 'blocked_reason' => 'Push now?', 'last_message' => $said])]);
+        iur_open_round($page, $base, 1);
+        $text = ibb_text($page, IUR_ROUND);
+        assert_contains('Tests pass. Ready to push.', $text, 'the preceding agent text is shown');
+        assert_equal(1, substr_count($text, 'Tests pass. Ready to push.'), 'exactly once');
+        $order = ibb($page, "(function () { var t = window.__ib.norm(document.querySelector('#ui-round-dialog').textContent); return t.indexOf('Tests pass') >= 0 && t.indexOf('Tests pass') < t.indexOf('Push now?'); }())");
+        assert_equal(true, $order, 'above the question');
+        assert_true(iur_option($page, 'Yes'), 'and the options still render');
+
+        $set([inbox_ui_row('mine', 'needs_you', ['since' => $now - 100, 'blocked_reason' => 'Push now?', 'last_message' => ['role' => 'user', 'blocks' => [['kind' => 'text', 'text' => 'USERTEXT']], 'line' => 3]])]);
+        iur_open_round($page, $base, 1);
+        assert_true(!str_contains(ibb_text($page, IUR_ROUND), 'USERTEXT'), 'a user message is not shown as agent text');
+        assert_equal(0, ibb($page, "document.querySelectorAll('#ui-round-dialog .ui-round-message-text').length"), 'and no text element is drawn');
+        assert_true(iur_matches($page, '/Push now\?/'), 'while the prompt still renders');
+    });
+
     $group('Prompts the round cannot answer say "Open session to answer"', static function () use (&$page, $base, $set, $now): void {
         $cases = [
             'bare' => ['prompt_options' => []],

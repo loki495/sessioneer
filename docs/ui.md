@@ -362,7 +362,8 @@ Each step fetches that session's detail again before it draws. A session that no
 handled" and the round moves on after about 1.5 s. A step shows the headline, project, goal, now, decisions, last
 commit, last test, waiting time and blocks, then one of:
 
-- For a pending prompt: the prompt as the session page shows it. That is the title, the tool context headed
+- For a pending prompt: the newest agent message before it (plain text, up to 2000 characters, left out when the
+  last entry is not the agent's), then the prompt as the session page shows it. That is the title, the tool context headed
   `Awaiting approval: <tool>`, the folder-trust note, and every option as `<number>. <label>` with its description
   (from the AskUserQuestion tool input when the labels match). A multi-question prompt shows its full form: each
   question with its header, options, single or multi select and its free-text choice. It is answered in place,

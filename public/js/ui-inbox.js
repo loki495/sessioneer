@@ -303,12 +303,13 @@
     if (project) { body.appendChild(make('p', 'ui-muted ui-small', 'Project: ' + project)); }
     var facts = make('div', 'ui-small');
     renderFacts(facts, d);
+    var text = newestAgentText(d);
     if (d.blocked_reason) {
+      if (text) { body.appendChild(make('p', 'ui-round-message-text', text)); }
       drawPrompt(body, d, name);
     } else {
       var state = field(d, 'state');
       body.appendChild(make('p', 'ui-prompt-title', state && state.value ? String(state.value) : 'Waiting on you'));
-      var text = newestAgentText(d);
       if (text) { body.appendChild(make('p', 'ui-round-message-text', text)); }
       if (writable(d)) {
         body.appendChild(compose('Send'));
