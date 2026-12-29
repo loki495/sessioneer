@@ -181,7 +181,7 @@ try {
 
     inbox_group('--back: the digest since the away began, in the text form', static function () use ($rig, $since, $until): void {
         $digest = away_digest([
-            'needs_you' => [away_item('imp', ['headline' => 'Importer fix', 'project' => ['key' => 'shop', 'label' => 'shop'], 'waiting_since' => $until - 4800, 'question' => 'Which column holds the SKU?', 'options' => ['sku', 'code']])],
+            'needs_prompt' => [away_item('imp', ['headline' => 'Importer fix', 'project' => ['key' => 'shop', 'label' => 'shop'], 'waiting_since' => $until - 4800, 'question' => 'Which column holds the SKU?', 'options' => ['sku', 'code']])],
             'done' => [away_item('docs', ['headline' => 'Docs refresh', 'state' => ['value' => 'All planned work is done.', 'at' => $until - 600]])],
         ], ['since' => $since, 'now' => $until, 'away' => ['since' => $since, 'until' => null, 'note' => 'was fixing the importer', 'back_at' => $until], 'idle_count' => 4]);
         $away = ['since' => $since, 'until' => null, 'note' => 'was fixing the importer', 'back_at' => $until, 'snapshot' => []];
@@ -191,12 +191,12 @@ try {
         assert_equal(0, $code, '--back: exit 0' . ($code === 0 ? '' : " - stderr: {$err}"));
         assert_equal(['away_clear'], $rig->actions(), '--back: one host call, away_clear');
         assert_equal(rtrim(DigestService::render_text($digest)), rtrim($out), '--back: stdout is the text form of the returned digest');
-        assert_contains('Waiting on you (1)', $out, '--back: the groups are there');
+        assert_contains(\HostAgent\Services\DigestService::LABELS['needs_prompt'] . ' (1)', $out, '--back: the groups are there');
         assert_equal('', $err, '--back: nothing on stderr');
         $rig->reset();
         [$code, $out] = $rig->run(['--back', '--json']);
         $json = json_decode($out, true);
-        assert_equal([0, true, $since, 'Importer fix'], [$code, $json['ok'] ?? null, $json['away']['since'] ?? null, $json['digest']['groups']['needs_you'][0]['headline'] ?? null], '--back --json: the host reply as JSON');
+        assert_equal([0, true, $since, 'Importer fix'], [$code, $json['ok'] ?? null, $json['away']['since'] ?? null, $json['digest']['groups']['needs_prompt'][0]['headline'] ?? null], '--back --json: the host reply as JSON');
         assert_equal(['away_clear'], $rig->actions(), '--back --json: still one host call');
     });
 
