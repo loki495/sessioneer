@@ -8,7 +8,7 @@ declare(strict_types=1);
  * session. Written before the implementation, from the Contract only. Interface assumed:
  *   - host-agent/hooks/stop.php stores state = StatusLine::extract(final message) and a new session_state field
  *     `waiting_items` (list<string>, StatusLine::waiting_items(final message)); an empty list when there are none;
- *   - DigestService::build() reads record.waiting_items.value for a row that lands in needs_you or waiting; with N >= 1
+ *   - DigestService::build() reads record.waiting_items.value for a row that lands in a needs_* group or waiting; with N >= 1
  *     lines it emits N items (same name, conversation_id and url as the session's one item, in line order), each with
  *     a string key `waiting_item` holding its line; with 0 lines it emits the one item it emits today, whose
  *     `waiting_item` is null;
@@ -162,9 +162,9 @@ inbox_group('digest: several items become several items, in line order', static 
 });
 
 inbox_group('digest: a session waiting on Andres with items', static function (): void {
-    $digest = DigestService::build([wi_row('n-2', 'needs_you_status', 'Waiting on Andres: two things.', ['pick the branch', 'approve the push'])], [], null, WI_SINCE, WI_NOW);
-    $items = wi_items($digest, 'needs_you', 'n-2');
-    assert_equal(['pick the branch', 'approve the push'], array_column($items, 'waiting_item'), 'needs_you gets one item per line too');
+    $digest = DigestService::build([wi_row('n-2', 'needs_decide', 'Waiting on Andres to decide: two things.', ['pick the branch', 'approve the push'])], [], null, WI_SINCE, WI_NOW);
+    $items = wi_items($digest, 'needs_decide', 'n-2');
+    assert_equal(['pick the branch', 'approve the push'], array_column($items, 'waiting_item'), 'needs_decide gets one item per line too');
 });
 
 inbox_group('digest: a non-waiting session ignores a stale item list', static function (): void {

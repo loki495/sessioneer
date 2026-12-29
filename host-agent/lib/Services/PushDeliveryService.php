@@ -398,7 +398,7 @@ class PushDeliveryService
      * - FROM 'working' INTO 'idle', but only once it's been working continuously for at least
      *   push_min_working_seconds_for_finish_notify() (the duration gate avoids notifying for every trivial quick
      *   reply), only when PUSH_LEVEL_FINISHED is `now` (the default, `digest`, leaves it to the digest), and never for
-     *   a row in the needs_you or problem bucket: those are the alert pass's (check_and_send_alerts()).
+     *   a row in a needs_* or the problem bucket: those are the alert pass's (check_and_send_alerts()).
      *
      * Also prunes any subscription a send reports as permanently expired.
      *
@@ -441,7 +441,7 @@ class PushDeliveryService
                 $state !== 'idle'
                 || $previousStateName !== 'working'
                 || ($now - $previousSince) < $minWorkingSeconds
-                || in_array($session['inbox']['bucket'] ?? null, ['needs_you', 'problem'], true)
+                || in_array($session['inbox']['bucket'] ?? null, ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'problem'], true)
                 || PushAlertService::levels()['finished'] !== 'now'
             ) {
                 continue;

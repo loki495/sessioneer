@@ -121,6 +121,18 @@ final class StatusLine
         return self::has_text_after($state, self::WAITING_ANDRES) ? 'decide' : null;
     }
 
+    /** The text after a "Waiting on Andres ...:" phrase, trimmed; '' when the status is not such a wait. */
+    public static function wait_text(string $state): string
+    {
+        foreach ([...self::KIND_PHRASES, self::WAITING_ANDRES] as $phrase) {
+            if (self::has_text_after($state, $phrase)) {
+                return trim(substr($state, strlen($phrase)));
+            }
+        }
+
+        return '';
+    }
+
     /**
      * @param list<string> $lines raw "## Waiting on" lines; an untagged one is a decide wait
      * @return list<array{kind: string, text: string}>

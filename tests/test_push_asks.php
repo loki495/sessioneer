@@ -32,7 +32,7 @@ function pk_ask(string $id, string $question, array $options, string $state, int
 }
 
 /**
- * A working Codex session with an open-ask wait: no pending prompt, inbox bucket needs_you, since the newest open ask.
+ * A working Codex session with an open-ask wait: no pending prompt, inbox bucket needs_prompt, since the newest open ask.
  *
  * @param list<array<string, mixed>> $asks
  * @param array<string, mixed> $over
@@ -43,7 +43,7 @@ function pk_row(string $name, array $asks, array $over = [], string $bucket = 'r
     $since = $open === [] ? null : max(array_column($open, 'asked_at'));
     $row = inbox_ui_row($name, $bucket, [
         'record' => ['asks' => ['value' => $asks, 'at' => PK_NOW - 100]],
-        'inbox' => $open === [] ? [] : ['bucket' => 'needs_you', 'since' => $since],
+        'inbox' => $open === [] ? [] : ['bucket' => 'needs_prompt', 'since' => $since],
     ] + $over);
 
     return $row;
@@ -109,20 +109,20 @@ inbox_group('plan: the wait key is the newest open ask by asked_at', static func
 
 inbox_group('plan: a pending prompt key wins, an ask beats the status line', static function (): void {
     $asks = [pk_ask('db', 'Which?', [], 'open', PK_NOW - 300)];
-    $prompt = inbox_ui_row('k2', 'needs_you', ['since' => PK_NOW - 300, 'record' => ['asks' => ['value' => $asks, 'at' => PK_NOW - 300]]]);
+    $prompt = inbox_ui_row('k2', 'needs_prompt', ['since' => PK_NOW - 300, 'record' => ['asks' => ['value' => $asks, 'at' => PK_NOW - 300]]]);
     $plan = pk_plan([$prompt]);
     assert_equal('r:req-k2', $plan['alerts']['k2']['key'] ?? null, 'with a pending prompt the prompt key is used, not the ask key');
     assert_equal(NotificationContentBuilder::push_blocked_title($prompt), $plan['send'][0]['title'] ?? null, 'and the prompt push content is used, not the ask title');
     assert_true(($plan['send'][0]['title'] ?? '') !== 'Title k2 asks', 'the title is not the ask title');
 
-    $status = inbox_ui_row('k3', 'needs_you_status', ['since' => PK_NOW - 300, 'record' => ['asks' => ['value' => $asks, 'at' => PK_NOW - 300]]]);
+    $status = inbox_ui_row('k3', 'needs_decide', ['since' => PK_NOW - 300, 'record' => ['asks' => ['value' => $asks, 'at' => PK_NOW - 300]]]);
     assert_equal('a:db', pk_plan([$status])['alerts']['k3']['key'] ?? null, 'a status-line wait plus an open ask and no prompt: the ask key');
 
     $closed = [pk_ask('db', 'Which?', [], 'done', PK_NOW - 300, PK_NOW - 200)];
-    $status = inbox_ui_row('k4', 'needs_you_status', ['since' => PK_NOW - 300, 'record' => ['asks' => ['value' => $closed, 'at' => PK_NOW - 200]]]);
+    $status = inbox_ui_row('k4', 'needs_decide', ['since' => PK_NOW - 300, 'record' => ['asks' => ['value' => $closed, 'at' => PK_NOW - 200]]]);
     $key = pk_plan([$status])['alerts']['k4']['key'] ?? '';
     assert_true(str_starts_with($key, 's:'), 'with only closed asks the status key is used (got ' . $key . ')');
-    $plain = inbox_ui_row('k5', 'needs_you_status', ['since' => PK_NOW - 300]);
+    $plain = inbox_ui_row('k5', 'needs_decide', ['since' => PK_NOW - 300]);
     assert_true(str_starts_with(pk_plan([$plain])['alerts']['k5']['key'] ?? '', 's:'), 'and with no asks at all');
 });
 

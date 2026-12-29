@@ -275,12 +275,12 @@ inbox_group('list: a dismissed ask no longer makes the session needs you', stati
     $name = 'claude-headless-1700000206';
     inbox_make_session($GLOBALS['root'], $name, $id, [['user', 'x'], ['assistant', 'y']]);
     ad_seed($id, [ad_ask('one', 'open', time() - 500), ad_ask('two', 'open', time() - 400)]);
-    assert_equal('needs_you', inbox_listed()[$name]['inbox']['bucket'] ?? null, 'precondition: two open asks make it needs_you');
+    assert_equal('needs_prompt', inbox_listed()[$name]['inbox']['bucket'] ?? null, 'precondition: two open asks make it needs_prompt');
     assert_equal(true, ad_dismiss($name, 'one')['ok'] ?? null, 'dismiss the first');
-    assert_equal('needs_you', inbox_listed()[$name]['inbox']['bucket'] ?? null, 'one open ask left: still needs_you');
+    assert_equal('needs_prompt', inbox_listed()[$name]['inbox']['bucket'] ?? null, 'one open ask left: still needs_prompt');
     assert_equal(true, ad_dismiss($name, 'two')['ok'] ?? null, 'dismiss the second');
     $row = inbox_listed()[$name] ?? [];
-    assert_true(($row['inbox']['bucket'] ?? 'needs_you') !== 'needs_you', 'with none open the bucket is no longer needs_you (' . json_encode($row['inbox']['bucket'] ?? null) . ')');
+    assert_true(($row['inbox']['bucket'] ?? 'needs_prompt') !== 'needs_prompt', 'with none open the bucket is no longer needs_prompt (' . json_encode($row['inbox']['bucket'] ?? null) . ')');
     $states = array_column((array)($row['record']['asks']['value'] ?? []), 'state', 'id');
     assert_equal(['one' => 'dismissed', 'two' => 'dismissed'], $states, 'and the list row carries both as dismissed');
 });

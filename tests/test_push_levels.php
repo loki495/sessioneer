@@ -140,8 +140,8 @@ inbox_group('start: a fresh alert table, no request yet, one subscription pointi
 inbox_group('first run: current waits and problems are stored as sent and nothing is pushed', static function (): void {
     putenv('PUSH_LEVEL_PROBLEM=now');
     $rows = [
-        inbox_ui_row('old-prompt', 'needs_you', ['since' => PL_T - 9000]),
-        inbox_ui_row('old-status', 'needs_you_status', ['since' => PL_T - 8000]),
+        inbox_ui_row('old-prompt', 'needs_prompt', ['since' => PL_T - 9000]),
+        inbox_ui_row('old-status', 'needs_decide', ['since' => PL_T - 8000]),
         inbox_ui_row('old-problem', 'problem', ['last_turn_error' => 'Crashed: out of memory']),
         inbox_ui_row('quiet', 'idle'),
     ];
@@ -159,7 +159,7 @@ inbox_group('first run: current waits and problems are stored as sent and nothin
 });
 
 inbox_group('needs-you rule while present: the grace, then one push', static function (): void {
-    $prompt = static fn (int $since): array => [inbox_ui_row('fresh', 'needs_you', ['since' => $since]), inbox_ui_row('old-prompt', 'needs_you', ['since' => PL_T - 9000])];
+    $prompt = static fn (int $since): array => [inbox_ui_row('fresh', 'needs_prompt', ['since' => $since]), inbox_ui_row('old-prompt', 'needs_prompt', ['since' => PL_T - 9000])];
     assert_equal([], pl_atick($prompt(PL_T + 20), PL_T + 20), 'a new prompt that has waited 0 s: not yet');
     assert_equal(0, pl_requests(), 'no request');
     assert_true(!isset(PushAlertStore::read()['fresh']), 'and no alert is stored for it');
@@ -174,10 +174,10 @@ inbox_group('needs-you rule while present: the grace, then one push', static fun
 inbox_group('needs-you rule while away: at once, and a status-line wait counts', static function (): void {
     AwayStore::set(null, 'out', [], PL_T + 500);
     $rows = [
-        inbox_ui_row('old-prompt', 'needs_you', ['since' => PL_T - 9000]),
-        inbox_ui_row('fresh', 'needs_you', ['since' => PL_T - 9000]),
-        inbox_ui_row('away-prompt', 'needs_you', ['since' => PL_T + 600]),
-        inbox_ui_row('away-status', 'needs_you_status', ['since' => PL_T + 600]),
+        inbox_ui_row('old-prompt', 'needs_prompt', ['since' => PL_T - 9000]),
+        inbox_ui_row('fresh', 'needs_prompt', ['since' => PL_T - 9000]),
+        inbox_ui_row('away-prompt', 'needs_prompt', ['since' => PL_T + 600]),
+        inbox_ui_row('away-status', 'needs_decide', ['since' => PL_T + 600]),
     ];
     $before = pl_requests();
     assert_equal(['away-prompt', 'away-status'], pl_atick($rows, PL_T + 600), 'away: a new prompt and a new status-line wait push at once; older alerts do not repeat');
@@ -185,7 +185,7 @@ inbox_group('needs-you rule while away: at once, and a status-line wait counts',
     assert_true(str_starts_with(PushAlertStore::read()['away-status']['key'] ?? '', 's:'), 'the status-line alert has an "s:" key');
     assert_equal([], pl_atick($rows, PL_T + 700), 'the next tick: nothing again');
     AwayStore::clear(PL_T + 800);
-    $rows[] = inbox_ui_row('after-back', 'needs_you', ['since' => PL_T + 900]);
+    $rows[] = inbox_ui_row('after-back', 'needs_prompt', ['since' => PL_T + 900]);
     assert_equal([], pl_atick($rows, PL_T + 900), 'after Back the grace applies again: a new prompt waits');
     assert_equal(['after-back'], pl_atick($rows, PL_T + 1020), 'and pushes after the grace');
 });
@@ -193,7 +193,7 @@ inbox_group('needs-you rule while away: at once, and a status-line wait counts',
 inbox_group('away counts while the record exists, whatever its return time says (Contract 11.4)', static function (): void {
     $t = PL_T + 1500;
     AwayStore::set($t - 100, null, [], $t - 600);
-    $rows = [inbox_ui_row('late-back', 'needs_you', ['since' => $t]), inbox_ui_row('old-prompt', 'needs_you', ['since' => PL_T - 9000])];
+    $rows = [inbox_ui_row('late-back', 'needs_prompt', ['since' => $t]), inbox_ui_row('old-prompt', 'needs_prompt', ['since' => PL_T - 9000])];
     $before = pl_requests();
     assert_equal(['late-back'], pl_atick($rows, $t), 'the return time passed 100 s ago, nobody pressed Back: a new wait still pushes at once, with no grace');
     assert_equal($before + 1, pl_requests(), 'with one request');
@@ -203,22 +203,22 @@ inbox_group('away counts while the record exists, whatever its return time says 
 
 inbox_group('the grace is configurable', static function (): void {
     putenv('PUSH_PRESENT_GRACE_SECONDS=600');
-    $row = [inbox_ui_row('slow', 'needs_you', ['since' => PL_T + 2000])];
+    $row = [inbox_ui_row('slow', 'needs_prompt', ['since' => PL_T + 2000])];
     assert_equal([], pl_atick($row, PL_T + 2000 + 599), 'a grace of 600: 599 s is too early');
     assert_equal(['slow'], pl_atick($row, PL_T + 2000 + 600), 'and 600 s pushes');
     putenv('PUSH_PRESENT_GRACE_SECONDS=0');
-    assert_equal(['instant'], pl_atick([inbox_ui_row('slow', 'needs_you', ['since' => PL_T + 2000]), inbox_ui_row('instant', 'needs_you', ['since' => PL_T + 3000])], PL_T + 3000), 'a grace of 0 pushes a brand-new prompt');
+    assert_equal(['instant'], pl_atick([inbox_ui_row('slow', 'needs_prompt', ['since' => PL_T + 2000]), inbox_ui_row('instant', 'needs_prompt', ['since' => PL_T + 3000])], PL_T + 3000), 'a grace of 0 pushes a brand-new prompt');
     putenv('PUSH_PRESENT_GRACE_SECONDS');
 });
 
 inbox_group('leaving needs_you clears the alert; the same prompt pushes again after a return', static function (): void {
-    $answered = [inbox_ui_row('fresh', 'idle'), inbox_ui_row('old-prompt', 'needs_you', ['since' => PL_T - 9000])];
+    $answered = [inbox_ui_row('fresh', 'idle'), inbox_ui_row('old-prompt', 'needs_prompt', ['since' => PL_T - 9000])];
     pl_atick($answered, PL_T + 5000);
     $alerts = PushAlertStore::read();
     assert_true(!isset($alerts['fresh']) && !isset($alerts['slow']) && !isset($alerts['instant']), 'sessions that left needs_you or the list lose their alerts');
     assert_true(isset($alerts['old-prompt']), 'the one that is still waiting keeps its alert');
     $before = pl_requests();
-    $back = [inbox_ui_row('fresh', 'needs_you', ['since' => PL_T - 500]), inbox_ui_row('old-prompt', 'needs_you', ['since' => PL_T - 9000])];
+    $back = [inbox_ui_row('fresh', 'needs_prompt', ['since' => PL_T - 500]), inbox_ui_row('old-prompt', 'needs_prompt', ['since' => PL_T - 9000])];
     assert_equal(['fresh'], pl_atick($back, PL_T + 5100), 'the same prompt (same request id) coming back after it was answered pushes again');
     assert_equal($before + 1, pl_requests(), 'with one request');
 });
@@ -244,7 +244,7 @@ inbox_group('finished level: digest by default, a push at now, never for a waiti
     assert_equal([], $r['notified'] ?? null, 'working only 10 s (below PUSH_MIN_WORKING_SECONDS_FOR_FINISH_NOTIFY) is not pushed');
     assert_equal([], pl_tick([$done('w-a'), $done('w-d')], $t + 330)['notified'] ?? null, 'nothing repeats');
     pl_tick([$done('w-a'), $done('w-d'), $run('w-c')], $t + 340);
-    $waiting = inbox_ui_row('w-c', 'needs_you_status', ['since' => $t + 400]);
+    $waiting = inbox_ui_row('w-c', 'needs_decide', ['since' => $t + 400]);
     $r = pl_tick([$done('w-a'), $done('w-d'), $waiting], $t + 400);
     assert_equal([], $r['notified'] ?? null, 'a session that stops working with a status-line wait on you is not a finished push');
     assert_equal([], pl_atick([$done('w-a'), $done('w-d'), $waiting], $t + 400), 'and the needs-you rule still waits out the grace');
@@ -259,7 +259,7 @@ inbox_group('the finish pass does not push needs-you alerts or problems, and the
     putenv('PUSH_LEVEL_NEEDS_YOU=now');
     pl_atick([inbox_ui_row('split-1', 'idle')], $t - 10);
     $before = pl_requests();
-    $r = pl_tick([inbox_ui_row('split-1', 'needs_you', ['since' => $t - 9000])], $t);
+    $r = pl_tick([inbox_ui_row('split-1', 'needs_prompt', ['since' => $t - 9000])], $t);
     assert_equal([], $r['notified'] ?? null, 'a long-waiting prompt handed to the finish pass only: no push from it');
     assert_equal($before, pl_requests(), 'no request');
     pl_tick([inbox_ui_row('split-2', 'running')], $t + 100);
@@ -336,7 +336,7 @@ inbox_group('needs_you level digest: stored as sent, nothing is pushed, and a la
     putenv('PUSH_LEVEL_NEEDS_YOU=digest');
     $t = PL_T + 40000;
     $before = pl_requests();
-    $rows = [inbox_ui_row('dg-1', 'needs_you', ['since' => $t - 9000]), inbox_ui_row('dg-2', 'needs_you_status', ['since' => $t - 9000])];
+    $rows = [inbox_ui_row('dg-1', 'needs_prompt', ['since' => $t - 9000]), inbox_ui_row('dg-2', 'needs_decide', ['since' => $t - 9000])];
     assert_equal(['dg-1', 'dg-2'], pl_atick($rows, $t, true), 'present: both waits are stored as sent');
     assert_equal(0, pl_last()['notified'] ?? null, 'with notified 0');
     AwayStore::set(null, null, [], $t);
@@ -346,7 +346,7 @@ inbox_group('needs_you level digest: stored as sent, nothing is pushed, and a la
     putenv('PUSH_LEVEL_NEEDS_YOU=banana');
     assert_equal([], pl_atick($rows, $t + 30), 'an unknown value is the default (now), and the waits already stored are not pushed late');
     assert_equal($before, pl_requests(), 'still no request');
-    $rows[] = inbox_ui_row('dg-3', 'needs_you', ['since' => $t + 40]);
+    $rows[] = inbox_ui_row('dg-3', 'needs_prompt', ['since' => $t + 40]);
     assert_equal(['dg-3'], pl_atick($rows, $t + 40 + 120), 'a new wait after the switch is pushed after the grace');
     putenv('PUSH_LEVEL_NEEDS_YOU');
 });
@@ -356,8 +356,8 @@ inbox_group('a failed send is retried on the next ticks and stored as sent after
     PushSubscriptionStore::remove_push_subscription($subscription['endpoint']);
     PushSubscriptionStore::add_push_subscription($failing);
     $t = PL_T + 60000;
-    $a = static fn (string $request = 'req-fs-a'): array => inbox_ui_row('fs-a', 'needs_you', ['since' => $t - 900, 'prompt_request_id' => $request]);
-    $b = inbox_ui_row('fs-b', 'needs_you', ['since' => $t - 900]);
+    $a = static fn (string $request = 'req-fs-a'): array => inbox_ui_row('fs-a', 'needs_prompt', ['since' => $t - 900, 'prompt_request_id' => $request]);
+    $b = inbox_ui_row('fs-b', 'needs_prompt', ['since' => $t - 900]);
     $before = pl_requests();
     pl_atick([$a()], $t, true);
     assert_equal($before + 1, pl_requests(), 'attempt 1 of fs-a: one request, answered 500 (not an expiry)');
@@ -377,15 +377,15 @@ inbox_group('a failed send is retried on the next ticks and stored as sent after
     $status = \HostAgent\Stores\GlobalStateStore::read(PushDeliveryService::push_check_status_key()) ?? [];
     assert_true(($status['failed'] ?? 0) >= 1, 'the delivery status of the last tick that sent shows the failure (the health box): ' . json_encode($status));
 
-    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 100 - 900, 'prompt_request_id' => 'req-fs-c1'])], $t + 100, true);
-    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 110 - 900, 'prompt_request_id' => 'req-fs-c1'])], $t + 110, true);
+    pl_atick([inbox_ui_row('fs-c', 'needs_prompt', ['since' => $t + 100 - 900, 'prompt_request_id' => 'req-fs-c1'])], $t + 100, true);
+    pl_atick([inbox_ui_row('fs-c', 'needs_prompt', ['since' => $t + 110 - 900, 'prompt_request_id' => 'req-fs-c1'])], $t + 110, true);
     $mid = pl_requests();
-    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 120 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 120, true);
+    pl_atick([inbox_ui_row('fs-c', 'needs_prompt', ['since' => $t + 120 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 120, true);
     assert_equal($mid + 1, pl_requests(), 'a new prompt of the same session is a new key: sent (attempt 1 of the new key) although the old key failed twice');
     assert_true(!isset(PushAlertStore::read()['fs-c']), 'and the two earlier failures do not count towards it: nothing is stored yet');
-    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 130 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 130, true);
+    pl_atick([inbox_ui_row('fs-c', 'needs_prompt', ['since' => $t + 130 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 130, true);
     assert_true(!isset(PushAlertStore::read()['fs-c']), 'attempt 2 of the new key: still not stored');
-    pl_atick([inbox_ui_row('fs-c', 'needs_you', ['since' => $t + 140 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 140, true);
+    pl_atick([inbox_ui_row('fs-c', 'needs_prompt', ['since' => $t + 140 - 900, 'prompt_request_id' => 'req-fs-c2'])], $t + 140, true);
     assert_equal('r:req-fs-c2', PushAlertStore::read()['fs-c']['key'] ?? null, 'attempt 3 of the new key stores it');
 
     PushSubscriptionStore::remove_push_subscription($failing['endpoint']);
@@ -398,24 +398,46 @@ inbox_group('one ok result stores the alert at once; an expired endpoint counts 
     $t = PL_T + 70000;
     PushSubscriptionStore::add_push_subscription($failing);
     $before = pl_requests();
-    pl_atick([inbox_ui_row('ok-1', 'needs_you', ['since' => $t - 900])], $t, true);
+    pl_atick([inbox_ui_row('ok-1', 'needs_prompt', ['since' => $t - 900])], $t, true);
     assert_equal($before + 2, pl_requests(), 'two subscriptions, two requests (one fails, one is accepted)');
     assert_equal('r:req-ok-1', PushAlertStore::read()['ok-1']['key'] ?? null, 'one accepted send is enough: stored on the first attempt');
     PushSubscriptionStore::remove_push_subscription($failing['endpoint']);
     PushSubscriptionStore::remove_push_subscription($subscription['endpoint']);
     PushSubscriptionStore::add_push_subscription($gone);
-    pl_atick([inbox_ui_row('ok-2', 'needs_you', ['since' => $t + 10 - 900])], $t + 10, true);
+    pl_atick([inbox_ui_row('ok-2', 'needs_prompt', ['since' => $t + 10 - 900])], $t + 10, true);
     assert_equal(1, pl_last()['pruned'] ?? null, 'the expired endpoint is pruned');
     assert_equal('r:req-ok-2', PushAlertStore::read()['ok-2']['key'] ?? null, 'an expired result is a handled one: stored on the first attempt');
     assert_equal([], PushSubscriptionStore::read_push_subscriptions(), 'and no subscription is left');
     PushSubscriptionStore::add_push_subscription($subscription);
 });
 
+inbox_group('needs buckets: run, review and decide push under the one needs_you level; a bucket change or a prompt pushes again; leaving all four clears', static function (): void {
+    $t = PL_T + 45000;
+    $wait = static fn (string $bucket, string $phrase, int $since): array => inbox_ui_row('nb-1', $bucket, ['since' => $since, 'record' => ['state' => ['value' => "Waiting on Andres {$phrase}: the migration", 'at' => $since]]]);
+    $before = pl_requests();
+    assert_equal(['nb-1'], pl_atick([$wait('needs_run', 'to run', $t - 900)], $t), 'a run wait past the grace is pushed');
+    assert_equal($before + 1, pl_requests(), 'with one request');
+    assert_equal([], pl_atick([$wait('needs_run', 'to run', $t - 900)], $t + 10), 'the same wait on the next tick is not pushed again');
+    assert_equal(['nb-1'], pl_atick([$wait('needs_review', 'to review', $t - 900)], $t + 20), 'the same wait moved from run to review pushes again');
+    $key = PushAlertStore::read()['nb-1']['key'] ?? null;
+    assert_equal(['nb-1'], pl_atick([inbox_ui_row('nb-1', 'needs_prompt', ['since' => $t + 25 - 900])], $t + 30), 'a wait that becomes a prompt pushes again');
+    assert_equal("r:req-nb-1", PushAlertStore::read()["nb-1"]["key"] ?? null, 'under the prompt key');
+    pl_atick([inbox_ui_row('nb-1', 'idle')], $t + 40, true);
+    assert_true(!isset(PushAlertStore::read()['nb-1']), 'a card that left all four needs buckets loses its alert');
+    putenv('PUSH_LEVEL_NEEDS_YOU=digest');
+    $quiet = pl_requests();
+    pl_atick([$wait('needs_decide', 'to decide', $t + 50 - 900)], $t + 60, true);
+    assert_equal($quiet, pl_requests(), 'at level digest a decide wait pushes nothing');
+    assert_true(isset(PushAlertStore::read()['nb-1']), 'but it is stored as sent');
+    putenv('PUSH_LEVEL_NEEDS_YOU');
+    pl_atick([inbox_ui_row('nb-1', 'idle')], $t + 70, true);
+});
+
 inbox_group('no subscriptions: the same bookkeeping, no request', static function () use ($subscription): void {
     PushSubscriptionStore::remove_push_subscription($subscription['endpoint']);
     $t = PL_T + 50000;
     $before = pl_requests();
-    $rows = [inbox_ui_row('ns-1', 'needs_you', ['since' => $t - 500])];
+    $rows = [inbox_ui_row('ns-1', 'needs_prompt', ['since' => $t - 500])];
     assert_equal(['ns-1'], pl_atick($rows, $t), 'the alert is stored and counted as notified');
     assert_equal('r:req-ns-1', PushAlertStore::read()['ns-1']['key'] ?? null, 'with its wait key');
     assert_equal($before, pl_requests(), 'with no request');

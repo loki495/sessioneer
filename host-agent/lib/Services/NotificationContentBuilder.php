@@ -315,13 +315,13 @@ class NotificationContentBuilder
      *
      * @param array{name?:mixed, title?:mixed, workdir?:mixed} $session
      */
-    public static function push_waiting_title(array $session): string
+    public static function push_waiting_title(array $session, ?string $kind = null): string
     {
-        return self::push_notification_title($session) . ' needs you';
+        return self::push_notification_title($session) . ' needs you' . ($kind === null ? '' : ' to ' . $kind);
     }
 
     /**
-     * The status line's own text after "Waiting on Andres:".
+     * The status line's own text after its "Waiting on Andres ...:" phrase.
      *
      * @param array{record?:mixed} $session
      */
@@ -329,7 +329,7 @@ class NotificationContentBuilder
     {
         $state = is_array($session['record']['state'] ?? null) ? $session['record']['state'] : [];
         $value = is_string($state['value'] ?? null) ? $state['value'] : '';
-        $text = trim(str_starts_with($value, StatusLine::WAITING_ANDRES) ? substr($value, strlen(StatusLine::WAITING_ANDRES)) : $value);
+        $text = StatusLine::wait_text($value) ?: trim($value);
 
         return $text === '' ? 'Waiting on you' : self::push_truncate($text);
     }

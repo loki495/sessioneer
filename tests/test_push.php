@@ -180,7 +180,7 @@ try {
     // needs-you rule (present for the grace, or away), not by a "new blocked prompt" transition in check_and_send_pushes(),
     // which keeps only the finish push. Rows are annotated `list` rows; `now` is injected; `notified` is a count.
     $tp = 1_900_000_000;
-    $asks = static fn (string $name, int $since, string $request = 'req-1'): array => inbox_ui_row($name, 'needs_you', ['since' => $since, 'prompt_request_id' => $request, 'blocked_reason' => 'Proceed?']);
+    $asks = static fn (string $name, int $since, string $request = 'req-1'): array => inbox_ui_row($name, 'needs_prompt', ['since' => $since, 'prompt_request_id' => $request, 'blocked_reason' => 'Proceed?']);
     $idle = static fn (string $name): array => inbox_ui_row($name, 'idle');
     $alerts = static fn (array $rows, int $now): array => push_alerts_pass($rows, $now);
 
@@ -450,7 +450,7 @@ try {
     putenv('PUSH_LEVEL_FINISHED=now');
     PushDeliveryService::check_and_send_pushes([inbox_ui_row('cc-mixed', 'running')], $t0);
     $mixedRows = [
-        inbox_ui_row('cc-mixed', 'needs_you', ['since' => $t0 + 90 - 200, 'blocked_reason' => 'A follow-up question']),
+        inbox_ui_row('cc-mixed', 'needs_prompt', ['since' => $t0 + 90 - 200, 'blocked_reason' => 'A follow-up question']),
         inbox_ui_row('cc-other', 'running'),
     ];
     $mixedFinish = PushDeliveryService::check_and_send_pushes($mixedRows, $t0 + 90);
@@ -542,7 +542,7 @@ try {
 
     PushSubscriptionStore::add_push_subscription($unreachableSubscription);
     PushSessionStateStore::clear_all();
-    $withRealSubscriber = push_alerts_pass([inbox_ui_row('cc-real-send', 'needs_you', ['since' => time() - 500, 'blocked_reason' => 'Proceed?'])]);
+    $withRealSubscriber = push_alerts_pass([inbox_ui_row('cc-real-send', 'needs_prompt', ['since' => time() - 500, 'blocked_reason' => 'Proceed?'])]);
     assert_equal(1, $withRealSubscriber['notified'] ?? null, 'check_and_send_alerts: still counts the wait as notified even though the actual send to the one subscriber failed');
 
     // --- PushDeliveryService::record_push_check_result()/PushHealthService::push_delivery_check(): the failed

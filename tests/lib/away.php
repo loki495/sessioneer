@@ -13,7 +13,7 @@ require_once __DIR__ . '/inbox.php';
 /** The digest group keys in Contract order. @return list<string> */
 function away_group_keys(): array
 {
-    return ['needs_you', 'done', 'running', 'problems', 'waiting'];
+    return ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'done', 'running', 'problems', 'waiting'];
 }
 
 /**
