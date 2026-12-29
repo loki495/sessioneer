@@ -382,6 +382,8 @@ group('the footer link and badge', static function () use ($get, $standard): voi
         assert_equal(1, count(attn_nodes($x, '//*[contains(@class, "sess-bar2")]//a[@data-attention-link][@href="/attention"]')), "{$label}: the link is in .sess-bar2");
         assert_equal(1, count(attn_nodes($x, '//*[@data-attention-link]')), "{$label}: and nowhere else");
         assert_equal(0, count(attn_nodes($x, '//footer[contains(@class, "ui-attn-footer")]')), "{$label}: no footer");
+        assert_equal(1, count(attn_nodes($x, '//*[contains(@class, "sess-bar2")]//a[@data-attention-link][@aria-label="Attention"][@title="Attention"]/svg[@aria-hidden="true"]')), "{$label}: the link is an icon with an Attention label and title");
+        assert_equal(0, count(attn_nodes($x, '//*[contains(@class, "sess-bar2")]//a[@data-attention-link]/span')), "{$label}: and carries no visible text");
         assert_equal(1, count(attn_nodes($x, '//*[contains(@class, "sess-bar2")]//b[@data-attention-badge][@hidden]')), "{$label}: a hidden badge beside the link");
         assert_true(str_contains($r['body'], 'ui-attention-badge.js'), "{$label}: the badge script is loaded");
         [$e] = $get($path . (str_contains($path, '?') ? '&' : '?') . 'embed=1');
