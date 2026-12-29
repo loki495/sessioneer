@@ -91,7 +91,7 @@ $bootstrap = json_encode([
   <footer class="sess-footer" id="sess-footer">
     <div class="sess-col">
       <div class="sess-bar2">
-        <?php if (!$embed): ?><?php $this->insert('ui/attention-link') ?><?php endif ?>
+        <?php if (!$embed): ?><?php $this->insert('ui/attention-link', ['icon' => true]) ?><?php endif ?>
         <button type="button" class="sess-navbtn" id="sess-prev" aria-label="Previous message">&#9650;</button>
         <button type="button" class="sess-navbtn" id="sess-next" aria-label="Next message">&#9660;</button>
         <button type="button" class="sess-navbtn" id="sess-bottom" aria-label="Jump to latest">&#10515;<i class="sess-newdot" id="sess-newdot" hidden></i></button>
