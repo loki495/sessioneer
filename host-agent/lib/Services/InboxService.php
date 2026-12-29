@@ -17,14 +17,14 @@ use HostAgent\Stores\SidecarStore;
  */
 final class InboxService
 {
-    private const INTERACTIVE_BUCKETS = ['needs_you', 'running', 'your_move', 'problem'];
+    private const INTERACTIVE_BUCKETS = ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'running', 'your_move', 'problem'];
     private const CHANGE_FIELDS = ['goal', 'state', 'now', 'decided', 'last_commit', 'last_test', 'asks'];
 
     /**
      * @param array<string, mixed> $row a `list` row
      * @param array<string, array{value: mixed, at: int}> $record
      * @param array{at: int, line: ?int}|null $seen
-     * @return array{bucket: string, since: ?int, blocks: int, project: array{key: string, label: string}, unread: bool, changes: list<string>}
+     * @return array{bucket: string, since: ?int, blocks: int, project: array{key: string, label: string}, unread: bool, changes: list<string>, waits: list<array{kind: string, text: string}>, other_kinds: list<string>}
      */
     public static function classify(array $row, array $record, ?array $seen, ?int $waitSince, int $blocks): array
     {
@@ -38,8 +38,25 @@ final class InboxService
 
         $asks = self::open_asks($record);
 
-        if ($pending || $asks !== [] || (!$working && StatusLine::is_waiting_on_andres($state))) {
-            $bucket = 'needs_you';
+        $items = is_array($record['waiting_items']['value'] ?? null) ? array_values(array_filter($record['waiting_items']['value'], 'is_string')) : [];
+        $waits = StatusLine::is_waiting_on_andres($state) ? StatusLine::waiting_kinds($items) : [];
+        $open = [];
+
+        if (StatusLine::is_waiting_on_andres($state)) {
+            $open[] = StatusLine::wait_kind($state);
+        }
+
+        foreach ($waits as $wait) {
+            $open[] = $wait['kind'];
+        }
+
+        $kinds = array_values(array_filter(['run', 'review', 'decide'], static fn (string $k): bool => in_array($k, $open, true)));
+        $statusWait = !$working && StatusLine::is_waiting_on_andres($state);
+        $otherKinds = [];
+
+        if ($pending || $asks !== [] || $statusWait) {
+            $bucket = ($pending || $asks !== []) ? 'needs_prompt' : 'needs_' . $kinds[0];
+            $otherKinds = array_values(array_filter($kinds, static fn (string $k): bool => 'needs_' . $k !== $bucket));
 
             if ($pending) {
                 $since = $waitSince ?? $activity;
@@ -65,6 +82,8 @@ final class InboxService
             'project' => self::project_of($row),
             'unread' => self::is_unread($row, $seen, $activity),
             'changes' => self::changes($record, $seen),
+            'waits' => $waits,
+            'other_kinds' => $otherKinds,
         ];
     }
 

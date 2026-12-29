@@ -60,7 +60,7 @@ echo "Shape\n";
 $out = InboxService::classify(ib_row(['blocked_reason' => 'Allow Bash?']), [], null, 8000, 2);
 $keys = array_keys($out);
 sort($keys);
-assert_equal(['blocks', 'bucket', 'changes', 'project', 'since', 'unread'], $keys, 'classify returns exactly bucket, since, blocks, project, unread, changes');
+assert_equal(['blocks', 'bucket', 'changes', 'other_kinds', 'project', 'since', 'unread', 'waits'], $keys, 'classify returns exactly bucket, since, blocks, project, unread, changes, waits, other_kinds');
 assert_equal(2, $out['blocks'], 'blocks is the count it was given');
 assert_equal(['key' => 'alpha', 'label' => 'alpha'], $out['project'], 'project is {key, label}');
 assert_equal(true, is_bool($out['unread']), 'unread is a boolean');
@@ -74,8 +74,8 @@ assert_equal(['key' => 'other', 'label' => 'other'], $bare['project'] ?? null, '
 assert_equal(false, $bare['unread'] ?? null, 'and is not unread');
 
 echo "Buckets: the Contract's examples\n";
-assert_equal('needs_you', ib_bucket(ib_row(['blocked_reason' => 'Allow Bash?', 'working' => false]), [], null, 8000), 'a pending prompt is needs_you');
-assert_equal('needs_you', ib_bucket(ib_row(), ib_state('Waiting on Andres: pick a name')), 'idle and "Waiting on Andres:" is needs_you');
+assert_equal('needs_prompt', ib_bucket(ib_row(['blocked_reason' => 'Allow Bash?', 'working' => false]), [], null, 8000), 'a pending prompt is needs_prompt');
+assert_equal('needs_decide', ib_bucket(ib_row(), ib_state('Waiting on Andres: pick a name')), 'idle and "Waiting on Andres:" is needs_decide (legacy phrase)');
 assert_equal('running', ib_bucket(ib_row(['working' => true]), ib_state('Waiting on Andres: x')), 'working with a status-line wait is running');
 assert_equal('problem', ib_bucket(ib_row(['last_turn_error' => 'Prompt not sent: held by a hook'])), 'a turn error is a problem');
 assert_equal('your_move', ib_bucket(ib_row(), ib_state('All planned work is done.', 9500)), '"All planned work is done." is your_move');
@@ -113,11 +113,11 @@ assert_equal('idle', ib_bucket(ib_row(), ib_state('Mostly done, I think')), 'a f
 assert_equal('idle', ib_bucket(ib_row(), ['goal' => ['value' => 'Waiting on Andres: x', 'at' => 9000]]), 'only the state field counts, not the goal');
 
 echo "Buckets: the order of the rules\n";
-assert_equal('needs_you', ib_bucket(ib_row(['blocked_reason' => 'Allow?', 'working' => true]), [], null, 8000), 'a pending prompt beats working');
-assert_equal('needs_you', ib_bucket(ib_row(['blocked_reason' => 'Allow?', 'last_turn_error' => 'x', 'quota_exhausted' => true]), [], null, 8000), 'a pending prompt beats a problem');
-assert_equal('needs_you', ib_bucket(ib_row(['last_turn_error' => 'x']), ib_state('Waiting on Andres: pick')), 'a status-line wait for Andres beats a problem');
-assert_equal('needs_you', ib_bucket(ib_row(['pending_wake' => ['count' => 1]]), ib_state('Waiting on Andres: pick')), 'a status-line wait for Andres beats a wake-up');
-assert_equal('needs_you', ib_bucket(ib_row(['waiting_on' => [['name' => 'w', 'state' => 'live', 'since' => 1]]]), ib_state('Waiting on Andres: pick')), 'and a live waiting_on entry');
+assert_equal('needs_prompt', ib_bucket(ib_row(['blocked_reason' => 'Allow?', 'working' => true]), [], null, 8000), 'a pending prompt beats working');
+assert_equal('needs_prompt', ib_bucket(ib_row(['blocked_reason' => 'Allow?', 'last_turn_error' => 'x', 'quota_exhausted' => true]), [], null, 8000), 'a pending prompt beats a problem');
+assert_equal('needs_decide', ib_bucket(ib_row(['last_turn_error' => 'x']), ib_state('Waiting on Andres: pick')), 'a legacy status-line wait beats a problem');
+assert_equal('needs_decide', ib_bucket(ib_row(['pending_wake' => ['count' => 1]]), ib_state('Waiting on Andres: pick')), 'a legacy status-line wait beats a wake-up');
+assert_equal('needs_decide', ib_bucket(ib_row(['waiting_on' => [['name' => 'w', 'state' => 'live', 'since' => 1]]]), ib_state('Waiting on Andres: pick')), 'and a live waiting_on entry');
 assert_equal('running', ib_bucket(ib_row(['working' => true, 'last_turn_error' => 'x'])), 'working beats a problem');
 assert_equal('running', ib_bucket(ib_row(['working' => true, 'quota_exhausted' => true])), 'working beats quota exhausted');
 assert_equal('running', ib_bucket(ib_row(['working' => true, 'pending_wake' => ['count' => 1]]), ib_state('All planned work is done.')), 'working beats waiting and ready-for-you');
@@ -128,6 +128,75 @@ assert_equal('waiting', ib_bucket(ib_row(['pending_wake' => ['count' => 1]]), ib
 assert_equal('waiting', ib_bucket(ib_row(['waiting_on' => [['name' => 'w', 'state' => 'live', 'since' => 1]]]), ib_state('Safe to archive this session.')), 'waiting beats ready-for-you (live waiting_on)');
 assert_equal('waiting', ib_bucket(ib_row(['flow' => ['state' => 'ROTATE'], 'pending_wake' => ['count' => 1]])), 'waiting beats a ROTATE decision');
 assert_equal('waiting', ib_bucket(ib_row(['flow' => ['state' => 'PARK']]), ib_state('All planned work is done.')), 'a PARK decision beats a "done" status line');
+
+echo "Needs split: each Waiting on Andres phrase has its bucket\n";
+assert_equal('needs_run', ib_bucket(ib_row(), ib_state('Waiting on Andres to run: the migration')), '"Waiting on Andres to run:" is needs_run');
+assert_equal('needs_review', ib_bucket(ib_row(), ib_state('Waiting on Andres to review: the diff')), '"Waiting on Andres to review:" is needs_review');
+assert_equal('needs_decide', ib_bucket(ib_row(), ib_state('Waiting on Andres to decide: which branch')), '"Waiting on Andres to decide:" is needs_decide');
+assert_equal('needs_decide', ib_bucket(ib_row(), ib_state('Waiting on Andres: which branch')), 'the legacy "Waiting on Andres:" is needs_decide');
+assert_equal('needs_prompt', ib_bucket(ib_row(['blocked_reason' => 'Allow?']), [], null, 8000), 'a pending prompt is needs_prompt');
+foreach (['Waiting on Andres to run:', 'Waiting on Andres to review:', 'Waiting on Andres to decide:'] as $phrase) {
+    assert_equal('idle', ib_bucket(ib_row(), ib_state($phrase)), "\"{$phrase}\" with no text after it is not a wait");
+    assert_equal('idle', ib_bucket(ib_row(), ib_state($phrase . '   ')), "\"{$phrase}\" followed only by spaces is not a wait");
+}
+assert_equal('idle', ib_bucket(ib_row(), ib_state('Waiting on Andres:')), 'the legacy phrase with no text is not a wait either');
+assert_equal('idle', ib_bucket(ib_row(), ib_state('Waiting on Andres to ponder: x')), 'an unknown kind is not a wait');
+
+echo "Needs split: precedence\n";
+$prompt = ib_row(['blocked_reason' => 'Allow?']);
+foreach (['run' => 'Waiting on Andres to run: x', 'review' => 'Waiting on Andres to review: x', 'decide' => 'Waiting on Andres to decide: x'] as $kind => $line) {
+    assert_equal('needs_prompt', ib_bucket($prompt, ib_state($line), null, 8000), "a pending prompt beats a {$kind} wait");
+    assert_equal('needs_prompt', ib_bucket(ib_row(['working' => true]), ib_state($line) + ['asks' => ['value' => [['id' => 'a', 'question' => 'Q?', 'options' => [], 'state' => 'open', 'asked_at' => 9050, 'updated_at' => 9050, 'closed_at' => null]], 'at' => 9100]]), "an open ask beats a {$kind} wait");
+    assert_equal('needs_' . $kind, ib_bucket(ib_row(['last_turn_error' => 'x', 'pending_wake' => ['count' => 1]]), ib_state($line)), "a {$kind} wait beats a problem and a wake-up");
+    assert_equal('running', ib_bucket(ib_row(['working' => true]), ib_state($line)), "a working session with a {$kind} status line is running");
+}
+$waits = static fn (array $over, string $text): array => InboxService::classify(ib_row($over), ib_state($text), null, 8000, 0);
+assert_equal('needs_run', $waits([], "Waiting on Andres to run: a")['bucket'], 'a lone run wait is needs_run');
+
+echo "Needs split: several waits on one card\n";
+$rec = static fn (string $status, array $items): array => ib_state($status) + ['waiting_items' => ['value' => $items, 'at' => 9000]];
+$out = InboxService::classify(ib_row(), $rec('Waiting on Andres to run: the migration', ['run: the migration', 'review: the diff', 'decide: which branch']), null, null, 0);
+assert_equal('needs_run', $out['bucket'], 'run, review and decide open: the card is needs_run');
+assert_equal([['kind' => 'run', 'text' => 'the migration'], ['kind' => 'review', 'text' => 'the diff'], ['kind' => 'decide', 'text' => 'which branch']], $out['waits'] ?? null, 'waits lists every open wait as {kind, text}, tag stripped');
+$out = InboxService::classify(ib_row(), $rec('Waiting on Andres to review: the diff', ['review: the diff', 'which branch']), null, null, 0);
+assert_equal('needs_review', $out['bucket'], 'review and an untagged line: needs_review');
+assert_equal([['kind' => 'review', 'text' => 'the diff'], ['kind' => 'decide', 'text' => 'which branch']], $out['waits'] ?? null, 'an untagged line is a decide wait');
+$out = InboxService::classify(ib_row(), $rec('Waiting on Andres to decide: x', ['x']), null, null, 0);
+assert_equal([['kind' => 'decide', 'text' => 'x']], $out['waits'] ?? null, 'only untagged lines: one decide wait');
+$out = InboxService::classify(ib_row(), $rec('Waiting on other work: CI', ['CI at noon']), null, null, 0);
+assert_equal([], $out['waits'] ?? null, 'a Waiting on other work status has no Andres waits');
+assert_equal([], InboxService::classify(ib_row(), [], null, null, 0)['waits'] ?? null, 'a card with nothing recorded has an empty waits list');
+
+echo "Needs split: a prompt answered returns the card to the highest remaining kind\n";
+$record = $rec('Waiting on Andres to review: the diff', ['review: the diff', 'decide: which branch']);
+assert_equal('needs_prompt', ib_bucket(ib_row(['blocked_reason' => 'Allow?']), $record, null, 8000), 'with the prompt pending: needs_prompt');
+assert_equal('needs_review', ib_bucket(ib_row(['blocked_reason' => null]), $record), 'prompt answered: needs_review (highest remaining)');
+$prompted = InboxService::classify(ib_row(['blocked_reason' => 'Allow?']), $record, null, 8000, 0);
+assert_equal([['kind' => 'review', 'text' => 'the diff'], ['kind' => 'decide', 'text' => 'which branch']], $prompted['waits'] ?? null, 'the prompt card still lists the open waits');
+assert_equal('needs_decide', ib_bucket(ib_row(), $rec('Waiting on Andres to decide: which branch', ['decide: which branch'])), 'only a decide left: needs_decide');
+
+echo "Needs split: highest kind among the phrase and every tagged line, and other_kinds\n";
+$kinds = static fn (array $over, string $status, array $items): array => InboxService::classify(ib_row($over), $rec($status, $items), null, 8000, 0);
+$out = $kinds([], 'Waiting on Andres to decide: x', ['run: the migration']);
+assert_equal('needs_run', $out['bucket'], 'a decide phrase with a run: line is needs_run');
+assert_equal(['decide'], $out['other_kinds'], 'other_kinds lists the kinds besides the bucket kind');
+$out = $kinds([], 'Waiting on Andres to decide: x', ['review: the diff', 'x']);
+assert_equal('needs_review', $out['bucket'], 'a decide phrase with a review: line is needs_review');
+assert_equal(['decide'], $out['other_kinds'], 'review bucket with an untagged (decide) line: other_kinds is decide');
+$out = $kinds([], 'Waiting on Andres to run: x', ['run: x', 'review: y', 'decide: z']);
+assert_equal(['review', 'decide'], $out['other_kinds'], 'other_kinds is ordered run, review, decide');
+$out = $kinds([], 'Waiting on Andres to review: x', ['decide: z', 'run: x']);
+assert_equal('needs_run', $out['bucket'], 'a review phrase with run: and decide: lines is needs_run');
+assert_equal(['review', 'decide'], $out['other_kinds'], 'the phrase kind counts as open: other_kinds is review, decide');
+$out = $kinds([], 'Waiting on Andres to run: x', ['run: x']);
+assert_equal([], $out['other_kinds'], 'one kind only: other_kinds is empty');
+assert_equal([], InboxService::classify(ib_row(), [], null, null, 0)['other_kinds'] ?? null, 'nothing recorded: other_kinds is empty');
+$out = $kinds(['blocked_reason' => 'Allow?'], 'Waiting on Andres to run: x', ['run: x', 'decide: z']);
+assert_equal('needs_prompt', $out['bucket'], 'a prompt still wins over run and decide lines');
+assert_equal(['run', 'decide'], $out['other_kinds'], 'with a prompt, other_kinds lists every open wait kind');
+assert_equal([['kind' => 'run', 'text' => 'x'], ['kind' => 'decide', 'text' => 'z']], $out['waits'], 'and waits stays filled');
+$out = $kinds(['blocked_reason' => 'Allow?'], 'Safe to archive this session.', []);
+assert_equal([], $out['other_kinds'], 'a prompt with no waits: other_kinds is empty');
 
 echo "Since\n";
 assert_equal(8000, InboxService::classify(ib_row(['blocked_reason' => 'Allow?']), [], null, 8000, 0)['since'], 'a pending prompt is timed by the observed wait time');
@@ -205,10 +274,10 @@ assert_equal([], $changes(['zzz' => ['value' => 1, 'at' => 99999]], ['at' => 100
 echo "Open asks (Codex ask markers)\n";
 $ask = static fn (string $id, string $state, int $asked, ?int $closed = null): array => ['id' => $id, 'question' => "Question {$id}?", 'options' => [], 'state' => $state, 'asked_at' => $asked, 'updated_at' => $closed ?? $asked, 'closed_at' => $closed];
 $asks = static fn (array $entries, int $at = 9100): array => ['asks' => ['value' => $entries, 'at' => $at]];
-assert_equal('needs_you', ib_bucket(ib_row(['working' => true]), $asks([$ask('a', 'open', 9050)])), 'a working session with an open ask and no prompt is needs_you');
-assert_equal('needs_you', ib_bucket(ib_row(), $asks([$ask('a', 'open', 9050)])), 'an idle session with an open ask is needs_you');
-assert_equal('needs_you', ib_bucket(ib_row(['working' => true, 'pending_wake' => ['count' => 1]]), $asks([$ask('a', 'open', 9050)])), 'an open ask beats a pending wake-up too');
-assert_equal('needs_you', ib_bucket(ib_row(), $asks([$ask('old', 'done', 8000, 8500), $ask('a', 'open', 9050)])), 'one open ask among closed ones is enough');
+assert_equal('needs_prompt', ib_bucket(ib_row(['working' => true]), $asks([$ask('a', 'open', 9050)])), 'a working session with an open ask and no prompt is needs_prompt');
+assert_equal('needs_prompt', ib_bucket(ib_row(), $asks([$ask('a', 'open', 9050)])), 'an idle session with an open ask is needs_prompt');
+assert_equal('needs_prompt', ib_bucket(ib_row(['working' => true, 'pending_wake' => ['count' => 1]]), $asks([$ask('a', 'open', 9050)])), 'an open ask beats a pending wake-up too');
+assert_equal('needs_prompt', ib_bucket(ib_row(), $asks([$ask('old', 'done', 8000, 8500), $ask('a', 'open', 9050)])), 'one open ask among closed ones is enough');
 assert_equal('running', ib_bucket(ib_row(['working' => true]), $asks([$ask('a', 'done', 9000, 9050)])), 'a done ask does not change a running session');
 assert_equal('running', ib_bucket(ib_row(['working' => true]), $asks([$ask('a', 'dismissed', 9000, 9050)])), 'nor a dismissed one');
 assert_equal('idle', ib_bucket(ib_row(), $asks([$ask('a', 'done', 9000, 9050), $ask('b', 'dismissed', 9010, 9060)])), 'only closed asks leave an idle session idle');
@@ -217,7 +286,7 @@ assert_equal('idle', ib_bucket(ib_row(), $asks([])), 'an empty asks list is noth
 assert_equal('idle', ib_bucket(ib_row(), ['asks' => ['value' => null, 'at' => 9100]]), 'a null asks value is nothing');
 assert_equal('idle', ib_bucket(ib_row(), ['asks' => ['value' => 'garbage', 'at' => 9100]]), 'a malformed asks value is nothing and does not throw');
 assert_equal('idle', ib_bucket(ib_row(), $asks([['id' => 'a']])), 'an entry with no state is not open');
-assert_equal('needs_you', ib_bucket(ib_row(['blocked_reason' => 'Allow?']), $asks([$ask('a', 'open', 9050)]), null, 8000), 'a pending prompt is still needs_you with an ask beside it');
+assert_equal('needs_prompt', ib_bucket(ib_row(['blocked_reason' => 'Allow?']), $asks([$ask('a', 'open', 9050)]), null, 8000), 'a pending prompt is still needs_prompt with an ask beside it');
 
 $sinceOf = static fn (array $row, array $record, ?int $wait = null): mixed => InboxService::classify($row, $record, null, $wait, 0)['since'] ?? 'missing';
 assert_equal(9050, $sinceOf(ib_row(['working' => true]), $asks([$ask('a', 'open', 9050)])), 'since is the open ask\'s asked_at, not the activity');
@@ -236,7 +305,7 @@ assert_equal(['goal', 'state', 'now', 'decided', 'last_commit', 'last_test'], ar
 
 echo "Open asks: the card names the change\n";
 $card = new ReflectionMethod(\App\Views\UiView::class, 'inbox_card');
-$cardOf = static fn (array $changes): array => (array)$card->invoke(null, ['activity' => 9800, 'record' => [], 'inbox' => ['bucket' => 'needs_you', 'since' => 9000, 'project' => ['key' => 'alpha', 'label' => 'alpha'], 'changes' => $changes, 'blocks' => 0, 'unread' => false]], null);
+$cardOf = static fn (array $changes): array => (array)$card->invoke(null, ['activity' => 9800, 'record' => [], 'inbox' => ['bucket' => 'needs_prompt', 'since' => 9000, 'project' => ['key' => 'alpha', 'label' => 'alpha'], 'changes' => $changes, 'blocks' => 0, 'unread' => false]], null);
 assert_equal(['open questions'], array_map('strtolower', (array)($cardOf(['asks'])['changes'] ?? null)), 'UiView maps the asks change field to "Open questions"');
 assert_equal(['goal'], $cardOf(['goal'])['changes'] ?? null, 'the other mappings are unchanged');
 $js = (string)file_get_contents(dirname(__DIR__) . '/public/js/ui-inbox.js');

@@ -7,7 +7,17 @@ namespace HostAgent\Services;
 /** The closing status lines agents end a reply with; one list for the state record, parent notices and the Inbox. */
 final class StatusLine
 {
+    public const WAITING_RUN = 'Waiting on Andres to run:';
+    public const WAITING_REVIEW = 'Waiting on Andres to review:';
+    public const WAITING_DECIDE = 'Waiting on Andres to decide:';
+    /** Legacy phrase, read as decide; removed at plan step 3141. */
     public const WAITING_ANDRES = 'Waiting on Andres:';
+    /** Phrase to kind, in priority order. */
+    private const KIND_PHRASES = [
+        'run' => self::WAITING_RUN,
+        'review' => self::WAITING_REVIEW,
+        'decide' => self::WAITING_DECIDE,
+    ];
     public const WAITING_OTHER = 'Waiting on other work:';
     /** Whole lines. */
     public const READY_EXACT = ['All planned work is done.', 'Safe to archive this session.'];
@@ -17,7 +27,7 @@ final class StatusLine
     /** A pattern that finds any status line inside a line of text. */
     public static function pattern(): string
     {
-        $parts = array_merge(self::READY_EXACT, self::READY_PREFIXES, [self::WAITING_ANDRES, self::WAITING_OTHER]);
+        $parts = array_merge(self::READY_EXACT, self::READY_PREFIXES, [...self::KIND_PHRASES, self::WAITING_ANDRES, self::WAITING_OTHER]);
 
         return '/^(?:' . implode('|', array_map(static fn (string $s): string => preg_quote($s, '/'), $parts)) . ')/';
     }
@@ -85,7 +95,7 @@ final class StatusLine
             return true;
         }
 
-        foreach ([...self::READY_PREFIXES, self::WAITING_ANDRES, self::WAITING_OTHER] as $prefix) {
+        foreach ([...self::READY_PREFIXES, ...self::KIND_PHRASES, self::WAITING_ANDRES, self::WAITING_OTHER] as $prefix) {
             if (str_starts_with($line, $prefix) && trim(substr($line, strlen($prefix))) !== '') {
                 return true;
             }
@@ -96,7 +106,45 @@ final class StatusLine
 
     public static function is_waiting_on_andres(string $state): bool
     {
-        return str_starts_with($state, self::WAITING_ANDRES);
+        return self::wait_kind($state) !== null;
+    }
+
+    /** @return 'run'|'review'|'decide'|null the kind a Waiting on Andres status asks for */
+    public static function wait_kind(string $state): ?string
+    {
+        foreach (self::KIND_PHRASES as $kind => $phrase) {
+            if (self::has_text_after($state, $phrase)) {
+                return $kind;
+            }
+        }
+
+        return self::has_text_after($state, self::WAITING_ANDRES) ? 'decide' : null;
+    }
+
+    /**
+     * @param list<string> $lines raw "## Waiting on" lines; an untagged one is a decide wait
+     * @return list<array{kind: string, text: string}>
+     */
+    public static function waiting_kinds(array $lines): array
+    {
+        $out = [];
+
+        foreach ($lines as $line) {
+            $line = trim($line);
+
+            if (preg_match('/^(run|review|decide):\s*(.*)$/i', $line, $m) === 1) {
+                $out[] = ['kind' => strtolower($m[1]), 'text' => trim($m[2])];
+            } elseif ($line !== '') {
+                $out[] = ['kind' => 'decide', 'text' => $line];
+            }
+        }
+
+        return $out;
+    }
+
+    private static function has_text_after(string $state, string $phrase): bool
+    {
+        return str_starts_with($state, $phrase) && trim(substr($state, strlen($phrase))) !== '';
     }
 
     public static function is_waiting_on_other(string $state): bool
