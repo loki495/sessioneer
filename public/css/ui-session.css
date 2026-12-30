@@ -70,7 +70,7 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .sess-sub { max-width: 100%; display: flex; gap: 8px; align-items: center; font-size: 0.74rem; color: var(--text-muted); overflow: hidden; white-space: nowrap; }
 .sess-sub .ui-dot { margin: 0; width: 8px; height: 8px; }
 .sess-sub .ui-chip { padding: 0 7px; font-size: 0.68rem; }
-.sess-sub .sess-project { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; }
+.sess-sub .sess-project { flex: none; max-width: 10em; overflow: hidden; text-overflow: ellipsis; }
 
 .sess-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 12px 12px 18px; scroll-behavior: auto; }
 .sess-list { display: flex; flex-direction: column; gap: 10px; }
