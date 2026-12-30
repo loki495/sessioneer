@@ -472,7 +472,7 @@ and `PostToolUse` hooks read the markers from the thread's rollout file into the
 record's `asks` field ([session record](cli.md#session-record)). The headless bridge
 also reads asks after completed items and turns, so recording does not depend on
 hook delivery. At turn completion it records the final assistant message too. While
-an ask is open the session is in the Inbox **Needs you** bucket even when it is working, the
+an ask is open the session is in the Inbox **Blocked on a prompt** section even when it is working, the
 session facts list it under "Open questions", `sessioneer --show` prints it, and
 Web Push sends one "asks" push per ask id (the title is the session title plus
 "asks", the body the newest question with its options and "(+N more)"). Agents emit
@@ -483,7 +483,7 @@ option, a free-text **Reply** and **Dismiss** (see [ui.md](ui.md)). An option se
 `Answer to ask <id>: <option>` to the session and leaves the ask open until the agent
 writes `[ask-done <id>]`; **Dismiss** runs the host action `ask_dismiss`, which marks
 one open ask `dismissed` (a dismissed ask is not reopened by replaying older markers
-and no longer makes the session **Needs you**).
+and no longer puts the session there).
 
 Implementation entry points:
 
@@ -552,13 +552,14 @@ deliberately narrow.
   beside it, Search, Archived and Status open over that pane, and `n` jumps to the next session waiting on a
   prompt. Details in `docs/ui.md`, "Wide layout".
 - Dashboard Inbox: the Sessions tab opens on an Inbox that sorts every session by what you have to do with
-  it (Needs you, Ready for you, Running, Waiting, Idle, Out of quota, Problems), with Projects (one color-coded lane per
+  it (Running, Out of quota, Problems, Blocked on a prompt, Waiting on you to run something, Waiting for your
+  review, Waiting on your decision or input, Waiting, Ready for you, Idle), with Projects (one color-coded lane per
   project) and List views one tap away and a project focus that narrows all three. Cards show the recorded
   goal, now line, task, last commit and last test, how long a prompt has waited, how many sessions it blocks,
   and what changed since you last looked. Read state is stored on the server and shared by your devices;
   **Mark read** and **Mark all read** clear it. A banner warns when more than three interactive sessions are
-  active. **Answer round** walks through every waiting session in turn, answering prompts (options, folder trust
-  and multi-question forms included) and status-line waits in place. **More context** shows the recorded facts at once, an on-demand model summary labelled as a
+  active. **Answer round** walks through every session blocked on a prompt in turn, answering options, folder trust,
+  multi-question forms and open Codex asks in place. **More context** shows the recorded facts at once, an on-demand model summary labelled as a
   summary, and, for a safe status-line wait, one message asking the session to explain itself. No model runs
   without a tap. Details in `docs/ui.md`; settings (`INBOX_*`, `TASK_URL_TEMPLATE`) in
   `host-agent/.env.example`.
@@ -643,7 +644,7 @@ deliberately narrow.
   sidebar.
 - Web Push has two levels per kind, `now` (a push) and `digest` (no push; the digest shows it), set with
   `PUSH_LEVEL_NEEDS_YOU` (default `now`), `PUSH_LEVEL_FINISHED` and `PUSH_LEVEL_PROBLEM` (both default `digest`).
-  A session that needs you (a pending prompt or a "Waiting on Andres:" status line) pushes once per wait: at once
+  A session that needs you (a pending prompt or a `Waiting on Andres to run:`, `to review:` or `to decide:` status line) pushes once per wait: at once
   while you are away, and after `PUSH_PRESENT_GRACE_SECONDS` (default 120) unanswered while you are present. A
   prompt push carries Approve and Deny actions where the prompt has them. A session that stopped on an error or an
   exhausted quota pushes once per error. A long-enough working-to-idle transition pushes when finished is `now`. For
@@ -656,7 +657,7 @@ deliberately narrow.
   [webhook.md](webhook.md).
 - Away and digest: `sessioneer --away`, `--back` and `--digest` (docs/cli.md, "Away and digest"), the dashboard
   **Away** button, away banner and digest sheet (docs/ui.md), and the `/away` and `/back` slash commands. Away
-  changes notifications and the digest only. The digest groups what waits on you, what finished, what still runs,
+  changes notifications and the digest only. The digest groups what waits on you (by kind), what finished, what still runs,
   what failed or ended and what waits on other work, since the away began, with no model call. **Answer round**
   from the digest answers every waiting prompt in place.
 - The health panel is split into Global, Claude Code, OpenCode, and Codex

@@ -148,11 +148,11 @@ class UiView extends View
     }
 
     /** Bucket names that count as interactive (Contract 4): sessions Andres has to keep in mind. */
-    private const INTERACTIVE_BUCKETS = ['needs_you', 'running', 'your_move', 'problem'];
+    private const INTERACTIVE_BUCKETS = ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'running', 'your_move', 'problem'];
 
     /**
-     * `blocked`, `working` and `idle` keep their old status meaning (the List view's filters); `needs_you` and
-     * `interactive` come from the host's inbox classification, so a host that does not annotate rows keeps the
+     * `blocked`, `working` and `idle` keep their old status meaning (the List view's filters); `needs_you` (all four
+     * needs_* buckets) and `interactive` come from the host's inbox classification, so a host that does not annotate rows keeps the
      * old four keys.
      *
      * @param array<int, array<string, mixed>> $sessions
@@ -167,7 +167,7 @@ class UiView extends View
             $counts[$status]++;
             $bucket = self::bucket_of($s);
 
-            if ($bucket === 'needs_you') {
+            if (self::is_needs_bucket($bucket)) {
                 $counts['needs_you']++;
             }
 
@@ -193,7 +193,7 @@ class UiView extends View
         $bucket = $s['inbox']['bucket'] ?? null;
 
         return is_string($bucket) && $bucket !== '' ? $bucket : match (self::status_of($s)) {
-            'blocked' => 'needs_you',
+            'blocked' => 'needs_prompt',
             'working' => 'running',
             default => 'idle',
         };
@@ -748,9 +748,39 @@ class UiView extends View
             'commitSha' => $commit !== null && is_string($commit['sha'] ?? null) ? substr($commit['sha'], 0, 7) : null,
             'commitSubject' => $commit !== null && is_string($commit['subject'] ?? null) ? $commit['subject'] : '',
             'testOk' => $test !== null ? !empty($test['ok']) : null,
-            'waiting' => $bucket === 'needs_you' && $since !== null ? self::duration(time() - $since) : null,
+            'needsYou' => self::is_needs_bucket($bucket),
+            'otherKinds' => self::other_kind_chips($inbox),
+            'waiting' => self::is_needs_bucket($bucket) && $since !== null ? self::duration(time() - $since) : null,
             'blocks' => (int)($inbox['blocks'] ?? 0),
         ];
+    }
+
+    private static function is_needs_bucket(string $bucket): bool
+    {
+        return in_array($bucket, ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide'], true);
+    }
+
+    /**
+     * "Run (2)" for each kind of wait still open besides the one the card is grouped under. A kind known only
+     * from the Status line has no item of its own and counts as one.
+     *
+     * @param array<string, mixed> $inbox
+     * @return list<string>
+     */
+    private static function other_kind_chips(array $inbox): array
+    {
+        $waits = is_array($inbox['waits'] ?? null) ? $inbox['waits'] : [];
+        $others = is_array($inbox['other_kinds'] ?? null) ? $inbox['other_kinds'] : [];
+        $chips = [];
+
+        foreach (['run' => 'Run', 'review' => 'Review', 'decide' => 'Decide'] as $kind => $label) {
+            if (in_array($kind, $others, true)) {
+                $count = count(array_filter($waits, static fn (mixed $wait): bool => is_array($wait) && ($wait['kind'] ?? null) === $kind));
+                $chips[] = $label . ' (' . max(1, $count) . ')';
+            }
+        }
+
+        return $chips;
     }
 
     /** "5 min", "2 h", "3 d": coarse on purpose, the card is polled and re-rendered anyway. */

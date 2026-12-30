@@ -85,7 +85,7 @@ $currentAway = static function () use ($awayPath, $awayRecord, $state): ?array {
 
     return is_array($state['list_extra']['inbox_config']['away'] ?? null) ? $state['list_extra']['inbox_config']['away'] : null;
 };
-$emptyDigest = ['since' => time() - 86400, 'now' => time(), 'away' => null, 'groups' => ['needs_you' => [], 'done' => [], 'running' => [], 'problems' => [], 'waiting' => []], 'idle_count' => 0];
+$emptyDigest = ['since' => time() - 86400, 'now' => time(), 'away' => null, 'groups' => ['needs_prompt' => [], 'needs_run' => [], 'needs_review' => [], 'needs_decide' => [], 'done' => [], 'running' => [], 'problems' => [], 'waiting' => []], 'idle_count' => 0];
 
 $dismissedPath = ($statePath ?: '/tmp/inbox-agent') . '.dismissed';
 $dismissed = is_file($dismissedPath) ? (json_decode((string)file_get_contents($dismissedPath), true) ?: []) : [];

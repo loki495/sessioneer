@@ -329,7 +329,7 @@ Docker-spawned, makes that impossible by construction — not by convention.
    (a crash is logged at once and rethrown after the last pass in debug): the finished pass
    (`PushDeliveryService::check_and_send_pushes()`), the alert pass (`check_and_send_alerts()`, with
    `PushAlertService::plan()`), then the quota pass, so an alert delivery failure has the last word on the delivery
-   status. The alert pass pushes a `needs_you` row (a prompt or a "Waiting on Andres:" status line) once per wait,
+   status. The alert pass pushes a row in any `needs_*` bucket (a prompt, or a wait for Andres to run, review or decide) once per wait,
    and a `problem` row once per error. Levels are `now` (push) or `digest` (the digest shows it): needs you defaults
    to `now`, finished and problem to `digest`, set by `PUSH_LEVEL_NEEDS_YOU`, `PUSH_LEVEL_FINISHED` and
    `PUSH_LEVEL_PROBLEM` in the host agent environment and read on every tick. A wait pushes at once while `AwayStore`

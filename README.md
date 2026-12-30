@@ -487,7 +487,7 @@ menu → Add to Home Screen).
 
 ## Web Push notifications
 
-Lets a session that needs you (a pending prompt or a "Waiting on Andres:"
+Lets a session that needs you (a pending prompt or a "Waiting on Andres to run/review/decide:"
 status line) or stopped on an error reach your phone without the tab open and
 polling. While you are away (`sessioneer --away`) a wait pushes at once; otherwise
 after two minutes unanswered. `PUSH_LEVEL_*` in `host-agent/.env.example` chooses

@@ -44,8 +44,8 @@ const UAB_ROUND = '#ui-round-dialog';
 function uab_rows(int $now): array
 {
     return [
-        inbox_ui_row('q-old', 'needs_you', ['since' => $now - 9000, 'activity' => $now - 9000, 'project' => 'shop', 'title' => 'Importer fix']),
-        inbox_ui_row('q-new', 'needs_you', ['since' => $now - 100, 'activity' => $now - 100, 'project' => 'shop', 'title' => 'Second prompt']),
+        inbox_ui_row('q-old', 'needs_prompt', ['since' => $now - 9000, 'activity' => $now - 9000, 'project' => 'shop', 'title' => 'Importer fix']),
+        inbox_ui_row('q-new', 'needs_prompt', ['since' => $now - 100, 'activity' => $now - 100, 'project' => 'shop', 'title' => 'Second prompt']),
         inbox_ui_row('d-1', 'your_move', ['activity' => $now - 600, 'project' => 'sessioneer', 'title' => 'Docs refresh']),
         inbox_ui_row('r-1', 'running', ['activity' => $now - 20, 'title' => 'Big refactor']),
         inbox_ui_row('w-1', 'waiting', ['title' => 'Waiter']),
@@ -59,10 +59,13 @@ function uab_digest(int $now, ?array $away = null): array
     $shop = ['key' => 'shop', 'label' => 'shop'];
 
     return away_digest([
-        'needs_you' => [
+        'needs_prompt' => [
             away_item('q-old', ['headline' => 'Importer fix', 'project' => $shop, 'waiting_since' => $now - 9000, 'question' => 'Which column holds the SKU?', 'options' => ['sku', 'code'], 'url' => '/session?agent_session_id=conv-q-old']),
             away_item('q-new', ['headline' => 'Second prompt', 'project' => $shop, 'waiting_since' => $now - 100, 'question' => 'Do you want to proceed?', 'options' => ['Yes', 'No'], 'url' => '/session?agent_session_id=conv-q-new']),
         ],
+        'needs_run' => [away_item('run-1', ['headline' => 'Deploy waiter', 'waiting_since' => $now - 50, 'question' => 'run the deploy'])],
+        'needs_review' => [away_item('rev-1', ['headline' => 'Branch to read'])],
+        'needs_decide' => [away_item('dec-1', ['headline' => 'Name to pick'])],
         'done' => [away_item('d-1', ['headline' => 'Docs refresh', 'project' => ['key' => 'sessioneer', 'label' => 'sessioneer'], 'state' => ['value' => 'All planned work is done.', 'at' => $now - 600],
             'last_commit' => ['sha' => 'abc1234ffffffffffffffffffffffffffffffffff', 'subject' => 'Fix the index', 'at' => $now - 700], 'last_test' => ['command' => 'bash tests/run.sh', 'ok' => true, 'at' => $now - 650], 'url' => '/session?agent_session_id=conv-d-1'])],
         'running' => [away_item('r-1', ['headline' => 'Big refactor', 'now' => 'rewriting the parser', 'url' => '/session?agent_session_id=conv-r-1'])],
@@ -315,7 +318,7 @@ try {
         assert_true(ibb_wait($page, "window.__ib.dialogOpen('" . UAB_DIGEST . "')", 6.0), '#ui-digest-dialog opens');
         assert_equal(0, count(inbox_requests($log, 'digest')), 'with the digest Back returned, no extra digest call');
         $sheet = uab_sheet($page) ?? [];
-        assert_equal(6, $sheet['items'] ?? null, 'it shows the six items of the returned digest');
+        assert_equal(9, $sheet['items'] ?? null, 'it shows the nine items of the returned digest');
         assert_true(ibb_wait($page, "!document.querySelector('#ui-away-banner') || !window.__ib.shown(document.querySelector('#ui-away-banner'))", 8.0), 'the banner is gone');
         $label = (string)ibb($page, "window.__ib.norm((Array.prototype.slice.call(document.querySelectorAll('[data-act=\"away-open\"]')).filter(window.__ib.shown)[0] || document.body).textContent)");
         assert_true(stripos($label, 'update') === false, 'and the button reads Away again (not Update away)');
@@ -357,15 +360,15 @@ try {
         assert_true(ibb_wait($page, "window.__ib.dialogOpen('" . UAB_DIGEST . "')", 6.0), '#ui-digest-dialog opens');
         $sheet = uab_sheet($page) ?? [];
         $keys = array_map(static fn (array $g): string => (string)$g['key'], $sheet['groups'] ?? []);
-        assert_equal(['needs_you', 'done', 'running', 'problems', 'waiting'], $keys, 'the groups are in Contract order');
-        assert_equal([2, 1, 1, 1, 1], array_map(static fn (array $g): mixed => $g['count'], $sheet['groups'] ?? []), 'each has its data-count');
-        assert_equal([2, 1, 1, 1, 1], array_map(static fn (array $g): int => count($g['items']), $sheet['groups'] ?? []), 'and as many [data-digest-item] as its count');
+        assert_equal(away_group_keys(), $keys, 'the groups are in Contract order');
+        assert_equal([2, 1, 1, 1, 1, 1, 1, 1], array_map(static fn (array $g): mixed => $g['count'], $sheet['groups'] ?? []), 'each has its data-count');
+        assert_equal([2, 1, 1, 1, 1, 1, 1, 1], array_map(static fn (array $g): int => count($g['items']), $sheet['groups'] ?? []), 'and as many [data-digest-item] as its count');
         $text = (string)($sheet['text'] ?? '');
-        assert_true(strpos($text, 'was fixing the importer') !== false && strpos($text, 'was fixing the importer') < strpos($text, 'Waiting on you'), 'the note comes before the first group');
+        assert_true(strpos($text, 'was fixing the importer') !== false && strpos($text, 'was fixing the importer') < strpos($text, 'Blocked on a prompt'), 'the note comes before the first group');
 
-        foreach (['Waiting on you', 'Done', 'Still running', 'Failed or ended', 'Waiting on other work'] as $i => $label) {
+        foreach (['Blocked on a prompt', 'Waiting on you to run something', 'Waiting for your review', 'Waiting on your decision or input', 'Done', 'Still running', 'Failed or ended', 'Waiting on other work'] as $i => $label) {
             assert_contains($label, (string)($sheet['groups'][$i]['text'] ?? ''), "group " . ($i + 1) . " is labelled \"{$label}\"");
-            assert_contains('(' . [2, 1, 1, 1, 1][$i] . ')', (string)($sheet['groups'][$i]['text'] ?? ''), "group " . ($i + 1) . ' shows its count');
+            assert_contains('(' . [2, 1, 1, 1, 1, 1, 1, 1][$i] . ')', (string)($sheet['groups'][$i]['text'] ?? ''), "group " . ($i + 1) . ' shows its count');
         }
 
         $first = $sheet['groups'][0]['items'][0] ?? [];
@@ -376,7 +379,7 @@ try {
 
         assert_true(preg_match('/2\s*h|2 hours/i', (string)($first['text'] ?? '')) === 1, 'and how long it has waited (2 h 30 m, about 9000 s)');
         assert_equal('/session?agent_session_id=conv-q-new', $sheet['groups'][0]['items'][1]['href'] ?? null, 'the newer one second');
-        $done = $sheet['groups'][1]['items'][0] ?? [];
+        $done = $sheet['groups'][4]['items'][0] ?? [];
 
         foreach (['Docs refresh', 'sessioneer', 'All planned work is done.', 'abc1234'] as $needle) {
             assert_contains($needle, (string)($done['text'] ?? ''), "a done item shows \"{$needle}\"");
@@ -385,7 +388,7 @@ try {
         assert_true(!str_contains((string)($done['text'] ?? ''), 'abc1234f'), 'the commit is the short sha, not the whole hash');
         assert_true(preg_match('/pass|✓|ok/i', (string)($done['text'] ?? '')) === 1, 'and says the tests passed');
         assert_equal('/session?agent_session_id=conv-d-1', $done['href'] ?? null, 'its link is its url');
-        $gone = $sheet['groups'][3]['items'][0] ?? [];
+        $gone = $sheet['groups'][6]['items'][0] ?? [];
         assert_contains('Old worker', (string)($gone['text'] ?? ''), 'the unlisted ended session is named');
         assert_true(preg_match('/ended/i', (string)($gone['text'] ?? '')) === 1, 'and said to have ended');
         assert_equal('/session?agent_session_id=conv-old', $gone['href'] ?? null, 'with a link by conversation id');
@@ -399,7 +402,7 @@ try {
         assert_equal(1, count(uab_wait_requests($log, 'digest')), 'the host gets one digest request');
         assert_true(ibb_wait($page, "window.__ib.dialogOpen('" . UAB_DIGEST . "')", 6.0), 'the sheet opens');
         $sheet = uab_sheet($page) ?? [];
-        assert_equal(6, $sheet['items'] ?? null, 'with the digest\'s six items');
+        assert_equal(9, $sheet['items'] ?? null, 'with the digest\'s nine items');
         assert_equal(1, ibb($page, "document.querySelectorAll('#ui-digest-dialog [data-act=\"digest-round\"]').length"), 'and an Answer round button');
     });
 
@@ -414,7 +417,7 @@ try {
         assert_equal(false, ibb_has_act($page, 'digest-round', UAB_DIGEST), 'no Answer round button');
     });
 
-    $group('Answer round (N) from the digest runs the round over exactly the sessions that need you', static function () use (&$page, $set, $open, $log, $now): void {
+    $group('Answer round (N) from the digest runs the round over exactly the sessions blocked on a prompt', static function () use (&$page, $set, $open, $log, $now): void {
         $set(['digest' => uab_digest($now, null)]);
         $open();
         ibb($page, "(function () { var b = document.querySelector('[data-act=\"digest-open\"]'); if (b) { b.click(); } return true; }())");
@@ -435,7 +438,7 @@ try {
         } while ($answers === [] && microtime(true) < $deadline);
 
         assert_equal('q-old', $answers[0]['session'] ?? null, 'the answer goes to the first session');
-        assert_equal(0, count(inbox_requests($log, 'session_detail', 'd-1')) + count(inbox_requests($log, 'session_detail', 'r-1')), 'sessions that do not need you are not part of the round');
+        assert_equal(0, count(inbox_requests($log, 'session_detail', 'd-1')) + count(inbox_requests($log, 'session_detail', 'r-1')) + count(inbox_requests($log, 'session_detail', 'run-1')), 'sessions with no prompt are not part of the round');
     });
 
     $group('Return times are computed, and every time is shown, in the browser\'s own zone (Contract 11.9)', static function () use (&$page, $set, $open, $log, $now): void {

@@ -293,7 +293,7 @@ try {
     });
 
     $group('existing prompt: a pending permission prompt renders as before beside the asks', static function () use (&$page, $base, $set, $now): void {
-        $set([inbox_ui_row('asks-prompt', 'needs_you', ['record' => usa_record(usa_asks($now))]), inbox_ui_row('asks-prompt-only', 'needs_you')]);
+        $set([inbox_ui_row('asks-prompt', 'needs_prompt', ['record' => usa_record(usa_asks($now))]), inbox_ui_row('asks-prompt-only', 'needs_prompt')]);
         assert_true(usa_open($page, $base, 'asks-prompt', 2), 'the asks render');
         assert_true(usa_wait($page, "document.getElementById('sess-prompt').textContent.indexOf('Do you want to proceed?') !== -1"), 'and the prompt panel still shows the permission question');
         assert_true(usa_wait($page, "!!document.querySelector('#sess-prompt [data-prompt-options], #sess-prompt .sess-prompt')"), 'with its option buttons');

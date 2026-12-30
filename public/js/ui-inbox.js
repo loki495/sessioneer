@@ -66,7 +66,8 @@
 
   // The "Writable" definition of the Contract: only a headless session that does not say otherwise.
   function writable(d) { return d.runtime === 'headless' && d.writable !== false; }
-  function needsYou(d) { return d.inbox && d.inbox.bucket ? d.inbox.bucket === 'needs_you' : !!d.blocked_reason; }
+  function needsYou(d) { return d.inbox && d.inbox.bucket ? d.inbox.bucket.indexOf('needs_') === 0 : !!d.blocked_reason; }
+  function needsPrompt(d) { return d.inbox && d.inbox.bucket ? d.inbox.bucket === 'needs_prompt' : !!d.blocked_reason; }
 
   // Recorded facts as [label, [lines], at] rows; the same ones feed the round step and the context sheet.
   function factRows(d) {
@@ -86,7 +87,7 @@
       });
       if (open.length) { add('Open questions', open, f.at); }
     }
-    if (d.inbox && d.inbox.bucket === 'needs_you' && d.inbox.since) { add('Waiting', ['waiting ' + waited(d.inbox.since)], d.inbox.since); }
+    if (d.inbox && needsYou(d) && d.inbox.since) { add('Waiting', ['waiting ' + waited(d.inbox.since)], d.inbox.since); }
     if (d.inbox && d.inbox.blocks > 0) { add('Blocks', ['blocks ' + d.inbox.blocks], null); }
 
     return rows;
@@ -291,7 +292,7 @@
       body.appendChild(make('p', 'ui-muted', (d && d.message) || 'Could not read this session'));
       return;
     }
-    if (!needsYou(d)) {
+    if (!needsPrompt(d)) {
       body.appendChild(make('p', 'ui-round-handled', 'Already handled'));
       var token = round.token;
       round.timer = setTimeout(function () { if (token === round.token) { showStep(round.index + 1); } }, HANDLED_MS);

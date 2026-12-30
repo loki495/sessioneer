@@ -203,9 +203,12 @@
   // The server renders every card in List order into #ui-sessions; the Inbox and Projects views are the same card
   // nodes moved into groups built here, so one render path serves all three and nothing is classified in JS.
   var BUCKETS = [
-    { key: 'needs_you', label: 'Needs you', open: true },
     { key: 'running', label: 'Running', open: false },
     { key: 'problem', label: 'Problems', open: true },
+    { key: 'needs_prompt', label: 'Blocked on a prompt', open: true },
+    { key: 'needs_run', label: 'Waiting on you to run something', open: true },
+    { key: 'needs_review', label: 'Waiting for your review', open: true },
+    { key: 'needs_decide', label: 'Waiting on your decision or input', open: true },
     { key: 'waiting', label: 'Waiting', open: true },
     { key: 'your_move', label: 'Ready for you', open: true },
     { key: 'idle', label: 'Idle', open: false }
@@ -213,6 +216,7 @@
 
   function allCards() { return $all('#ui-cards .ui-card[data-session]'); }
   function numAttr(card, name) { var v = parseInt(card.getAttribute(name), 10); return isNaN(v) ? 0 : v; }
+  function needsYou(card) { return (card.getAttribute('data-bucket') || '').indexOf('needs_') === 0; }
   function bucketRank(card) {
     for (var i = 0; i < BUCKETS.length; i++) { if (BUCKETS[i].key === card.getAttribute('data-bucket')) { return i; } }
     return BUCKETS.length;
@@ -225,7 +229,7 @@
     var rank = bucketRank(a) - bucketRank(b);
     if (rank) { return rank; }
     var diff;
-    if (a.getAttribute('data-bucket') === 'needs_you') {
+    if (needsYou(a)) {
       diff = (numAttr(a, 'data-since') || numAttr(a, 'data-activity')) - (numAttr(b, 'data-since') || numAttr(b, 'data-activity'));
     } else {
       diff = numAttr(b, 'data-activity') - numAttr(a, 'data-activity');
@@ -292,9 +296,8 @@
         body.appendChild(section);
       });
     }
-    ['needs_you', 'your_move', 'running', 'waiting', 'idle', 'problem'].forEach(function (key) {
-      if (key === 'problem' && out.length) { inboxEl.appendChild(quotaGroup); }
-      var b = BUCKETS.filter(function (bucket) { return bucket.key === key; })[0];
+    BUCKETS.forEach(function (b) {
+      if (b.key === 'problem' && out.length) { inboxEl.appendChild(quotaGroup); }
       var list = cards.filter(function (c) { return c.getAttribute('data-quota') !== 'out' && c.getAttribute('data-bucket') === b.key; }).sort(inboxOrder);
       if (!list.length) { return; }
       var group = buildGroup('ui-group', groupHead(b.label + ' (' + list.length + ')'), list, isOpen('s:' + b.key, b.open), 's:' + b.key);
@@ -320,7 +323,7 @@
     });
     keys.forEach(function (k) {
       var list = byKey[k].sort(inboxOrder);
-      var needs = list.filter(function (c) { return c.getAttribute('data-bucket') === 'needs_you'; }).length;
+      var needs = list.filter(needsYou).length;
       var label = list[0].getAttribute('data-project-label');
       var group = buildGroup('ui-lane', groupHead(label + ' (' + list.length + ')', needs ? needs + ' need you' : ''), list, isOpen('l:' + k, true), 'l:' + k);
       group.setAttribute('data-lane', k);
@@ -365,8 +368,9 @@
     syncChrome(view, cards);
   }
 
-  function needsCards() {
-    return allCards().filter(function (c) { return !c.hidden && c.getAttribute('data-bucket') === 'needs_you'; }).sort(inboxOrder);
+  // The answer round walks pending prompts only; the other needs_* cards wait on something outside a prompt.
+  function promptCards() {
+    return allCards().filter(function (c) { return !c.hidden && c.getAttribute('data-bucket') === 'needs_prompt'; }).sort(inboxOrder);
   }
 
   function syncChrome(view, cards) {
@@ -379,7 +383,7 @@
     });
     document.getElementById('ui-mark-all').hidden = view === 'list';
     $('.ui-filters').hidden = view !== 'list';
-    var n = needsCards().length;
+    var n = promptCards().length;
     var round = document.getElementById('ui-round-open');
     round.setAttribute('data-count', String(n));
     round.textContent = 'Answer round (' + n + ')';
@@ -1316,7 +1320,7 @@
     toast: toast,
     refresh: function () { lastHtml = ''; poll(); },
     summaryEnabled: function () { return app.getAttribute('data-summary-enabled') !== '0'; },
-    needsNames: function () { return needsCards().map(function (c) { return c.getAttribute('data-session'); }); }
+    needsNames: function () { return promptCards().map(function (c) { return c.getAttribute('data-session'); }); }
   });
 
   UiCanned.attach({ csrf: csrf, toast: toast });

@@ -214,7 +214,7 @@ $response = match ($action) {
             'last_message' => CANNED_LAST_MESSAGE,
         ], [
             'name' => CANNED_BLOCKED_SESSION_NAME,
-            ...(getenv('SESSIONEER_CANNED_INBOX') === '1' ? ['inbox' => ['bucket' => 'needs_you']] : []),
+            ...(getenv('SESSIONEER_CANNED_INBOX') === '1' ? ['inbox' => ['bucket' => 'needs_prompt']] : []),
             'agent' => 'claude',
             'agent_label' => 'Claude Code',
             'profile' => 'work',

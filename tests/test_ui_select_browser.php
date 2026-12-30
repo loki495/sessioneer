@@ -456,7 +456,7 @@ function ms_fixture_rows(array $over = []): array
     $now = time();
     $rows = [
         'a-idle' => ms_row_fixture('a-idle', 'your_move', 'Alpha importer', 'shop', ['activity' => $now - 7300, 'test_context_pct' => 42]),
-        'b-block' => ms_row_fixture('b-block', 'needs_you', 'Beta checkout', 'shop', ['test_context_pct' => null]),
+        'b-block' => ms_row_fixture('b-block', 'needs_prompt', 'Beta checkout', 'shop', ['test_context_pct' => null]),
         'c-work' => ms_row_fixture('c-work', 'running', 'Gamma parser', 'docs'),
         'd-wait' => ms_row_fixture('d-wait', 'waiting', 'Delta backup', 'docs'),
         'e-term' => ms_row_fixture('e-term', 'your_move', 'Epsilon terminal', 'shop', ['runtime' => 'tmux']),

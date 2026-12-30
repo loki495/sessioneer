@@ -240,32 +240,43 @@ session in this section. Filters, including Hide idle unstarred, still apply.
 
 The remaining Inbox cards have one section per non-empty bucket, titled `<label> (N)`, in this order. Each section has a contrasting status edge and its own surface; on wider screens, sections wrap side by side.
 
-1. **Needs you**: a pending prompt, or an idle session whose status line starts with `Waiting on Andres:`. Oldest
-   wait first.
-2. **Ready for you**: a status line that says the work is done, safe to archive or can continue in this or a different
-   session, or a flow decision of `ROTATE`.
-3. **Running**: working sessions. Starts collapsed.
-4. **Waiting**: a status line `Waiting on other work:`, a live waiting-on entry, a pending wake-up, or a flow decision
-   of `PARK` or `WAIT`.
-5. **Idle**: everything else. Starts collapsed.
-6. **Problems**: a turn error or an exhausted quota (exhausted sessions appear in **Out of quota** instead).
+1. **Running** (`running`): working sessions. Starts collapsed.
+2. **Problems** (`problem`): a turn error or an exhausted quota (exhausted sessions appear in **Out of quota** instead).
+3. **Blocked on a prompt** (`needs_prompt`): a pending permission or question prompt, or an open Codex ask.
+4. **Waiting on you to run something** (`needs_run`): an idle session whose status line starts with
+   `Waiting on Andres to run:`.
+5. **Waiting for your review** (`needs_review`): `Waiting on Andres to review:`, or a session on a plan the Attention
+   snapshot has as ready to merge.
+6. **Waiting on your decision or input** (`needs_decide`): `Waiting on Andres to decide:`, or the older
+   `Waiting on Andres:`.
+7. **Waiting** (`waiting`): a status line `Waiting on other work:`, a live waiting-on entry, a pending wake-up, or a
+   flow decision of `PARK` or `WAIT`.
+8. **Ready for you** (`your_move`): a status line that says the work is done, safe to archive or can continue in this or
+   a different session, or a flow decision of `ROTATE`.
+9. **Idle** (`idle`): everything else. Starts collapsed.
+
+A session can wait for several things at once. Each line of `## Waiting on` may start with `run:`, `review:` or
+`decide:` (no tag means decide). The card sits in one section, the first of sections 3 to 6 that applies, and shows a
+chip with a count for every other kind still open, such as `Run (2)`. A prompt therefore outranks the other kinds; once
+it is answered the card moves to the next one. These four sections sort the longest wait first.
 
 The status line comes from the final reply, which the UI reads in the rule 1226 format: `## Result` first, optional
 sections (`## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on`, `## Links`), and `## Status`
-last. `## Status` holds exactly one of six phrases (`Safe to archive this session.`, `Continue in this session: ...`,
-`Continue in a different session: ...`, `Waiting on Andres: ...`, `Waiting on other work: ...`, `All planned work is
-done.`), with trailing `[complete ...]` or `[work ...]` lines ignored. A reply with no `## Status` heading still parses
+last. `## Status` holds exactly one status phrase (`Safe to archive this session.`, `Continue in this session: ...`,
+`Continue in a different session: ...`, `Waiting on Andres to run: ...`, `Waiting on Andres to review: ...`,
+`Waiting on Andres to decide: ...`, `Waiting on other work: ...`, or the older `Waiting on Andres: ...` and `All planned
+work is done.`), with trailing `[complete ...]` or `[work ...]` lines ignored. A reply with no `## Status` heading still parses
 by the old rule: the status line among its last three non-empty lines. Each line of `## Waiting on` is one waiting item;
 the digest lists them one per line, while the Inbox keeps one card in one bucket per session.
 
-A session lands in the first bucket that matches, so a working session is **Running** even when its status line
-still says it waits on you. Every section except **Needs you** sorts newest activity first. Worker sessions are not
+A working session is **Running** even when its status line still says it waits on you; only a prompt or an open ask
+outranks that. Every other section sorts newest activity first. Worker sessions are not
 nested under their parent in Inbox or Projects; a card shows a "spawned by" line instead. **Hide idle unstarred**
 hides only unstarred, unpinned cards in the **Idle** bucket here: a pinned idle card stays visible, because a pin
 exists to keep that session in sight.
 
 **Projects** has one lane per project, sorted by label without regard to case. Inside a lane, cards retain their existing bucket
-priority (Needs you, Running, Problems, Waiting, Ready for you, Idle), then sort as in the Inbox. The lane header shows `<label> (N)` and `N need you` when that count is not zero. A
+priority (the section order above), then sort as in the Inbox. The lane header shows `<label> (N)` and `N need you`, counting sections 3 to 6, when that count is not zero. A
 project is the text after `project ` in the session's first tag that starts with it (the tag `project breach check`
 gives `breach check`), otherwise the last segment of the working directory, otherwise `other`.
 
@@ -283,9 +294,9 @@ in columns at least 340 px wide, and Projects lanes sit side by side in columns 
 scroll. Below 900 px everything is one column and lanes are collapsible sections.
 
 **Interactive warning.** When more than the limit (default 3, `INBOX_INTERACTIVE_LIMIT`) of non-worker sessions are
-in **Needs you**, **Running**, **Ready for you** or **Problems**, a banner reads "N interactive sessions. Past L is
+in one of the four sections that need you, **Running**, **Ready for you** or **Problems**, a banner reads "N interactive sessions. Past L is
 hard to keep in mind: finish or park one." The New Session sheet shows the same line. The tab badge, the page title
-prefix and the subtitle count **Needs you** sessions.
+prefix and the subtitle count the sessions in the four sections that need you.
 
 ### Dropped work
 
@@ -323,7 +334,7 @@ On top of the usual card:
   with `{id}` replaced), the last commit's short SHA (its subject is the tooltip) and the last test result.
 - "Since you looked: " followed by the names that changed (goal, status line, now, decisions, commit, tests) when you
   have viewed the session before.
-- On **Needs you** cards: "waiting 2 h" and, when other sessions wait on this one, "blocks 2", plus a **More context**
+- On cards that need you (sections 3 to 6): "waiting 2 h", a chip per other kind of wait and, when other sessions wait on this one, "blocks 2", plus a **More context**
   button.
 - **Mark read** in the card menu, and **Mark all read** in the Sessions toolbar next to the view buttons (Inbox and
   Projects only).
@@ -348,17 +359,17 @@ activity is newer than your last view. The server stores the read state, so ever
 **Mark all read** record the newest transcript line the host sees on a fresh listing; the page never sends a line
 number. Rows older than 90 days are pruned when a mark is written.
 
-The wait time on a **Needs you** card is the time the host first saw that prompt (a prompt's request id, or a hash of
+The wait time on a **Blocked on a prompt** card is the time the host first saw that prompt (a prompt's request id, or a hash of
 its text and options when it has none). The host records it on every dashboard poll and every push-check timer tick,
 so with no dashboard open the time is accurate to the timer interval. A narrowed listing (a tag filter) records
 nothing.
 
 ### Answer round
 
-**Answer round (N)** appears above the Inbox and Projects views when N visible **Needs you** cards exist (after
-filters and focus). It opens a full-screen sheet over a snapshot of those sessions in Inbox order and shows "k of N".
+**Answer round (N)** appears above the Inbox and Projects views when N visible **Blocked on a prompt** cards exist (after
+filters and focus). Sessions waiting for you to run, review or decide something are not part of it. It opens a full-screen sheet over a snapshot of those sessions in Inbox order and shows "k of N".
 
-Each step fetches that session's detail again before it draws. A session that no longer needs you shows "Already
+Each step fetches that session's detail again before it draws. A session no longer blocked on a prompt shows "Already
 handled" and the round moves on after about 1.5 s. A step shows the headline, project, goal, now, decisions, last
 commit, last test, waiting time and blocks, then one of:
 
@@ -373,7 +384,7 @@ commit, last test, waiting time and blocks, then one of:
   or a chosen free-text answer is empty nothing is sent and the step says "Answer every question before sending."
 - For a prompt answered outside Sessioneer (Codex Remote, with a note), a prompt with neither options nor
   questions, or a read-only session: **Open session to answer**, a link to the session page.
-- For a status-line wait: the status line, the newest agent message (plain text, up to 2000 characters) and a reply
+- For an open Codex ask with no pending prompt: the status line, the newest agent message (plain text, up to 2000 characters) and a reply
   box sent through `/session_send.php` with **Send**.
 
 Every step has **Skip**, **More context**, **Open session** and **Close**. An answer or reply moves to the next step.
@@ -388,8 +399,8 @@ The Sessions toolbar has **Digest**, **Away** and **Mark all read**. Away tells 
 - While away, the banner above the toolbar reads `Away since 14:02, back around 16:00 · <note>` (`back around 16:00 (passed)` once the return time has gone by) with **Back** and **Digest** buttons. Away stays on after the return time until Back. The server draws the banner into every dashboard fragment from the list reply's `inbox_config.away`, carrying `data-since`, `data-until` and `data-note` on `#ui-away-banner`; the browser fills in the times in its own zone. Back on another device or in the CLI therefore clears the banner at the next poll. A fragment requested before a Back or Start on this page is ignored when it arrives late, so it cannot bring an old banner back.
 - **Back** posts `away_clear`, removes the banner and opens the digest sheet with the digest it returns. When another tab or the CLI already ended away, it shows "Not away" and removes the banner.
 - **Digest** (toolbar and banner) posts `digest` and opens the sheet at any time, covering the current away, else the last one, else 24 hours.
-- The sheet starts with the period (`Away since 14:02 (2 h 10 m so far). Note: ... Back around 16:00.`, `Away 14:02 to 17:40 (3 h 38 m).` after Back, or `Since 09:15 (8 h 25 m).`), then the groups **Waiting on you**, **Done**, **Still running**, **Failed or ended** and **Waiting on other work** with counts; empty groups are left out, a group cut at 50 shows "N more not shown", and `Nothing changed.` and `Idle: N` close it. Each item links to its session and shows the headline, a project chip and color, an `ended` chip for a conversation no longer listed, the status line (else the recorded now), the commit short SHA and subject, the test result, the waiting time, blocks, and the question with its option labels.
-- **Answer round (N)** appears when **Waiting on you** has items. It closes the sheet and starts the answer round over those session names, whatever the dashboard's filters.
+- The sheet starts with the period (`Away since 14:02 (2 h 10 m so far). Note: ... Back around 16:00.`, `Away 14:02 to 17:40 (3 h 38 m).` after Back, or `Since 09:15 (8 h 25 m).`), then the groups **Blocked on a prompt**, **Waiting on you to run something**, **Waiting for your review**, **Waiting on your decision or input**, **Done**, **Still running**, **Failed or ended** and **Waiting on other work** with counts; empty groups are left out, a group cut at 50 shows "N more not shown", and `Nothing changed.` and `Idle: N` close it. Each item links to its session and shows the headline, a project chip and color, an `ended` chip for a conversation no longer listed, the status line (else the recorded now), the commit short SHA and subject, the test result, the waiting time, blocks, and the question with its option labels.
+- **Answer round (N)** appears when **Blocked on a prompt** has items. It closes the sheet and starts the answer round over those session names, whatever the dashboard's filters.
 
 Stable hooks: `[data-act=away-open|away-start|away-back|digest-open|digest-round]`, `#ui-away-banner`, `[data-digest-group=<group>]` with `data-count`, and `[data-digest-item]`.
 
@@ -406,7 +417,7 @@ drawn.
    servers and no API key. The result is plain text of at most five lines. It is cached per conversation, transcript
    length and prompt version, so a repeat tap on an unchanged transcript costs nothing. A failure shows the host's
    reason (disabled, busy, unavailable, timeout, failed) and caches nothing. `INBOX_SUMMARY_ENABLED=0` hides the button.
-3. **Ask the session**, only for a **Needs you** status-line wait in a writable headless session. It sends one message
+3. **Ask the session**, only for a session that needs you with no pending prompt, in a writable headless session. It sends one message
    asking the session to explain its question in at most five lines and take no other action; the session spends a
    turn of its own model. The host re-checks on a fresh listing that the session is idle with no pending prompt, and
    sends nothing otherwise. It is not offered for a pending prompt, because typed text could select an option in a

@@ -9,7 +9,7 @@
   var app = document.getElementById('ui-app');
   var csrf = app ? app.getAttribute('data-csrf') : '';
   var NOTE_MAX = 300;
-  var GROUPS = [['needs_you', 'Waiting on you'], ['done', 'Done'], ['running', 'Still running'], ['problems', 'Failed or ended'], ['waiting', 'Waiting on other work']];
+  var GROUPS = [['needs_prompt', 'Blocked on a prompt'], ['needs_run', 'Waiting on you to run something'], ['needs_review', 'Waiting for your review'], ['needs_decide', 'Waiting on your decision or input'], ['done', 'Done'], ['running', 'Still running'], ['problems', 'Failed or ended'], ['waiting', 'Waiting on other work']];
   var lastBanner = null;
   // Bumped when Back or Start changes the away: a /fragment requested before that carries the old banner and
   // would bring it back when it arrives late.
@@ -264,7 +264,7 @@
       if (!items.length && !extra) { return; }
       any = true;
       body.appendChild(drawGroup(g[0], g[1], items, extra, d));
-      if (g[0] === 'needs_you') {
+      if (g[0] === 'needs_prompt') {
         items.forEach(function (it) { if (it.name) { roundNames.push(it.name); } });
       }
     });
