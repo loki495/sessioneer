@@ -320,7 +320,8 @@ class SessionStateService
      */
     private static function turn_end_fields(string $id, array $texts, string $final): array
     {
-        $fields = ['state' => null, 'now' => null];
+        $inventory = StatusLine::inventory($final);
+        $fields = ['state' => null, 'now' => $inventory['now'], 'session_line' => $inventory['session'], 'plan_lines' => $inventory['plans']];
         $decided = [];
 
         foreach ($texts as $text) {

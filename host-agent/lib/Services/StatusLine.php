@@ -21,6 +21,9 @@ final class StatusLine
     public const WAITING_OTHER = 'Waiting on other work:';
     /** Whole lines. */
     public const READY_EXACT = ['All planned work is done.', 'Safe to archive this session.'];
+    /** The lines "## Status" may hold above its phrase. */
+    private const INVENTORY = '/^(?:Now:|This session:|Plan \d+:)/';
+    private const OWNED = '/\S.*\(owner: [^()\s][^()]*\)$/';
     /** Line starts. */
     public const READY_PREFIXES = ['Continue in this session:', 'Continue in a different session:'];
 
@@ -38,9 +41,11 @@ final class StatusLine
         $sections = self::sections($text);
 
         if (isset($sections['Status'])) {
-            $body = array_values(array_filter($sections['Status'], static fn (string $l): bool => preg_match('/^\[(?:complete|work) /', $l) !== 1));
+            $body = self::status_body($sections['Status']);
+            $phrase = array_pop($body) ?? '';
+            $extra = array_filter($body, static fn (string $l): bool => preg_match(self::INVENTORY, $l) !== 1);
 
-            return count($body) === 1 && self::is_exact_phrase($body[0]) ? $body[0] : '';
+            return $extra === [] && self::is_exact_phrase($phrase) ? $phrase : '';
         }
 
         $status = '';
@@ -52,6 +57,78 @@ final class StatusLine
         }
 
         return $status;
+    }
+
+    /**
+     * The lines above the phrase: what the session leaves behind, the plans it belongs to, and the current activity.
+     *
+     * @return array{session: ?string, plans: list<string>, now: ?string} null where the reply has no such line
+     */
+    public static function inventory(string $text): array
+    {
+        $out = ['session' => null, 'plans' => [], 'now' => null];
+        $sections = self::sections($text);
+        $lines = isset($sections['Status']) ? self::status_body($sections['Status']) : self::trailing_inventory(self::lines($text));
+
+        foreach ($lines as $line) {
+            if (preg_match('/^This session:\s*(\S.*)$/', $line, $m) === 1) {
+                $out['session'] = $m[1];
+            } elseif (preg_match('/^Plan \d+:\s*\S/', $line) === 1) {
+                $out['plans'][] = $line;
+            } elseif (preg_match('/^Now:\s*(\S.*)$/', $line, $m) === 1) {
+                $out['now'] = $m[1];
+            }
+        }
+
+        return $out;
+    }
+
+    /** True when a "This session:" value leaves nothing without an owner. */
+    public static function leftovers_owned(string $value): bool
+    {
+        if ($value === 'nothing left') {
+            return true;
+        }
+
+        foreach (explode(';', $value) as $item) {
+            if (preg_match(self::OWNED, trim($item)) !== 1) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param list<string> $lines
+     * @return list<string> without the bookkeeping lines that may follow the phrase
+     */
+    private static function status_body(array $lines): array
+    {
+        return array_values(array_filter($lines, static fn (string $l): bool => preg_match('/^\[(?:complete|work) /', $l) !== 1));
+    }
+
+    /**
+     * A reply with no sections ("Format: plain") carries the same lines directly above its closing phrase.
+     *
+     * @param list<string> $lines
+     * @return list<string>
+     */
+    private static function trailing_inventory(array $lines): array
+    {
+        $lines = self::status_body($lines);
+
+        if (preg_match(self::pattern(), (string)array_pop($lines)) !== 1) {
+            return [];
+        }
+
+        $out = [];
+
+        while ($lines !== [] && preg_match(self::INVENTORY, $lines[count($lines) - 1]) === 1) {
+            array_unshift($out, array_pop($lines));
+        }
+
+        return $out;
     }
 
     /** @return list<string> the lines of the "## Waiting on" section */

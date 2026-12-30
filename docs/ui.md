@@ -262,7 +262,7 @@ it is answered the card moves to the next one. These four sections sort the long
 
 The status line comes from the final reply, which the UI reads in the rule 1226 format: `## Result` first, optional
 sections (`## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on`, `## Links`), and `## Status`
-last. `## Status` holds exactly one status phrase (`Safe to archive this session.`, `Continue in this session: ...`,
+last. `## Status` ends with exactly one status phrase, below optional `Now:`, `This session:` and `Plan <id>:` lines (`Safe to archive this session.`, `Continue in this session: ...`,
 `Continue in a different session: ...`, `Waiting on Andres to run: ...`, `Waiting on Andres to review: ...`,
 `Waiting on Andres to decide: ...`, `Waiting on other work: ...`, or the older `Waiting on Andres: ...` and `All planned
 work is done.`), with trailing `[complete ...]` or `[work ...]` lines ignored. A reply with no `## Status` heading still parses

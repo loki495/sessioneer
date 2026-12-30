@@ -101,6 +101,17 @@ inbox_group('stop hook: a later turn replaces the items of an earlier one', stat
     assert_equal('Safe to archive this session.', state_value('turns', 'state'), 'and stores the new state');
 });
 
+inbox_group('stop hook: the session and plan lines are stored, and a later turn replaces them', static function (): void {
+    wi_stop('inv', wi_reply("Now: idle\nThis session: docs (owner: 3141)\nPlan 3134: 1 open step: 3141 (owner: Andres)\nSafe to archive this session."));
+    assert_equal('Safe to archive this session.', state_value('inv', 'state'), 'the phrase is the state');
+    assert_equal('docs (owner: 3141)', state_value('inv', 'session_line'), 'session_line');
+    assert_equal(['Plan 3134: 1 open step: 3141 (owner: Andres)'], state_value('inv', 'plan_lines'), 'plan_lines');
+    assert_equal('idle', state_value('inv', 'now'), 'now is read above the other lines');
+    wi_stop('inv', wi_reply('Safe to archive this session.'));
+    assert_equal(null, state_value('inv', 'session_line'), 'a turn without the line clears it');
+    assert_equal([], state_value('inv', 'plan_lines'), 'and the plan lines');
+});
+
 inbox_group('stop hook sad paths: no status, empty section, CRLF, fenced section', static function (): void {
     wi_stop('bad-1', "## Result\nDone, no status.\n");
     assert_equal(null, state_value('bad-1', 'state'), 'no Status section and no phrase: state stays unset');

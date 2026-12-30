@@ -10,6 +10,7 @@ use HostAgent\History\HistoryStore;
 use HostAgent\History\OpenCodeHistoryImporter;
 use HostAgent\Ledger\LooseEndsDibsReader;
 use HostAgent\Services\Config;
+use HostAgent\Services\StatusLine;
 use HostAgent\Stores\LaunchLedgerStore;
 use HostAgent\Stores\SessionStateStore;
 use HostAgent\Stores\SessionStatusStore;
@@ -73,10 +74,14 @@ final class ArchiveGuard
 
         // The ledger end_state only ever moves to another status phrase, so a later turn without one leaves it stale;
         // finished is read from the conversation's current state line instead.
-        $current = SessionStateStore::read($id)['state']['value'] ?? null;
+        $record = SessionStateStore::read($id);
+        $current = $record['state']['value'] ?? null;
         $currentState = is_string($current) ? LaunchLedgerStore::end_state_for($current) : null;
         $status = SessionStatusStore::read_status($name)['status'] ?? null;
-        if ($status === 'idle' && in_array($currentState, self::FINISHED_STATES, true)) {
+        $finished = $status === 'idle' && in_array($currentState, self::FINISHED_STATES, true);
+        // A record without the line is from an agent or a reply that predates it.
+        $sessionLine = $record['session_line']['value'] ?? null;
+        if ($finished && (!is_string($sessionLine) || StatusLine::leftovers_owned($sessionLine))) {
             return null;
         }
         $row = LaunchLedgerStore::read($agent, $id);
@@ -86,6 +91,7 @@ final class ArchiveGuard
         $cause = "Session {$name} is not finished: " . match (true) {
             $status === null => 'its last state is not recorded',
             $status !== 'idle' => "it is {$status}",
+            $finished => 'its "This session:" line has a leftover with no owner',
             default => 'its last state is ' . ($endState ?? 'not recorded'),
         };
 
