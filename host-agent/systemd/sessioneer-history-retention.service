@@ -1,0 +1,7 @@
+[Unit]
+Description=Sessioneer history retention cleanup (one run)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-@REPO_ROOT@/host-agent/.env
+ExecStart=@PHP_BIN@ @REPO_ROOT@/host-agent/history_retention.php

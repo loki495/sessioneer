@@ -101,6 +101,7 @@ try {
         assert_equal('', cdp_evaluate($page, $frameSrc), 'narrow: the iframe never loads');
         assert_equal('fixed', cdp_evaluate($page, "getComputedStyle(document.querySelector('.ui-tabbar')).position"), 'narrow: the tab bar stays');
         assert_equal('static', cdp_evaluate($page, "getComputedStyle(document.getElementById('ui-app')).position"), 'narrow: the dashboard is not a sidebar');
+        assert_equal('none', cdp_evaluate($page, "getComputedStyle(document.getElementById('ui-resizer')).display"), 'narrow: no resize handle');
         assert_true(cdp_click($page, '.ui-card a.ui-title'), 'narrow: a card link is clicked');
         assert_true(uidb_wait($page, "location.pathname === '/session'"), 'narrow: the card opens the full session page');
         assert_equal(false, cdp_evaluate($page, "document.body.classList.contains('ui-embed')"), 'narrow: no embed class on a plain session page');
@@ -114,6 +115,27 @@ try {
         assert_equal(380, cdp_evaluate($page, "Math.round(document.getElementById('ui-app').getBoundingClientRect().width)"), 'wide: the sidebar is 380px');
         assert_equal(1020, cdp_evaluate($page, "Math.round(document.getElementById('ui-detail').getBoundingClientRect().width)"), 'wide: the pane takes the rest');
         assert_equal('', cdp_evaluate($page, $frameSrc), 'wide: nothing is selected at first');
+
+        // --- resizable sidebar: handle, remembered width, clamps; the narrow layout never shows the handle ---
+        $sideW = "Math.round(document.getElementById('ui-app').getBoundingClientRect().width)";
+        $paneLeft = "Math.round(document.getElementById('ui-detail').getBoundingClientRect().left)";
+        $key = "sessioneer.sidebarWidth";
+        assert_equal('block', cdp_evaluate($page, "getComputedStyle(document.getElementById('ui-resizer')).display"), 'wide: the resize handle shows');
+        cdp_evaluate($page, "document.getElementById('ui-resizer').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true})), 0");
+        assert_equal(400, cdp_evaluate($page, $sideW), 'wide: ArrowRight widens the sidebar by 20px');
+        assert_equal(400, cdp_evaluate($page, $paneLeft), 'wide: the pane starts where the wider sidebar ends');
+        assert_equal('400', cdp_evaluate($page, "localStorage.getItem('" . $key . "')"), 'wide: the width is remembered');
+        assert_true(cdp_navigate($page, $base . '/'), 'wide: dashboard reloads');
+        assert_equal(400, cdp_evaluate($page, $sideW), 'wide: the remembered width is applied after a reload');
+        cdp_evaluate($page, "localStorage.setItem('" . $key . "', '9999'), 0");
+        assert_true(cdp_navigate($page, $base . '/'), 'wide: dashboard reloads with an oversized width');
+        assert_equal(640, cdp_evaluate($page, $sideW), 'wide: the width is clamped to 640px');
+        cdp_evaluate($page, "localStorage.setItem('" . $key . "', '10'), 0");
+        assert_true(cdp_navigate($page, $base . '/'), 'wide: dashboard reloads with a tiny width');
+        assert_equal(280, cdp_evaluate($page, $sideW), 'wide: the width is clamped to 280px');
+        cdp_evaluate($page, "document.getElementById('ui-resizer').dispatchEvent(new MouseEvent('dblclick', {bubbles: true})), 0");
+        assert_equal(380, cdp_evaluate($page, $sideW), 'wide: double-click restores 380px');
+        assert_equal(null, cdp_evaluate($page, "localStorage.getItem('" . $key . "')"), 'wide: the stored width is cleared');
         assert_equal(false, cdp_evaluate($page, "document.getElementById('ui-detail-empty').hidden"), 'wide: the empty state shows');
 
         // --- the overview fills the right pane while nothing is selected ---

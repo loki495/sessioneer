@@ -49,8 +49,10 @@ function usage(): string
       Who am I:          sessioneer --whoami
       Peer sessions:     sessioneer --peers [--json]
       Spawned sessions:  sessioneer --spawned [--json]  |  sessioneer --reap [--json]
+      Finish this one:   sessioneer --finish [--keep] [--json]
       Usage stats:       sessioneer --usage
       Quota resets:      sessioneer --resets [--json]
+      Early reset wake:  sessioneer --auto-wake TARGET [--json]
       Wake at a reset:   sessioneer --schedule-reset AGENT[:PROFILE] --approve (--wake TARGET | --handoff ID | --plan ID) [--workdir DIR] [--json]
       Context state:     sessioneer --next [TARGET | --all] [--intent step-end|wait|done] [--handoff ID | --plan ID] [--post] [--no-gates] [--json]
       Rotate to fresh:   sessioneer --rotate [TARGET] (--handoff ID | --plan ID | --prompt TEXT) [--dry-run] [--json]
@@ -59,6 +61,9 @@ function usage(): string
       Waiting on others: sessioneer --waiting-on SESSION[,SESSION] | none [--session TARGET] [--json]
       Replace a session: sessioneer --replaces SOURCE [--session RECEIVER] [--json]
       Dropped work:      sessioneer --dropped [--json]
+      Loose ends:        sessioneer --loose-ends [--days N] [--json]
+      Search history:    sessioneer --history-search QUERY [--agent A] [--workdir DIR] [--task N] [--since TIME] [--until TIME] [--limit N] [--json]
+      Session ledger:    sessioneer --ledger [TARGET | --task N --workdir DIR --since TIME --agent A --archived|--live] [--json]
       Resume a step:     sessioneer --resume-packet ID [--json]  |  sessioneer --resume-packet ID --launch [--model M] [--effort E] [--profile P] [--mode MODE] [--workdir DIR]
       Manage a plan:     sessioneer --adopt ID [--dry-run] [--force] [--json] [--model M] [--effort E] [--profile P] [--mode MODE] [--workdir DIR]
       Away and back:     sessioneer --away [NOTE] [--for DURATION | --until TIME] [--json]  |  sessioneer --back [--json]
@@ -93,6 +98,8 @@ function usage(): string
                         takes dontAsk, which denies anything not pre-approved by
                         --allowed-tools; not offered for ollama or opencode)
       --task ID         bind a Claude session to a Dibs step
+      --no-task REASON  record why a new session has no Dibs task or plan (any agent;
+                        a new Claude session without --task or --no-task prints a warning)
       --profile NAME    account profile (default: the one matching this shell's
                         CLAUDE_CONFIG_DIR, else the default account)
       --task-tools      enable the task tools in a new session
@@ -123,8 +130,14 @@ function usage(): string
       --kill TARGET     stop a session by name or conversation id (headless or a
                         tmux pane, any agent); its conversation stays resumable
                         (archived). Refuses a working or blocked session unless
-                        --force.
+                        --force, and an unfinished one unless --force-archive.
       --force           with --kill, stop a working or blocked session anyway
+      --force-archive REASON
+                        with --kill, archive a session the archive guard refuses
+                        (its last state is not done and no handoff on its task or
+                        plan is newer than its last turn); REASON (1-200
+                        characters) is kept on the ledger. --force does not skip
+                        the guard
       --pin             exempt a session from automatic reaping - the 12h idle
                         cleanup and the rotation reaper - so it survives
                         unattended time; default target is the calling session,
@@ -176,6 +189,10 @@ function usage(): string
       --spawned         list the sessions the calling session launched (direct children only)
       --reap            archive the calling session's own spawned sessions that are idle and
                         hold no Dibs claim; never forced, one result line per child
+      --finish [--keep] the calling session is done: checks its claims, its Dibs step and its
+                        plan's next owner (marking the plan stalled when there is none), then
+                        reports done to its launcher, or is archived once idle when it has none.
+                        --keep renames it "[idle: waiting for next job] ..." instead of archiving
       --dropped         list Dibs tasks that were started and left (needs SESSIONEER_DROPPED_CMD), with
                         workdir, git state and a resume command. Read-only; with --json prints the host reply.
       --resume-packet ID
@@ -202,6 +219,13 @@ function usage(): string
                         PROFILE may be omitted for an agent with a single profile. Repeating
                         it returns the pending job. Refused when atd is not running. List it
                         with --wake-list, cancel it with --wake-cancel JOB.
+      --auto-wake TARGET
+                        keep one automatic reset wake queued for that session while its
+                        account has a quota window at or above the go limit (80% by default).
+                        The wake targets the latest full window's reset, else the soonest
+                        pressured one, and moves when that changes. Repeating it is safe; with no
+                        pressure nothing is queued. Prints the state (scheduled, existing, moved
+                        or none); exit 1 with the reason on failure.
       --approve         with --schedule-reset: the explicit approval; without it nothing is queued
       --peers           list the other live sessions in this session's git
                         repository: name, status, branch, directory
@@ -318,6 +342,64 @@ function wait_envelope(bool $ok, ?string $answer, ?string $session, ?string $con
         'exit_code' => $ok ? 0 : 1,
         'error' => $error,
     ];
+}
+
+/** A value for one printed line: control characters removed. */
+function plain_text(string $value): string
+{
+    return preg_replace('/[\x00-\x1f\x7f\x{80}-\x{9f}]/u', '', $value) ?? '';
+}
+
+/**
+ * The plain-text ledger row, its recorded state lines and its extracted results.
+ *
+ * @param array<string, mixed> $row
+ * @param list<array<string, mixed>> $events
+ * @param array<string, mixed>|null $results
+ */
+function ledger_detail_text(array $row, array $events, ?array $results = null): string
+{
+    $time = static fn (mixed $at): string => $at === null ? '-' : date('Y-m-d H:i:s', (int)$at);
+    $or = static fn (mixed $v): string => (string)$v !== '' ? plain_text((string)$v) : '-';
+    $archived = $row['archived_at'] ?? null;
+    $out = $or($row['conversation_id'] ?? null) . "\t" . $or($row['agent'] ?? null) . "\t" . ($archived !== null ? 'archived' : 'live') . "\n";
+    $out .= 'Session: ' . $or($row['session_name'] ?? null) . "\n";
+    $out .= 'Workdir: ' . $or($row['workdir'] ?? null) . "\n";
+    $out .= 'Task: ' . $or($row['task_id'] ?? null) . "\n";
+    $out .= 'Launcher: ' . $or($row['launcher'] ?? null) . ((string)($row['launcher_id'] ?? '') !== '' ? ' ' . plain_text((string)$row['launcher_id']) : '') . "\n";
+    if ((string)($row['no_task_reason'] ?? '') !== '') $out .= 'No task: ' . plain_text((string)$row['no_task_reason']) . "\n";
+    $out .= 'First seen: ' . $time($row['first_seen_at'] ?? null) . "\n";
+    $out .= 'Last seen: ' . $time($row['last_seen_at'] ?? null) . "\n";
+    $out .= 'Archived: ' . ($archived !== null ? $time($archived) . ((string)($row['end_reason'] ?? '') !== '' ? ' (' . plain_text((string)$row['end_reason']) . ')' : '') : '-') . "\n";
+    if ((string)($row['force_archive_reason'] ?? '') !== '') $out .= 'Archived over the guard: ' . plain_text((string)$row['force_archive_reason']) . "\n";
+    $out .= 'End state: ' . $or($row['end_state'] ?? null) . "\n";
+    $out .= 'Tags: ' . ((array)($row['tags'] ?? []) !== [] ? plain_text(implode(', ', (array)$row['tags'])) : '-') . "\n";
+    $out .= 'Previous conversation: ' . $or($row['previous_conversation_id'] ?? null) . "\n";
+    $out .= "Events:\n";
+
+    foreach ($events as $event) {
+        $out .= $time($event['at'] ?? null) . "\t" . plain_text((string)($event['kind'] ?? '')) . "\t" . plain_text((string)($event['value'] ?? '')) . "\n";
+    }
+
+    if ($results === null) {
+        return $out . "Results: -\n";
+    }
+
+    $out .= "Results:\n";
+    $final = plain_text((string)($results['final_message'] ?? ''));
+    $out .= 'Final: ' . ($final !== '' ? mb_substr($final, 0, 500) : '-') . "\n";
+    $lines = static function (string $label, array $items) use (&$out): void {
+        $out .= $label . ($items === [] ? " -\n" : "\n");
+        foreach ($items as $item) {
+            $out .= $item . "\n";
+        }
+    };
+    $lines('Commits:', array_map(static fn (array $c): string => plain_text(trim((string)($c['sha'] ?? '') . ' ' . (string)($c['subject'] ?? ''))), (array)($results['commits'] ?? [])));
+    $lines('PRs:', array_map(static fn (mixed $u): string => plain_text((string)$u), (array)($results['prs'] ?? [])));
+    $lines('Tests:', array_map(static fn (array $t): string => (($t['ok'] ?? null) === null ? '?' : ($t['ok'] ? 'ok' : 'FAIL')) . ' ' . plain_text((string)($t['command'] ?? '')), (array)($results['tests'] ?? [])));
+    $lines('Dibs:', array_map(static fn (array $d): string => plain_text((string)($d['action'] ?? '')) . ' #' . (int)($d['issue_id'] ?? 0), (array)($results['dibs'] ?? [])));
+
+    return $out;
 }
 
 /**
@@ -446,7 +528,7 @@ function emit_envelope(array $envelope): void
     echo json_encode($envelope, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
 }
 
-$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:'];
+$longOptions = ['agent:', 'resume:', 'workdir:', 'model:', 'effort:', 'mode:', 'profile:', 'task:', 'task-tools', 'no-tools', 'allowed-tools:', 'disallowed-tools:', 'json', 'help', 'kill:', 'force', 'pin', 'unpin', 'list', 'send:', 'whoami', 'peers', 'usage', 'wait', 'timeout:', 'show:', 'history:', 'answer:', 'option:', 'text:', 'answers:', 'expect:', 'expect-request:', 'interrupt:', 'wake:', 'wake-list', 'wake-cancel:', 'at:', 'bare', 'take-over:', 'as-user', 'set-name:', 'session:', 'next', 'rotate', 'offer', 'all', 'intent:', 'post', 'no-gates', 'handoff:', 'plan:', 'prompt:', 'dry-run', 'clear', 'spawned', 'reap', 'resets', 'schedule-reset:', 'auto-wake:', 'approve', 'waiting-on:', 'replaces:', 'tag:', 'tag-add:', 'tag-remove:', 'tag-set:', 'child-report:', 'detail:', 'away', 'for:', 'until:', 'back', 'digest', 'since:', 'dropped', 'resume-packet:', 'launch', 'adopt:', 'ledger', 'archived', 'live', 'history-search', 'limit:', 'loose-ends', 'days:', 'no-task:', 'force-archive:', 'finish', 'keep'];
 
 // getopt ignores an unknown option, which would start a launch; these two were removed.
 $argv = $_SERVER['argv'] ?? [];
@@ -462,9 +544,12 @@ $optionNames = array_map(static fn (string $arg): string => explode('=', $arg, 2
 if (in_array('--send', $optionNames, true) && in_array('--task', $optionNames, true)) {
     fail('--task only applies to launching or resuming a session');
 }
+if (in_array('--send', $optionNames, true) && in_array('--no-task', $optionNames, true)) {
+    fail('--no-task only applies to launching or resuming a session');
+}
 
 // Some actions take operands before options; collect the options before calling getopt.
-if (array_intersect(['--next', '--rotate', '--offer', '--away'], $argv) !== []) {
+if (array_intersect(['--next', '--rotate', '--offer', '--away', '--history-search'], $argv) !== []) {
     $valued = array_map(static fn (string $o): string => '--' . rtrim($o, ':'), array_filter($longOptions, static fn (string $o): bool => str_ends_with($o, ':')));
     $options = [];
     $operands = [];
@@ -521,17 +606,48 @@ if (isset($opts['h']) || isset($opts['help'])) {
     exit(0);
 }
 
+if (!isset($opts['auto-wake']) && in_array('--auto-wake', $argv, true)) {
+    fail('--auto-wake takes one session name or conversation id');
+}
+
+// Before every other option check, so a stray option is refused as not applying to --finish.
+if (isset($opts['keep']) && !isset($opts['finish'])) {
+    fail('--keep only applies to --finish');
+}
+
+if (isset($opts['finish'])) {
+    foreach (array_unique([...array_keys($opts), ...array_map(static fn (string $o): string => ltrim($o, '-'), array_filter($optionNames, static fn (string $o): bool => str_starts_with($o, '--') && $o !== '--'))]) as $given) {
+        if (!in_array($given, ['finish', 'keep', 'json'], true)) {
+            fail("--{$given} does not apply to --finish");
+        }
+    }
+}
+
 if (isset($opts['task']) || in_array('--task', $argv, true)) {
     $task = $opts['task'] ?? null;
     if (!is_string($task) || !preg_match('/\A[1-9][0-9]{0,9}\z/', $task)) fail('--task must be a Dibs id, digits only');
-    foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'resets', 'child-report'] as $flag) {
+    foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'auto-wake', 'resets', 'child-report'] as $flag) {
         if (isset($opts[$flag])) fail("--task does not apply to --{$flag}");
     }
     foreach (['list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped', 'resume-packet', 'adopt'] as $flag) {
         if (isset($opts[$flag])) fail('--task only applies to launching or resuming a session');
     }
     $agent = $opts['agent'] ?? 'claude';
-    if (is_string($agent) && in_array($agent, ['codex', 'ollama', 'opencode'], true)) fail("--task has no meaning for --agent {$agent}: only Claude sessions can be bound to a Dibs step");
+    if (!isset($opts['ledger']) && !isset($opts['history-search']) && is_string($agent) && in_array($agent, ['codex', 'ollama', 'opencode'], true)) fail("--task has no meaning for --agent {$agent}: only Claude sessions can be bound to a Dibs step");
+}
+
+// Checked on argv: getopt stops at the first operand (`--send NAME TEXT --force-archive R`) and drops an empty value.
+if (in_array('--force-archive', $optionNames, true)) {
+    if (!isset($opts['kill'])) fail('--force-archive only applies to --kill');
+    if (!is_string($opts['force-archive'] ?? null) || trim($opts['force-archive']) === '') fail('--force-archive needs a reason of 1 to 200 characters');
+}
+
+if (isset($opts['no-task']) || in_array('--no-task', $argv, true)) {
+    if (isset($opts['task']) || in_array('--task', $argv, true)) fail('--task and --no-task cannot be combined');
+    if (!is_string($opts['no-task'] ?? null) || trim($opts['no-task']) === '') fail('--no-task needs a reason of 1 to 200 characters');
+    foreach (['next', 'rotate', 'offer', 'waiting-on', 'replaces', 'schedule-reset', 'auto-wake', 'resets', 'child-report', 'list', 'kill', 'send', 'show', 'peers', 'wake', 'wake-list', 'wake-cancel', 'bare', 'take-over', 'spawned', 'reap', 'usage', 'tag-add', 'tag-remove', 'tag-set', 'pin', 'unpin', 'away', 'back', 'digest', 'answer', 'interrupt', 'session', 'whoami', 'dropped', 'resume-packet', 'adopt', 'ledger', 'history-search', 'loose-ends'] as $flag) {
+        if (isset($opts[$flag])) fail('--no-task only applies to launching or resuming a session');
+    }
 }
 
 $positional = array_slice($argv, $restIndex);
@@ -553,6 +669,140 @@ if ($prompt === '-') {
     $prompt = (string)stream_get_contents(STDIN);
 }
 
+if (isset($opts['days']) && !isset($opts['loose-ends'])) {
+    fail('--days only applies to --loose-ends');
+}
+
+if (isset($opts['loose-ends'])) {
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, ['loose-ends', 'json', 'days'], true)) {
+            fail("--{$given} does not apply to --loose-ends");
+        }
+
+        if (is_array($opts[$given])) {
+            fail("--{$given} given more than once");
+        }
+    }
+
+    trim($prompt) === '' || fail('--loose-ends takes no prompt');
+    $request = ['action' => 'loose_ends'];
+
+    if (isset($opts['days'])) {
+        $daysText = is_string($opts['days']) ? $opts['days'] : '';
+        preg_match('/\A[0-9]{1,3}\z/', $daysText) === 1 && (int)$daysText >= 1 && (int)$daysText <= 365 || fail('--days must be a number from 1 to 365');
+        $request['days'] = (int)$daysText;
+    }
+
+    $reply = AgentClient::agent_call($request);
+    $ok = ($reply['ok'] ?? false) === true;
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif (!$ok) {
+        fwrite(STDERR, 'sessioneer: ' . plain_text((string)($reply['message'] ?? 'loose ends failed')) . "\n");
+    } else {
+        foreach ($reply['items'] ?? [] as $item) {
+            $subject = $item['conversation_id'] ?? null;
+            $archived = $item['archived'] ?? null;
+            $label = (string)($item['title'] ?? '') !== '' ? (string)$item['title'] : (string)($item['session_name'] ?? '');
+            echo implode("\t", array_map(plain_text(...), [
+                (string)$item['case'],
+                is_string($subject) ? $subject : 'plan ' . (string)($item['plan_id'] ?? '-'),
+                (string)($item['agent'] ?? '-'),
+                $archived === null ? '-' : ($archived ? 'archived' : 'live'),
+                (string)($item['task_id'] ?? '-'),
+                $label !== '' ? $label : '-',
+                (string)($item['detail'] ?? ''),
+            ])), "\n";
+        }
+
+        if (($reply['items'] ?? []) === []) {
+            echo "No loose ends.\n";
+        }
+    }
+
+    if ($ok && !isset($opts['json'])) {
+        $notes = [
+            'off' => 'Dibs is not configured (SESSIONEER_STEP_CMD), so unfinished-plan and handoff checks were skipped',
+            'failed' => 'some Dibs reads failed, so unfinished-plan and handoff checks may be incomplete',
+        ];
+        if (isset($notes[$reply['dibs'] ?? ''])) {
+            fwrite(STDERR, 'sessioneer: ' . $notes[$reply['dibs']] . "\n");
+        }
+        if (($reply['wakes'] ?? null) === 'failed') {
+            fwrite(STDERR, "sessioneer: the wake queue could not be read, so waiting sessions were not checked\n");
+        }
+    }
+
+    exit($ok ? 0 : 1);
+}
+
+if (isset($opts['history-search'])) {
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, ['history-search', 'json', 'agent', 'workdir', 'task', 'since', 'until', 'limit'], true)) {
+            fail("--{$given} does not apply to --history-search");
+        }
+
+        if (is_array($opts[$given])) {
+            fail("--{$given} given more than once");
+        }
+    }
+
+    $query = trim($prompt);
+    $query !== '' || fail('--history-search needs a query');
+    $request = ['action' => 'history_search', 'q' => $query];
+
+    foreach (['agent', 'workdir'] as $key) {
+        if (isset($opts[$key])) {
+            $request[$key] = (string)$opts[$key];
+        }
+    }
+
+    if (isset($opts['task'])) {
+        $request['task_id'] = (int)$opts['task'];
+    }
+
+    foreach (['since', 'until'] as $key) {
+        if (isset($opts[$key])) {
+            $text = is_string($opts[$key]) ? $opts[$key] : '';
+            $parsed = trim($text) === '' ? false : strtotime($text);
+            $parsed !== false || fail("--{$key} '{$text}' is not a time I can read");
+            $request[$key] = max(0, $parsed);
+        }
+    }
+
+    if (isset($opts['limit'])) {
+        $limitText = is_string($opts['limit']) ? $opts['limit'] : '';
+        preg_match('/\A[0-9]{1,3}\z/', $limitText) === 1 && (int)$limitText >= 1 && (int)$limitText <= 100 || fail('--limit must be a number from 1 to 100');
+        $request['limit'] = (int)$limitText;
+    }
+
+    $reply = AgentClient::agent_call($request);
+    $ok = ($reply['ok'] ?? false) === true;
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif (!$ok) {
+        fwrite(STDERR, 'sessioneer: ' . plain_text((string)($reply['message'] ?? 'history search failed')) . "\n");
+    } else {
+        foreach ($reply['matches'] ?? [] as $match) {
+            echo implode("\t", array_map(plain_text(...), [
+                (string)$match['conversation_id'], (string)$match['agent'], !empty($match['archived']) ? 'archived' : 'live',
+                is_int($match['at'] ?? null) ? date('Y-m-d H:i', $match['at']) : '-', (string)$match['role'],
+                (string)($match['task_id'] ?? '-'), (string)$match['snippet'],
+            ])), "\n";
+        }
+
+        if (($reply['matches'] ?? []) === []) {
+            echo "No history matches.\n";
+        } elseif (($reply['truncated'] ?? false) === true) {
+            fwrite(STDERR, "sessioneer: more matches exist; narrow the search or raise --limit\n");
+        }
+    }
+
+    exit($ok ? 0 : 1);
+}
+
 $resume = $opt('resume');
 $workdir = $opt('workdir') ?? ($resume === null ? getcwd() : null);
 
@@ -567,6 +817,23 @@ if (getenv('SESSIONEER_AGENT_SOCKET') === false || getenv('SESSIONEER_AGENT_SOCK
 
 // A Codex session carries no SESSIONEER_SELF; its thread id is its session name.
 $self = getenv('SESSIONEER_SELF') ?: getenv('CODEX_THREAD_ID') ?: null;
+
+if (isset($opts['finish'])) {
+    trim($prompt) === '' || fail('--finish takes no prompt');
+    $self !== null || fail('--finish must run inside a tracked session');
+    $reply = AgentClient::agent_call(['action' => 'lifecycle_finish', 'from' => $self, 'keep' => isset($opts['keep'])]);
+    $ok = ($reply['ok'] ?? false) === true;
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif ($ok) {
+        echo plain_text((string)($reply['message'] ?? 'Finished.')), "\n";
+    } else {
+        fwrite(STDERR, 'sessioneer: ' . plain_text((string)($reply['message'] ?? 'finish failed')) . "\n");
+    }
+
+    exit($ok ? 0 : 1);
+}
 
 $packetId = $opts['resume-packet'] ?? null;
 
@@ -707,7 +974,7 @@ if ($pinOps !== []) {
 $awayActions = array_values(array_filter(['away', 'back', 'digest'], static fn (string $c): bool => isset($opts[$c])));
 
 foreach (['for' => 'away', 'until' => 'away', 'since' => 'digest'] as $modifier => $owner) {
-    if (isset($opts[$modifier]) && !isset($opts[$owner])) {
+    if (isset($opts[$modifier]) && !isset($opts[$owner]) && !($modifier === 'since' && isset($opts['ledger'])) && !isset($opts['history-search'])) {
         fail("--{$modifier} only applies to --{$owner}");
     }
 }
@@ -753,6 +1020,87 @@ if (isset($opts['dropped'])) {
     exit($ok ? 0 : 1);
 }
 
+foreach (['archived', 'live'] as $ledgerOnly) {
+    if (isset($opts[$ledgerOnly]) && !isset($opts['ledger'])) {
+        fail("--{$ledgerOnly} only applies to --ledger");
+    }
+}
+
+if (isset($opts['ledger'])) {
+    $filterKeys = ['task', 'workdir', 'since', 'agent', 'archived', 'live'];
+
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, array_merge(['ledger', 'json'], $filterKeys), true)) {
+            fail("--{$given} does not apply to --ledger");
+        }
+
+        if (is_array($opts[$given])) {
+            fail("--{$given} given more than once");
+        }
+    }
+
+    if (isset($opts['archived'], $opts['live'])) {
+        fail('--archived and --live cannot be combined');
+    }
+
+    $target = trim($prompt);
+
+    if ($target !== '' && array_intersect(['task', 'workdir', 'since', 'archived', 'live'], array_keys($opts)) !== []) {
+        fail('--ledger takes either a session name or conversation id, or filters, not both');
+    }
+
+    $request = ['action' => 'ledger_list'];
+
+    if ($target !== '') {
+        $request = ['action' => 'ledger_show', 'target' => $target] + (isset($opts['agent']) ? ['agent' => (string)$opts['agent']] : []);
+    } else {
+        if (isset($opts['task'])) {
+            $request['task_id'] = (int)$opts['task'];
+        }
+
+        foreach (['workdir', 'agent'] as $key) {
+            if (isset($opts[$key])) {
+                $request[$key] = (string)$opts[$key];
+            }
+        }
+
+        if (isset($opts['since'])) {
+            $sinceText = is_string($opts['since']) ? $opts['since'] : '';
+            $parsed = trim($sinceText) === '' ? false : strtotime($sinceText);
+            $parsed !== false || fail("--since '{$sinceText}' is not a time I can read");
+            $request['since'] = max(0, $parsed);
+        }
+
+        if (isset($opts['archived']) || isset($opts['live'])) {
+            $request['archived'] = isset($opts['archived']);
+        }
+    }
+
+    $reply = AgentClient::agent_call($request);
+    $ok = ($reply['ok'] ?? false) === true;
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+    } elseif (!$ok) {
+        fwrite(STDERR, 'sessioneer: ' . plain_text((string)($reply['message'] ?? 'ledger read failed')) . "\n");
+    } elseif ($target !== '') {
+        echo ledger_detail_text($reply['row'] ?? [], $reply['events'] ?? [], $reply['results'] ?? null);
+    } else {
+        foreach ($reply['rows'] ?? [] as $row) {
+            echo implode("\t", array_map(plain_text(...), [
+                (string)$row['conversation_id'], (string)$row['agent'], $row['archived_at'] !== null ? 'archived' : 'live',
+                (string)($row['task_id'] ?? '-'), (string)($row['session_name'] ?? '') ?: '-', (string)($row['workdir'] ?? '') ?: '-', (string)($row['title'] ?? '') ?: '-',
+            ])), "\n";
+        }
+
+        if (($reply['rows'] ?? []) === []) {
+            echo "No ledger rows.\n";
+        }
+    }
+
+    exit($ok ? 0 : 1);
+}
+
 if ($awayActions !== []) {
     $command = $awayActions[0];
 
@@ -764,7 +1112,7 @@ if ($awayActions !== []) {
 
     foreach (array_keys($opts) as $given) {
         if (!in_array($given, $allowed, true)) {
-            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap', 'whoami', 'wake', 'wait', 'resume', 'waiting-on', 'replaces', 'tag', 'tag-add', 'tag-remove', 'tag-set', 'child-report'], true)
+            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'auto-wake', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap', 'whoami', 'wake', 'wait', 'resume', 'waiting-on', 'replaces', 'tag', 'tag-add', 'tag-remove', 'tag-set', 'child-report'], true)
                 ? "--{$command} cannot be combined with --{$given}"
                 : "--{$given} does not apply to --{$command}");
         }
@@ -906,7 +1254,7 @@ if (isset($opts['waiting-on'])) {
 
     foreach (array_keys($opts) as $other) {
         if (!in_array($other, ['waiting-on', 'session', 'json'], true)) {
-            fail(in_array($other, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'set-name', 'spawned', 'reap', 'whoami', 'wake'], true)
+            fail(in_array($other, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'auto-wake', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'set-name', 'spawned', 'reap', 'whoami', 'wake'], true)
                 ? "--waiting-on cannot be combined with --{$other}"
                 : "--{$other} does not apply to --waiting-on");
         }
@@ -1015,6 +1363,45 @@ $flowId = static function (string $name) use ($opts): ?string {
     return $opts[$name];
 };
 
+if (isset($opts['auto-wake'])) {
+    foreach (array_keys($opts) as $given) {
+        if (!in_array($given, ['auto-wake', 'json'], true)) {
+            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap'], true)
+                ? "--auto-wake cannot be combined with --{$given}"
+                : "--{$given} does not apply to --auto-wake");
+        }
+    }
+
+    $autoTarget = $opts['auto-wake'];
+
+    if (!is_string($autoTarget) || trim($autoTarget) === '' || $prompt !== '') {
+        fail('--auto-wake takes one session name or conversation id and no prompt');
+    }
+
+    $reply = AgentClient::agent_call(['action' => 'flow_auto_wake', 'session' => $autoTarget]);
+
+    if (($reply['ok'] ?? false) !== true) {
+        fail((string)($reply['message'] ?? 'automatic wake failed'));
+    }
+
+    if (isset($opts['json'])) {
+        echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
+        exit(0);
+    }
+
+    date_default_timezone_set(\HostAgent\Services\SessionWakeService::system_timezone());
+    $when = isset($reply['at']) ? ' for ' . date('Y-m-d H:i T', (int)$reply['at']) : '';
+    $state = (string)($reply['state'] ?? '');
+    echo match (true) {
+        $state === 'none' => 'No quota pressure; no automatic wake needed',
+        !empty($reply['manual']) => 'A manual reset wake already exists: job ' . (int)$reply['job'] . $when,
+        $state === 'existing' => 'Automatic wake already queued: job ' . (int)$reply['job'] . $when,
+        $state === 'moved' => 'Automatic wake moved: job ' . (int)$reply['job'] . $when,
+        default => 'Automatic wake scheduled: job ' . (int)($reply['job'] ?? 0) . $when,
+    }, "\n";
+    exit(0);
+}
+
 $quotaCommand = isset($opts['resets']) ? 'resets' : (isset($opts['schedule-reset']) ? 'schedule-reset' : null);
 
 if (isset($opts['approve']) && !isset($opts['schedule-reset'])) {
@@ -1031,7 +1418,7 @@ if ($quotaCommand !== null) {
 
     foreach (array_keys($opts) as $given) {
         if (!in_array($given, $allowed, true)) {
-            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap'], true)
+            fail(in_array($given, ['list', 'wake-list', 'wake-cancel', 'rotate', 'next', 'offer', 'usage', 'resets', 'schedule-reset', 'auto-wake', 'kill', 'send', 'peers', 'show', 'answer', 'interrupt', 'bare', 'take-over', 'session', 'spawned', 'reap'], true)
                 ? "{$flag} cannot be combined with --{$given}"
                 : "--{$given} does not apply to {$flag}");
         }
@@ -1246,7 +1633,12 @@ if ($flowCommands !== []) {
         echo json_encode($reply, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), "\n";
     } elseif ($command === 'next') {
         foreach ($reply['sessions'] ?? [$reply + ['name' => null]] as $row) {
-            echo implode("\t", array_filter([$row['name'], $row['state'], $row['why'], is_array($row['receiver'] ?? null) ? $row['receiver']['key'] : ($row['receiver'] ?? null), $row['prompt_kind'] ?? null], static fn ($v): bool => $v !== null)), "\n";
+            $receiver = $row['receiver'] ?? null;
+            if (is_array($receiver)) {
+                $detail = implode(', ', array_filter([$receiver['model'] ?? null, $receiver['effort'] ?? null], static fn ($v): bool => is_string($v) && $v !== ''));
+                $receiver = $receiver['key'] . ($detail === '' ? '' : " ({$detail})");
+            }
+            echo implode("\t", array_filter([$row['name'], $row['state'], $row['why'], $receiver, $row['prompt_kind'] ?? null], static fn ($v): bool => $v !== null)), "\n";
         }
 
         if (!empty($reply['offer'])) {
@@ -1553,6 +1945,7 @@ $reply = AgentClient::agent_call(array_filter([
     'starting_mode' => $opt('mode'),
     'profile' => $opt('profile'),
     'task_id' => $opt('task'),
+    'no_task_reason' => $opt('no-task'),
     'caller_config_dir' => $opt('profile') === null ? (getenv('CLAUDE_CONFIG_DIR') ?: null) : null,
     'enable_task_tools' => isset($opts['task-tools']) ? true : null,
     'no_tools' => isset($opts['no-tools']) ? true : null,
@@ -1564,8 +1957,9 @@ $reply = AgentClient::agent_call(array_filter([
     'at' => $wakeAt,
     'job' => $wakeCancel !== null ? (int)$wakeCancel : null,
     'include_prompt' => $wakeList && isset($opts['json']) ? true : null,
-    'from' => $send !== null || $peers || $answer !== null || $wake !== null || $wakeCancelGiven || $spawned || $reap || $action === 'launch' ? $self : null,
+    'from' => $send !== null || $peers || $answer !== null || $wake !== null || $wakeCancelGiven || $spawned || $reap || $kill !== null || $action === 'launch' ? $self : null,
     'force' => isset($opts['force']) ? true : null,
+    'force_archive' => $kill !== null ? $opt('force-archive') : null,
     'as_user' => isset($opts['as-user']) ? true : null,
     'history' => $history !== null ? (int)$history : null,
 ] + $answerPayload, static fn ($v): bool => $v !== null && $v !== ''));
@@ -1576,6 +1970,11 @@ if (isset($reply['tags_error'])) fwrite(STDERR, (string)$reply['tags_error'] . "
 if ($ok && $action === 'launch' && isset($opts['replaces']) && is_string($reply['name'] ?? null)) {
     $link = AgentClient::agent_call(['action' => 'flow_replaces', 'receiver' => $reply['name'], 'source' => $opts['replaces'], 'launched' => true]);
     if (($link['ok'] ?? false) !== true) fwrite(STDERR, '--replaces ' . $opts['replaces'] . ': ' . (string)($link['message'] ?? 'failed') . "\n");
+}
+
+// --wait prints it after the session name: packages/sessioneer-client reads the name from stderr line 1.
+if ($ok && $action === 'launch' && is_string($reply['warning'] ?? null) && !isset($opts['json']) && !isset($opts['wait'])) {
+    fwrite(STDERR, 'sessioneer: warning: ' . plain_text($reply['warning']) . "\n");
 }
 
 if (isset($opts['wait'])) {
@@ -1611,6 +2010,9 @@ if (isset($opts['wait'])) {
     $timeout = $opt('timeout');
     $deadline = $timeout !== null ? time() + (int)$timeout : null;
     fwrite(STDERR, $name . "\n");
+    if (is_string($reply['warning'] ?? null)) {
+        fwrite(STDERR, 'sessioneer: warning: ' . plain_text($reply['warning']) . "\n");
+    }
 
     // The launch reply is only sent once the prompt was accepted, so the turn
     // has started; idle after that means it finished.
@@ -1681,9 +2083,15 @@ if (isset($opts['json'])) {
         echo implode("\t", [(string)$w['job'], (string)$w['at_local'], (string)$w['state'], (string)($w['session'] ?? '-'), (string)$w['agent_session_id'], (string)$w['prompt_preview']]), "\n";
     }
 } elseif ($ok && $show !== null) {
+    if (isset($reply['ledger'])) {
+        foreach (['name', 'status', 'agent', 'runtime', 'agent_session_id', 'workdir', 'title'] as $key) {
+            if (isset($reply[$key])) $reply[$key] = plain_text((string)$reply[$key]);
+        }
+    }
     echo show_text($reply);
     if (!empty($reply['tags'])) echo 'tags: ', implode(', ', $reply['tags']), "\n";
     if (isset($reply['task_id'])) echo 'task: ', $reply['task_id'], "\n";
+    if (isset($reply['ledger'])) echo ledger_detail_text($reply['ledger'], $reply['ledger_events'] ?? [], $reply['ledger_results'] ?? null);
 } elseif ($ok && $bare) {
     foreach ($reply['bare'] ?? [] as $b) {
         echo implode("\t", [(string)$b['pid'], (string)($b['resolved_agent_session_id'] ?? '-'), (string)($b['cwd'] ?? '-'), (string)($b['resolved_title'] ?? '-')]), "\n";

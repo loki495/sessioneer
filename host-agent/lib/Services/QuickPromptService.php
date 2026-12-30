@@ -95,6 +95,7 @@ final class QuickPromptService
                         'spawned_by_app' => true, 'agent' => 'codex', 'runtime' => 'headless',
                     ]);
                 }
+                SidecarStore::set_launcher($id, 'quick prompt', $key);
                 QuickPromptStore::track($id, $settings);
             }
             // Save the reference before sending: an ambiguous socket failure
@@ -162,7 +163,7 @@ final class QuickPromptService
             error_log('Quick Prompt cleanup failed: ' . $e::class);
             return false;
         }
-        SidecarStore::delete_sidecar($id);
+        SidecarStore::delete_sidecar($id, 'quick prompt disposed');
         SessionStatusStore::delete_status($id);
         return $stopped['ok'] === true;
     }
@@ -334,12 +335,6 @@ final class QuickPromptService
      */
     private static function scrub(string $raw): string
     {
-        $text = preg_replace('/\x1b\[[0-9;]*[A-Za-z]|[\x00-\x08\x0b-\x1f\x7f]/', ' ', $raw) ?? '';
-        $text = preg_replace('/\b(?:token|secret|password|passwd|api[_-]?key|authorization|bearer)\b\s*[=:]?\s*\S+/i', '[redacted]', $text) ?? '';
-        $text = preg_replace('#~?(?:[A-Za-z]:)?(?:/[^\s/:"\'<>]+){2,}#', '[path]', $text) ?? '';
-        $text = preg_replace('/[\w.+-]+@[\w-]+\.[\w.-]+/', '[email]', $text) ?? '';
-        $text = preg_replace('/\b[A-Za-z0-9_\-]{24,}\b/', '[redacted]', $text) ?? '';
-        $text = trim(preg_replace('/\s+/', ' ', $text) ?? '');
-        return preg_match('//u', $text) === 1 ? mb_strimwidth($text, 0, 240, '…', 'UTF-8') : '';
+        return TextScrubber::scrub($raw, 240);
     }
 }

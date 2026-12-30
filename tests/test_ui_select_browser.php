@@ -456,7 +456,7 @@ function ms_fixture_rows(array $over = []): array
     $now = time();
     $rows = [
         'a-idle' => ms_row_fixture('a-idle', 'your_move', 'Alpha importer', 'shop', ['activity' => $now - 7300, 'test_context_pct' => 42]),
-        'b-block' => ms_row_fixture('b-block', 'needs_you', 'Beta checkout', 'shop', ['test_context_pct' => null]),
+        'b-block' => ms_row_fixture('b-block', 'needs_prompt', 'Beta checkout', 'shop', ['test_context_pct' => null]),
         'c-work' => ms_row_fixture('c-work', 'running', 'Gamma parser', 'docs'),
         'd-wait' => ms_row_fixture('d-wait', 'waiting', 'Delta backup', 'docs'),
         'e-term' => ms_row_fixture('e-term', 'your_move', 'Epsilon terminal', 'shop', ['runtime' => 'tmux']),
@@ -593,6 +593,9 @@ try {
     $group('Select mode: a tap anywhere on a card toggles it and runs nothing else', static function () use (&$page, $base, $set, $log): void {
         $set();
         ms_open($page, $base);
+        // The folder line sits under the collapsed details. Open them through the real toggle before select mode:
+        // the open state is kept in the page state, so a poll refresh keeps it (a hand-added class would be reset).
+        ms_eval($page, 'window.__ms.card("a-idle").querySelector(\'[data-act="toggle-more"]\').click()');
         ms_select_mode($page);
         $spots = [
             ['a-idle', '.ui-title', 'the title link'],

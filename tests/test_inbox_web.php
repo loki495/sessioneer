@@ -26,7 +26,7 @@ require __DIR__ . '/lib/http.php';
 require __DIR__ . '/lib/inbox.php';
 
 $scratch = sys_get_temp_dir() . '/sessioneer-test-inbox-web-' . getmypid();
-$rows = [inbox_ui_row('web-a', 'needs_you'), inbox_ui_row('web-b', 'needs_you_status'), inbox_ui_row('web-c', 'idle')];
+$rows = [inbox_ui_row('web-a', 'needs_prompt'), inbox_ui_row('web-b', 'needs_decide'), inbox_ui_row('web-c', 'idle')];
 $stack = inbox_start_stack($scratch, ['rows' => $rows]);
 $down = inbox_start_stack($scratch . '-down', [], false);
 $downBase = $down['base'];
@@ -125,7 +125,7 @@ inbox_group('POST /session_summary.php', static function () use ($post, $replies
         assert_equal([200, ['ok' => false, 'reason' => $reason, 'message' => "Host says {$reason}"]], [$status, $body], "reason {$reason} passes through unchanged");
     }
     $replies(['session_summary' => ['ok' => true, 'summary' => 'Slow but fine', 'model' => 'haiku', 'generated_at' => 1, 'length' => 2, 'cached' => true]]);
-    ($stack['state'])(['rows' => [inbox_ui_row('web-b', 'needs_you_status')], 'delay_ms' => ['session_summary' => 1500], 'replies' => ['session_summary' => ['ok' => true, 'summary' => 'Slow but fine', 'model' => 'haiku', 'generated_at' => 1, 'length' => 2, 'cached' => true]]]);
+    ($stack['state'])(['rows' => [inbox_ui_row('web-b', 'needs_decide')], 'delay_ms' => ['session_summary' => 1500], 'replies' => ['session_summary' => ['ok' => true, 'summary' => 'Slow but fine', 'model' => 'haiku', 'generated_at' => 1, 'length' => 2, 'cached' => true]]]);
     $started = microtime(true);
     [, $slow] = $post('/session_summary.php', ['session' => 'web-b']);
     assert_equal('Slow but fine', $slow['summary'] ?? null, 'a host that takes 1.5 s still answers (a model call is slow)');
@@ -240,17 +240,17 @@ inbox_group('inbox_config becomes data attributes on #ui-app', static function (
 
 inbox_group('/fragment counts: needs_you, interactive, interactive_limit', static function () use ($base, $jar, $stack): void {
     $fixture = [
-        inbox_ui_row('c-1', 'needs_you'), inbox_ui_row('c-2', 'needs_you_status'), inbox_ui_row('c-3', 'running'), inbox_ui_row('c-4', 'problem'), inbox_ui_row('c-5', 'your_move'),
-        inbox_ui_row('c-6', 'waiting'), inbox_ui_row('c-7', 'idle'), inbox_ui_row('c-w', 'running', ['kind' => 'worker']),
+        inbox_ui_row('c-1', 'needs_prompt'), inbox_ui_row('c-2', 'needs_decide'), inbox_ui_row('c-3', 'running'), inbox_ui_row('c-4', 'problem'), inbox_ui_row('c-5', 'your_move'),
+        inbox_ui_row('c-6', 'waiting'), inbox_ui_row('c-7', 'idle'), inbox_ui_row('c-8', 'needs_run'), inbox_ui_row('c-9', 'needs_review'), inbox_ui_row('c-w', 'running', ['kind' => 'worker']),
     ];
     ($stack['state'])(['rows' => $fixture, 'list_extra' => ['inbox_config' => ['interactive_limit' => 4, 'summary_enabled' => true, 'task_url_template' => null]]]);
     $reply = json_decode(curl_request('GET', "{$base}/fragment", [], $jar)['body'], true);
     assert_equal(true, $reply['ok'] ?? null, '/fragment is ok');
     $counts = (array)($reply['counts'] ?? []);
-    assert_equal(8, $counts['total'] ?? null, 'the old total is still there');
+    assert_equal(10, $counts['total'] ?? null, 'the old total is still there');
     assert_equal(1, $counts['blocked'] ?? null, 'and so is blocked, with its old meaning (a pending prompt: c-1 only)');
-    assert_equal(2, $counts['needs_you'] ?? null, 'needs_you counts the bucket: the prompt c-1 and the status-line wait c-2');
-    assert_equal(5, $counts['interactive'] ?? null, 'interactive counts non-worker needs you, running, problem and ready (c-1 to c-5; the worker, waiting and idle are out)');
+    assert_equal(4, $counts['needs_you'] ?? null, 'needs_you counts all four needs_* buckets: c-1, c-2, c-8 and c-9');
+    assert_equal(7, $counts['interactive'] ?? null, 'interactive counts non-worker needs you, running, problem and ready (c-1 to c-5, c-8 and c-9; the worker, waiting and idle are out)');
     assert_equal(4, $counts['interactive_limit'] ?? null, 'interactive_limit is the host config');
     ($stack['state'])(['rows' => $fixture]);
 });

@@ -21,6 +21,10 @@ details sheet.
 | Templates | `src/partials/ui/` |
 | Design tokens and the dashboard's styling | `public/css/ui.css` (hand-written, no build step) |
 | Session page styling | `public/css/ui-session.css` (uses the same tokens) |
+| History search page (`/history-search`) | `UiController::historySearch()`; `UiView::history_search_page()`; `src/partials/ui/history-search.php` |
+| Attention page (`/attention`, `/attention-count`) | `UiController::attention()`, `attentionCount()`; `UiView::attention_page()`; `src/partials/ui/attention*.php`; `public/js/ui-attention.js`, `ui-attention-badge.js` |
+| Loose ends page (`/loose-ends`) | `UiController::looseEnds()`; `UiView::loose_ends_page()`; `src/partials/ui/loose-ends.php` |
+| Project status page (`/project-status`, `/project-status-data`, `/project-timeline`) | `UiController::projectStatus()`, `projectStatusData()`, `projectTimeline()`; `UiView::project_status_page()`, `project_status_html()`, `project_timeline_html()`; `src/partials/ui/project-status*.php`, `project-card.php`, `project-timeline.php`; `public/css/ui-project-status.css`; `public/js/ui-project-status.js` (plain ES5) |
 | Dashboard behaviour (tabs, filters, polling, actions) | `public/js/ui.js` (plain ES5) |
 | Session-flow band (rotation and wait decisions) | `public/js/ui-flow.js` (plain ES5, mounts on `[data-flow-host]`) |
 | Session page behaviour | `public/js/ui-session.js` (transcript, polling, prompts, footer; `public/js/ui-prompt.js` draws prompts and collects their answers, shared with the answer round) and `public/js/ui-session-sheets.js` (controls, details, files, search, viewers) |
@@ -90,7 +94,7 @@ in the multi-session sheet.
 - **Desktop size.** From 1024px up the root font is 18px (every rem size scales with it), the centered
   column is 900px and sheets are about 700px wide, and the session bar's usage and
   context readout is larger. Below 1024px nothing changes.
-- **Wide layout (1100px and up).** The dashboard is a 380px sidebar and the open session shows beside it
+- **Wide layout (1100px and up).** The dashboard is a sidebar (380px by default, resizable) and the open session shows beside it
   in one iframe of `/session?session=X&embed=1` (`public/js/ui-shell.js`, the `.ui-detail` pane). Clicking a
   card, or any link to `/session?session=X`, selects the session and pushes `/?session=X`, so reload, back and
   shared links land on it; `/?session=X&jump_line=N` and a standalone `/session?session=X` open the same
@@ -111,6 +115,9 @@ in the multi-session sheet.
   it does nothing while a field has focus or a dialog is open. Below 1100px the dashboard
   and session pages are unchanged, and `/?session=X` opens the full `/session` page. The width is one value
   in three places: the media query in `ui.css` and the query strings in `ui-shell.js` and `ui.js`.
+  A drag handle (`#ui-resizer`) on the sidebar's right edge resizes it between 280px and 640px, always leaving
+  400px for the pane. Arrow keys move it by 20px, a double-click restores 380px, and the width is kept in
+  `localStorage` (`sessioneer.sidebarWidth`). Below 1100px the handle is hidden and nothing changes.
 - **Navigation.** A bottom tab bar (Sessions, Search, Archived, Status; at the foot of the sidebar in the
   wide layout) with a
   badge for sessions needing input, a floating "+ New" button, and a Settings
@@ -176,7 +183,7 @@ tag select filters cards by one tag; its options are rebuilt from each poll's
 listed sessions and the selected value is retained. The details sheet includes
 a Tags row and **Edit tags** action, which replaces the list using
 comma-separated input. The New Session form accepts optional comma-separated
-tags and sends them with the create request. `POST /session_tags.php` accepts
+tags and sends them with the create request. For Claude it also has **Dibs task** (digits only, `task_id`) and **No task reason** (up to 200 characters, `no_task_reason`); a new Claude session with neither shows the no-task warning as a toast on the session page. Reviewer launches never warn. `POST /session_tags.php` accepts
 `csrf_token`, `session`, `mode` (`add`, `remove` or `set`) and `tags[]`, returns
 the host agent's JSON result, and forwards to `tags_set`; `POST /action` with
 `action=tags` uses the same operation.
@@ -184,24 +191,13 @@ the host agent's JSON result, and forwards to `tags_set`; `POST /action` with
 ## The session-flow band
 
 A session with a context or quota decision can show a band on its dashboard card. Reset-wait decisions can also
-show on the session page and in its details sheet; rotation actions are omitted there. The band draws a decision the host agent has already stored: the `flow` the `list` overlay attaches to
+show on the session page and in its details sheet; the rotation chip is card-only. The band draws a decision the host agent has already stored: the `flow` the `list` overlay attaches to
 an idle row whose cache is cold or whose context is at `CTX_GO_MAX` tokens or more, or the decision a live offer
 carries when the row has none. The overlay reads stored Claude and Codex context snapshots in a batch, so an idle row at the context threshold gets a band even while its cache is warm. Missing or malformed readings stay unknown; this list path does not read transcripts or query live managers for context. Nothing is sent to the host and no model runs until someone taps a button.
 
-A `ROTATE` decision offers:
-
-- **Start receiver**, only when the offer carries a handoff id, starts a fresh session from that handoff and
-  opens it.
-- **Hand off and start**, when there is no handoff id yet, and **Take over from transcript** both send one
-  `/rotate` turn to the idle source, which writes its own handoff and starts the receiver. The page stays on the
-  source, which is the session running that turn.
-- **Continue here** keeps the session where it is.
-- **Ask a small model**, only for a close call (a quota rotation whose reset is less than an hour away, with a
-  receiver that has room), asks that receiver's model whether to wait for the reset or rotate now. It is the only
-  button that calls a model, and it launches nothing by itself.
-- **Edit in form** opens the dashboard with its New Session sheet prefilled in `sessionStorage`: the receiver's
-  agent and account when the decision names one, otherwise the session's own, the session's folder, and the
-  offer's prompt when it has one. It starts nothing.
+A `ROTATE` decision draws one chip on the card ("Rotate: " and the reason) and no buttons; rotating is done in the session details Actions section,
+with `/rotate`, `sessioneer --next` or the New Session form. The host actions behind the old buttons
+(`flow_rotate`, `flow_rotate_request`, `flow_judge`) remain.
 
 `PARK` and `WAIT` offer **Wait for reset** (dismisses the offer) and, below it, one **Wait for reset: AGENT PROFILE, in 2 h 5 min**
 button per profile with a stored reset time. The page render asks the host for those times (`flow_resets`) only when
@@ -244,24 +240,43 @@ session in this section. Filters, including Hide idle unstarred, still apply.
 
 The remaining Inbox cards have one section per non-empty bucket, titled `<label> (N)`, in this order. Each section has a contrasting status edge and its own surface; on wider screens, sections wrap side by side.
 
-1. **Needs you**: a pending prompt, or an idle session whose status line starts with `Waiting on Andres:`. Oldest
-   wait first.
-2. **Ready for you**: a status line that says the work is done, safe to archive or can continue in this or a different
-   session, or a flow decision of `ROTATE`.
-3. **Running**: working sessions. Starts collapsed.
-4. **Waiting**: a status line `Waiting on other work:`, a live waiting-on entry, a pending wake-up, or a flow decision
-   of `PARK` or `WAIT`.
-5. **Idle**: everything else. Starts collapsed.
-6. **Problems**: a turn error or an exhausted quota (exhausted sessions appear in **Out of quota** instead).
+1. **Running** (`running`): working sessions. Starts collapsed.
+2. **Problems** (`problem`): a turn error or an exhausted quota (exhausted sessions appear in **Out of quota** instead).
+3. **Blocked on a prompt** (`needs_prompt`): a pending permission or question prompt, or an open Codex ask.
+4. **Waiting on you to run something** (`needs_run`): an idle session whose status line starts with
+   `Waiting on Andres to run:`.
+5. **Waiting for your review** (`needs_review`): `Waiting on Andres to review:`, or a session on a plan the Attention
+   snapshot has as ready to merge.
+6. **Waiting on your decision or input** (`needs_decide`): `Waiting on Andres to decide:`, or the older
+   `Waiting on Andres:`.
+7. **Waiting** (`waiting`): a status line `Waiting on other work:`, a live waiting-on entry, a pending wake-up, or a
+   flow decision of `PARK` or `WAIT`.
+8. **Ready for you** (`your_move`): a status line that says the work is done, safe to archive or can continue in this or
+   a different session, or a flow decision of `ROTATE`.
+9. **Idle** (`idle`): everything else. Starts collapsed.
 
-A session lands in the first bucket that matches, so a working session is **Running** even when its status line
-still says it waits on you. Every section except **Needs you** sorts newest activity first. Worker sessions are not
+A session can wait for several things at once. Each line of `## Waiting on` may start with `run:`, `review:` or
+`decide:` (no tag means decide). The card sits in one section, the first of sections 3 to 6 that applies, and shows a
+chip with a count for every other kind still open, such as `Run (2)`. A prompt therefore outranks the other kinds; once
+it is answered the card moves to the next one. These four sections sort the longest wait first.
+
+The status line comes from the final reply, which the UI reads in the rule 1226 format: `## Result` first, optional
+sections (`## Unverified`, `## Blocked by`, `## Decisions for Andres`, `## Waiting on`, `## Links`), and `## Status`
+last. `## Status` ends with exactly one status phrase, below optional `Now:`, `This session:` and `Plan <id>:` lines (`Safe to archive this session.`, `Continue in this session: ...`,
+`Continue in a different session: ...`, `Waiting on Andres to run: ...`, `Waiting on Andres to review: ...`,
+`Waiting on Andres to decide: ...`, `Waiting on other work: ...`, or the older `Waiting on Andres: ...` and `All planned
+work is done.`), with trailing `[complete ...]` or `[work ...]` lines ignored. A reply with no `## Status` heading still parses
+by the old rule: the status line among its last three non-empty lines. Each line of `## Waiting on` is one waiting item;
+the digest lists them one per line, while the Inbox keeps one card in one bucket per session.
+
+A working session is **Running** even when its status line still says it waits on you; only a prompt or an open ask
+outranks that. Every other section sorts newest activity first. Worker sessions are not
 nested under their parent in Inbox or Projects; a card shows a "spawned by" line instead. **Hide idle unstarred**
 hides only unstarred, unpinned cards in the **Idle** bucket here: a pinned idle card stays visible, because a pin
 exists to keep that session in sight.
 
 **Projects** has one lane per project, sorted by label without regard to case. Inside a lane, cards retain their existing bucket
-priority (Needs you, Running, Problems, Waiting, Ready for you, Idle), then sort as in the Inbox. The lane header shows `<label> (N)` and `N need you` when that count is not zero. A
+priority (the section order above), then sort as in the Inbox. The lane header shows `<label> (N)` and `N need you`, counting sections 3 to 6, when that count is not zero. A
 project is the text after `project ` in the session's first tag that starts with it (the tag `project breach check`
 gives `breach check`), otherwise the last segment of the working directory, otherwise `other`.
 
@@ -279,21 +294,47 @@ in columns at least 340 px wide, and Projects lanes sit side by side in columns 
 scroll. Below 900 px everything is one column and lanes are collapsible sections.
 
 **Interactive warning.** When more than the limit (default 3, `INBOX_INTERACTIVE_LIMIT`) of non-worker sessions are
-in **Needs you**, **Running**, **Ready for you** or **Problems**, a banner reads "N interactive sessions. Past L is
+in one of the four sections that need you, **Running**, **Ready for you** or **Problems**, a banner reads "N interactive sessions. Past L is
 hard to keep in mind: finish or park one." The New Session sheet shows the same line. The tab badge, the page title
-prefix and the subtitle count **Needs you** sessions.
+prefix and the subtitle count the sessions in the four sections that need you.
+
+### Dropped work
+
+A **Dropped work (N)** group lists Dibs tasks that were started and left, the same items as `sessioneer --dropped`
+([cli.md](cli.md#dropped-work)). It sits right after the session cards, outside the Inbox, Projects and List
+groupings, and is not touched by the filters. Each row shows the title, the task id, the `how` chip (`lapsed` or
+`abandoned`), the work directory's last segment and git facts (branch, dirty and unpushed counts, when the directory
+is a git work tree). The list is read from a cache of `DROPPED_DASHBOARD_CACHE_SECONDS` (default 60) that a detached
+worker refreshes, so a page load never waits on the Dibs command. The group is hidden when `SESSIONEER_DROPPED_CMD`
+is unset, when the list is empty, and whenever the list could not be read (cold cache, command failure, wrong output
+shape, failing claims check): it fails closed and never shows a stale or partial list.
+
+**Resume in new worker** starts a headless Claude session on that step, with the same resume packet as
+`sessioneer --resume-packet ID --launch` ([cli.md](cli.md#resume-packet)). Only a tap starts a worker; nothing runs
+automatically. The browser sends only the task id; the host reads the work directory from a fresh list, never from
+the request. The button is disabled when no work directory is known. The host refuses, with the reason as a toast,
+when:
+
+- a tracked session is already bound to the task;
+- the task is no longer dropped on that fresh list, or the list cannot be read;
+- the `claude/personal` quota is at or above `QUOTA_PARK` (an unreadable quota does not block);
+- another tap for the same task holds its per-task lock (two taps start one worker).
+
+A started row's button becomes a **Started** chip linking to the new session. Tests: `tests/test_dropped_dashboard.php`
+(host list and cache), `tests/test_dropped_resume.php` (the `dropped_resume` action), `tests/test_ui_dropped.php` and
+`tests/test_ui_dropped_browser.php` (the group and the button).
 
 ### Card content
 
 On top of the usual card:
 
 - A project chip and color stripe. An unread card shows a dot before its bold title.
-- One state line: the recorded "now" when set, else the status line, else the usual preview.
+- One state line: the recorded "now" when set, else the status line, else the usual preview. A working session ignores the status line and shows the preview (newest agent text) instead, because the status line is only rewritten when a turn ends and is stale mid-turn.
 - Fact chips when the session recorded them: `task N` (a link that opens in a new tab when `TASK_URL_TEMPLATE` is set,
   with `{id}` replaced), the last commit's short SHA (its subject is the tooltip) and the last test result.
 - "Since you looked: " followed by the names that changed (goal, status line, now, decisions, commit, tests) when you
   have viewed the session before.
-- On **Needs you** cards: "waiting 2 h" and, when other sessions wait on this one, "blocks 2", plus a **More context**
+- On cards that need you (sections 3 to 6): "waiting 2 h", a chip per other kind of wait and, when other sessions wait on this one, "blocks 2", plus a **More context**
   button.
 - **Mark read** in the card menu, and **Mark all read** in the Sessions toolbar next to the view buttons (Inbox and
   Projects only).
@@ -318,21 +359,22 @@ activity is newer than your last view. The server stores the read state, so ever
 **Mark all read** record the newest transcript line the host sees on a fresh listing; the page never sends a line
 number. Rows older than 90 days are pruned when a mark is written.
 
-The wait time on a **Needs you** card is the time the host first saw that prompt (a prompt's request id, or a hash of
+The wait time on a **Blocked on a prompt** card is the time the host first saw that prompt (a prompt's request id, or a hash of
 its text and options when it has none). The host records it on every dashboard poll and every push-check timer tick,
 so with no dashboard open the time is accurate to the timer interval. A narrowed listing (a tag filter) records
 nothing.
 
 ### Answer round
 
-**Answer round (N)** appears above the Inbox and Projects views when N visible **Needs you** cards exist (after
-filters and focus). It opens a full-screen sheet over a snapshot of those sessions in Inbox order and shows "k of N".
+**Answer round (N)** appears above the Inbox and Projects views when N visible **Blocked on a prompt** cards exist (after
+filters and focus). Sessions waiting for you to run, review or decide something are not part of it. It opens a full-screen sheet over a snapshot of those sessions in Inbox order and shows "k of N".
 
-Each step fetches that session's detail again before it draws. A session that no longer needs you shows "Already
+Each step fetches that session's detail again before it draws. A session no longer blocked on a prompt shows "Already
 handled" and the round moves on after about 1.5 s. A step shows the headline, project, goal, now, decisions, last
 commit, last test, waiting time and blocks, then one of:
 
-- For a pending prompt: the prompt as the session page shows it. That is the title, the tool context headed
+- For a pending prompt: the newest agent message before it (plain text, up to 2000 characters, left out when the
+  last entry is not the agent's), then the prompt as the session page shows it. That is the title, the tool context headed
   `Awaiting approval: <tool>`, the folder-trust note, and every option as `<number>. <label>` with its description
   (from the AskUserQuestion tool input when the labels match). A multi-question prompt shows its full form: each
   question with its header, options, single or multi select and its free-text choice. It is answered in place,
@@ -342,7 +384,7 @@ commit, last test, waiting time and blocks, then one of:
   or a chosen free-text answer is empty nothing is sent and the step says "Answer every question before sending."
 - For a prompt answered outside Sessioneer (Codex Remote, with a note), a prompt with neither options nor
   questions, or a read-only session: **Open session to answer**, a link to the session page.
-- For a status-line wait: the status line, the newest agent message (plain text, up to 2000 characters) and a reply
+- For an open Codex ask with no pending prompt: the status line, the newest agent message (plain text, up to 2000 characters) and a reply
   box sent through `/session_send.php` with **Send**.
 
 Every step has **Skip**, **More context**, **Open session** and **Close**. An answer or reply moves to the next step.
@@ -357,8 +399,8 @@ The Sessions toolbar has **Digest**, **Away** and **Mark all read**. Away tells 
 - While away, the banner above the toolbar reads `Away since 14:02, back around 16:00 · <note>` (`back around 16:00 (passed)` once the return time has gone by) with **Back** and **Digest** buttons. Away stays on after the return time until Back. The server draws the banner into every dashboard fragment from the list reply's `inbox_config.away`, carrying `data-since`, `data-until` and `data-note` on `#ui-away-banner`; the browser fills in the times in its own zone. Back on another device or in the CLI therefore clears the banner at the next poll. A fragment requested before a Back or Start on this page is ignored when it arrives late, so it cannot bring an old banner back.
 - **Back** posts `away_clear`, removes the banner and opens the digest sheet with the digest it returns. When another tab or the CLI already ended away, it shows "Not away" and removes the banner.
 - **Digest** (toolbar and banner) posts `digest` and opens the sheet at any time, covering the current away, else the last one, else 24 hours.
-- The sheet starts with the period (`Away since 14:02 (2 h 10 m so far). Note: ... Back around 16:00.`, `Away 14:02 to 17:40 (3 h 38 m).` after Back, or `Since 09:15 (8 h 25 m).`), then the groups **Waiting on you**, **Done**, **Still running**, **Failed or ended** and **Waiting on other work** with counts; empty groups are left out, a group cut at 50 shows "N more not shown", and `Nothing changed.` and `Idle: N` close it. Each item links to its session and shows the headline, a project chip and color, an `ended` chip for a conversation no longer listed, the status line (else the recorded now), the commit short SHA and subject, the test result, the waiting time, blocks, and the question with its option labels.
-- **Answer round (N)** appears when **Waiting on you** has items. It closes the sheet and starts the answer round over those session names, whatever the dashboard's filters.
+- The sheet starts with the period (`Away since 14:02 (2 h 10 m so far). Note: ... Back around 16:00.`, `Away 14:02 to 17:40 (3 h 38 m).` after Back, or `Since 09:15 (8 h 25 m).`), then the groups **Blocked on a prompt**, **Waiting on you to run something**, **Waiting for your review**, **Waiting on your decision or input**, **Done**, **Still running**, **Failed or ended** and **Waiting on other work** with counts; empty groups are left out, a group cut at 50 shows "N more not shown", and `Nothing changed.` and `Idle: N` close it. Each item links to its session and shows the headline, a project chip and color, an `ended` chip for a conversation no longer listed, the status line (else the recorded now), the commit short SHA and subject, the test result, the waiting time, blocks, and the question with its option labels.
+- **Answer round (N)** appears when **Blocked on a prompt** has items. It closes the sheet and starts the answer round over those session names, whatever the dashboard's filters.
 
 Stable hooks: `[data-act=away-open|away-start|away-back|digest-open|digest-round]`, `#ui-away-banner`, `[data-digest-group=<group>]` with `data-count`, and `[data-digest-item]`.
 
@@ -375,7 +417,7 @@ drawn.
    servers and no API key. The result is plain text of at most five lines. It is cached per conversation, transcript
    length and prompt version, so a repeat tap on an unchanged transcript costs nothing. A failure shows the host's
    reason (disabled, busy, unavailable, timeout, failed) and caches nothing. `INBOX_SUMMARY_ENABLED=0` hides the button.
-3. **Ask the session**, only for a **Needs you** status-line wait in a writable headless session. It sends one message
+3. **Ask the session**, only for a session waiting on a `Waiting on Andres ...` status line with no pending prompt, in a writable headless session. It sends one message
    asking the session to explain its question in at most five lines and take no other action; the session spends a
    turn of its own model. The host re-checks on a fresh listing that the session is idle with no pending prompt, and
    sends nothing otherwise. It is not offered for a pending prompt, because typed text could select an option in a
@@ -439,6 +481,16 @@ When the latest assistant reply ends with `Safe to archive this session.` or
 the transcript. Confirming opens the archived conversation. Sessioneer rechecks
 the session state before archiving.
 
+**Archive guard confirm.** When the host refuses to archive an unfinished session
+(its reply has `needs_archive_confirm`; docs/cli.md, "Archive guard"), the four archive
+buttons (**Kill** on a card, **Archive** on a search hit, **Kill session** in the session
+details sheet and **Archive session** on the session page) open a browser prompt with
+the host's message and "Archive anyway? Reason (kept on the ledger):". Cancel leaves
+the session alone. OK resends the same action with `force_archive` set to the reason,
+or to `Confirmed on the dashboard` when the answer is blank; the host stores it on the
+ledger row. **Kill inactive > 12h** never asks: it keeps unfinished sessions and its
+message ends with `(kept unfinished: a, b)`.
+
 **No zoom.** Every page sets `maximum-scale=1, user-scalable=no` in its viewport meta and
 `touch-action: pan-x pan-y` on `html`; the layout also cancels the `gesture*` events, which iOS
 Safari raises for a pinch even when the meta tag forbids it.
@@ -484,7 +536,8 @@ View section has **Wrap long lines in code blocks** (off by default, kept in `lo
 `v2s-wrapcode`) to wrap them instead.
 
 **Code blocks.** Every fenced block in message text gets Copy and Full screen, however short.
-Inline code and quotes are not fenced and get no buttons. A fence's info string (` ```json `), or the
+A fence indented under a list item is a code block too, with the fence's indent removed from
+each line. Inline code and quotes are not fenced and get no buttons. A fence's info string (` ```json `), or the
 content itself when it has none, picks a highlighter: JSON, JavaScript/TypeScript, PHP, Python, shell,
 YAML, CSS, HTML/XML, SQL, INI/TOML and diff. Highlighting is a small tokenizer in `markdown.js` (no
 build step, no dependency) and stops at 20,000 characters, above which the block stays plain text.
@@ -687,6 +740,68 @@ Rows carry `launched_by` and `waiting_on` (see docs/cli.md, "Hierarchy fields").
 
 A row whose `quota_exhausted` is exactly `true` (docs/cli.md, "Quota field") gets a dim red background so you can see which sessions cannot work until a reset. The dashboard card carries class `ui-quota-out` and `data-quota="out"`; the sessions popup row (`.sess-srow`) carries the same. `false`, `null` and a missing field render plain. Text keeps 4.5:1 contrast on the tint (3:1 for the blocked status bar), the status dot and star are no worse than on a healthy card, and the current popup row keeps its inset outline. The tint changes the background only: borders, outlines, the status bar and the nesting accent stay as on an untinted row. The quota reading behind it is cached for 30 seconds (docs/cli.md, "Quota field"), so polls do not pay the roughly 0.5 s cost of reading it.
 
+## Project status page (`/project-status`)
+
+A read-only page that answers "what is the state of each project" from the host agent's `project_status` action
+([socket](socket.md#project-status-actions)); it is a different thing from the dashboard's **Projects** view, which groups
+sessions into lanes. It opens from the **Project status** link at the top of the dashboard's Status tab, and the back
+arrow returns to the dashboard. `GET /project-status?embed=1` is the variant for the wide layout's pane: the back link is
+hidden and a session link posts the same `open` message to the shell that the session page uses (the shell itself does not
+load this page on its own; the pane only ever shows a session or an archived transcript).
+
+The page is rendered on the server and is never built from a model call. From top to bottom:
+
+- **Updated N min ago**, with `· refreshing…` when the host agent returned a stale cached page. While that note is shown the
+  page fetches `/project-status-data` (the same body as JSON, `{ok, stale, html}`) every 6 seconds, at most 5 times, and swaps
+  the body in; **Refresh** does the same once. Folds the reader had open stay open across a swap.
+- **Stale (n)**: the cross-project stale list, above the cards. Each row has the kind (dropped task, untouched task,
+  uncommitted changes, unpushed commits, unmerged branch, idle worktree), a link to the project's card, the age in days, what
+  it is (task id and title, or branch and path) and the host's reason. The oldest come first. With nothing stale it says so.
+- One **card per project**: the five counts (done, in progress, planned, bugs, requests), the newest plan's progress bar, the
+  next-up task with its handoff line, the in-flight claims (a task whose claim has no live session carries a **dropped**
+  badge, one with a session links to it), the bug and request lists, and the git section per repository (branch, uncommitted
+  and unpushed counts or **clean**, the last five commits, branches not merged into the default branch with their age,
+  and sibling worktrees). Git, and Bugs when there are any, start open; the rest are folds. A group with no mapped repository has no git
+  section and no timeline and carries a **no repo** chip.
+- **7-day timeline**: a fold on every mapped card. The first time it opens it fetches `/project-timeline?project=<key>`
+  (a JSON `{ok, html}` or `{ok: false, message}`) and shows seven UTC days, today first, each with the tasks closed, the
+  commits and the sessions that were active. Opening it again does not fetch again; a failed load shows the reason and a
+  later open retries.
+
+States. **Populated** is the above. **Degraded**: a card whose source failed carries a **degraded** chip and a banner with
+the host's message (for example that closed-task counts need `SESSIONEER_PROJECTS_SUMMARY_CMD`, or that a plan could not be
+read); a count the host could not read is a dash, never a zero, and a repository that could not be read says so on its
+own row. A timeline source that failed is announced inside the timeline in the same way. **Empty**: no card is drawn and the
+page says how to add a project. **Failed**: when the host answers `ok: false` (Dibs unreadable) or cannot be reached, the
+page shows only an unavailable banner with the message, with no counts and no stale list.
+
+Layout: one column up to 759px, two columns from 760px and three from 1500px, with no horizontal scroll at 390px,
+1100px or wider (every agent string wraps). Every string from the host agent is HTML-escaped. The page goes through the
+service worker like any other page, so the last copy is available offline. Tests: `tests/test_ui_project_status.php`
+(the page, its states, escaping and both JSON endpoints against a fake host agent) and
+`tests/test_ui_project_status_browser.php` (the layout at 390, 1100 and 1600px, the timeline, Refresh, polling and the
+embed variant in Chrome; set `PS_SCREENSHOT_DIR` to a directory to write a screenshot per width).
+
+## History search page (`/history-search`)
+
+`UiController::historySearch()`, `UiView::history_search_page()` and `src/partials/ui/history-search.php`. A GET form with text, agent, folder, task and two dates (From, To); a blank text shows the form only and makes no host call. With text it sends one `history_search` request ([socket](socket.md#history-search-action)): From is the start of that day in UTC and To the end of its day in UTC, task a whole number of 1 or more, empty fields are left out. A bad task, a bad date or text over 200 characters shows a message and sends nothing. Results are rendered on the server with every field escaped: title (else session name, else conversation id), agent, role, time, folder, task and snippet. A row links to `/archived-session?agent_session_id=<id>` when the ledger marks it archived and to `/session?agent_session_id=<id>` otherwise; a truncated reply says more matches exist, and a host refusal or an unreachable agent shows "History search failed: ..." instead of an empty result. `embed=1` is kept through a hidden field and the row links. The Archived panel on the dashboard links here ("Search history"). Tests: `tests/test_ui_history_search.php` (fake host agent `tests/fixtures/history_search_ui_agent.php`); there is no browser test. The MCP connector does not expose it.
+
+## Attention page (`/attention`)
+
+**Attention** brings plans needing action and unattached loose ends onto one page. Each plan appears once, with a state, next step and owner. The default **Needs you** section shows **Stalled**, **Ready to merge** and **Waiting on you** plans; expanding a line shows its reason, progress, project, NEXT line, handoff, explicit stall mark and related loose ends. **Show all** also shows active, finished and unknown plans, project cards and the stale list. **Action only** returns to the default view. The existing Project status and Loose ends pages remain available.
+
+A stalled plan with a next step has a **Continue** button. It asks the host to re-read the plan, choose its first ready step, check existing live sessions and quota, recover the workdir and launch a resume packet with the step's model and effort. The button stays disabled while the request is pending and becomes a **Started** session link on success. A refusal is shown in the plan line and leaves the button available to retry. If the reply is lost or invalid, the outcome is unknown: the button stays disabled and asks you to reload and check sessions before trying again. Continue needs the optional `SESSIONEER_STEP_CMD` host setting.
+
+Every plan with a next step that isn't finished also has **Continue in form** and **New manager**. Both open the dashboard's **New Session** form filled in, so you can check or change the folder, account and prompt before launching; nothing starts until you submit it. **Continue in form** fills the resume packet of the plan's first ready step and sets **Dibs task** to that step. **New manager** fills the `sessioneer --adopt` dry-run prompt (the plan's board and the manager rules) and sets **Dibs task** to the plan. The folder is the step checkpoint's `workdir:` line when one exists, else the folder of the newest session that worked on the plan or one of its steps, else the project's first repository. The account and model come from that same session. When Dibs can't give the full prompt (no `SESSIONEER_STEP_CMD`, `--adopt` needs `SESSIONEER_DROPPED_CMD` too, or the read fails), the form opens with a short prompt naming the plan and the line says why first. A plan that already has an owner says that the new session runs beside it.
+
+An **Attention** link appears in the footer of each page, in the dashboard tab bar and in the live or archived session footer, where it is an icon button with `aria-label` and `title` "Attention" instead of text. Its badge counts plans needing action, excluding unattached loose ends. The badge reads `/attention-count` once per page load; an unknown count remains hidden. That endpoint reads only the cache and schedules a background refresh when cold or stale. The attention page reads the cached host snapshot; source failures have individual banners. `embed=1` preserves embedded navigation and omits the footer link and badge.
+
+Implementation: `UiController::attention()` makes one `attention` host call, plus `project_status` only for `all=1`. `UiView::attention_page()` renders `src/partials/ui/attention*.php`. `POST /action` with `attention_continue` validates the numeric plan id under the existing CSRF and same-origin guards; `attention_prefill` also validates `mode` (`continue` or `manager`) and calls the read-only host action of that name (`HostAgent\Attention\AttentionPrefillService`). Each plan line carries `launch` hints (`workdir`, `agent`, `profile`, `model`) from `AttentionService`. The form reads them once from the `ui-new-prefill` sessionStorage entry, which now also takes `task`; the top window navigates, so the form opens in the wide layout too. The ES5 scripts are `public/js/ui-attention.js` and `public/js/ui-attention-badge.js`. Tests: `tests/test_ui_attention.php`, `tests/test_ui_attention_browser.php` and `tests/test_attention_prefill.php`.
+
+## Loose ends page (`/loose-ends`)
+
+`UiController::looseEnds()`, `UiView::loose_ends_page()` and `src/partials/ui/loose-ends.php`. One `loose_ends` host call per load ([socket](socket.md#loose-ends-action)); a Days field (1 to 365, default 14) is sent as `days` when given, and a bad value shows a message and sends nothing. The page shows one group per case, each with its count: Unfinished on an open plan, No task or plan, Waiting with nothing to wake it, Handoff not picked up, Continue elsewhere, never launched. A conversation item links to `/archived-session?agent_session_id=<id>` when archived and `/session?agent_session_id=<id>` otherwise and shows agent, state, plan or task, last seen, folder, the detail and the last status line; a handoff item shows the plan title, plan, task and handoff time. Banners say when the host call failed, when Dibs is off or a Dibs read failed, and when the wake queue could not be read. `embed=1` is kept on the form and links. The Archived panel on the dashboard links here ("Loose ends"). Tests: `tests/test_ui_loose_ends.php`; there is no browser test. The MCP connector does not expose it.
+
 ## Offline reading
 
 `public/sw.js` (`public/js/offline.js` registers it on every page) keeps the last copy of what was read and serves it when the server, the tunnel or Cloudflare Access cannot be reached. Navigations and same-origin reads are network-first with a cache fallback: the session page, its `/history` pages, session detail, the session list, the dashboard fragment and opened files (`/session_file.php`, `/session_file_raw.php`, uploaded attachments). A cross-origin redirect counts as offline, because that is how Access answers.
@@ -694,7 +809,7 @@ A row whose `quota_exhausted` is exactly `true` (docs/cli.md, "Quota field") get
 What that means in practice:
 
 - The **first** load only registers the worker; from the next load on, whatever was read is cached. A page never opened on the device answers "Not saved offline yet".
-- While a served copy is shown, a pill at the top says **Offline - saved N ago**, and the page carries `data-offline="1"`. The next successful read, or a fresh online load, clears it.
+- While a served copy is shown, a pill at the top says **Offline - saved N ago**, and the page carries `data-offline="1"`. The next successful read, or a fresh online load, clears it. The dashboard and session pages clear it from their own polls; the Attention and Loose ends pages clear it from the `/attention-count` read that `ui-attention-badge.js` makes on every load (`X-Sessioneer-Offline: 1` keeps or shows the pill, any other answer hides it).
 - A POST (send, answer, rename) is never answered from cache: offline it fails like any other network error.
 - Everything is per **origin**. The same site reached through two hostnames (Cloudflare and a Tailscale `*.ts.net` name) has two independent caches and two Home Screen apps.
 - Nothing expires by itself. A cache entry stays until iOS or the user removes it: Safari's **Settings → Safari → Advanced → Website Data**, or storage pressure. A Home Screen web app is exempt from the 7-day cap on script-writable storage that a plain Safari tab gets, which is the main reason to install it; the page also asks for persistent storage.
@@ -761,3 +876,22 @@ It talks to the real host agent, so actions are real. The Host allowlist accepts
 the bind address.
 
 The Details Actions section checks `flow_continuation` once when opened and recommends Rotate session or Take over in new session, with a reason. A live idle source with a readable empty claims list and a current handoff or plan recommends rotation; unavailable or unsafe facts recommend takeover. The check is read-only. Rotate posts `flow_continue_rotate`, which checks the source, claims and offer again before starting a receiver; an idle source without ready context or clear claims is asked to prepare rotation instead. Both choices remain available, including on archived conversations, where rotation is refused if the source is unavailable.
+
+## Collapsed card details
+
+A dashboard card shows its title row, its chips, the flow band, the fact chips (task, commit, tests), the wait line, More context and a blocked prompt. The session name, folder,
+status line, preview and "since you looked" lines sit under a **Details** chip and start collapsed. The
+open state is kept per session name in memory (`state.cardOpen`) and re-applied after every poll, so a refresh
+does not close a card you opened.
+
+## History retention page
+
+History search links to **Retention** (`/history-retention`). Archived conversations
+with imported history or snapshots appear under **Needs approval**, **Eligible**,
+**Waiting**, **Dibs unreadable** or **Kept**. Waiting shows the eligibility date.
+**Approve cleanup** and **Revoke approval** manage consent for open or unbound work;
+**Keep** pins a conversation durably and **Unkeep** clears that pin. Kept sessions
+are never cleaned. **Recently cleaned** shows cleanup reasons and removed counts.
+A banner explains when Dibs is off or unreadable. All preference forms require the
+session CSRF token and same origin; each response refreshes the list. The page
+preserves embedded mode. Saving approval does not run cleanup immediately.

@@ -7,6 +7,7 @@ namespace HostAgent\SessionFlow;
 use HostAgent\Launch\SessionControl;
 use HostAgent\Services\QuotaService;
 use HostAgent\Services\SessionWakeService;
+use HostAgent\Stores\AutoWakeStore;
 use HostAgent\Stores\SidecarStore;
 
 /**
@@ -20,7 +21,8 @@ final class ResetSchedule
     private const DELAY_SECONDS = 60;
     // Rolling-window agents (codex, opencode) report a reset that moves a second per second, so equality never holds.
     private const RESET_TOLERANCE_SECONDS = 120;
-    private const WAKE_PROMPT = 'The quota window has reset. Continue where you left off.';
+    // Also hardcoded in ~/dotfiles/ai/hooks/context-budget.sh, which lets exactly this prompt past its cold-cache guard.
+    public const WAKE_PROMPT = 'The quota window has reset. Continue where you left off.';
 
     /**
      * Read-only. `reset_at` is null when a profile has no stored reset still ahead.
@@ -64,6 +66,18 @@ final class ResetSchedule
             return null;
         }
         return ['agent' => $agent, 'profile' => $profile, 'reset_at' => $at, 'wake_at' => intdiv($at + 119, 60) * 60];
+    }
+
+    /**
+     * The reset of a session's own account that an automatic wake should follow: the latest full bucket's,
+     * else the soonest among buckets at or above `$floor` percent. Null when no bucket is under that pressure.
+     */
+    public static function pressure_reset(string $name, int $floor, int $now): ?int
+    {
+        [$agent, $profile] = self::session_account($name);
+        $quota = self::profiles(QuotaService::get_quota())[$agent]['profiles'][$profile] ?? null;
+
+        return self::stored_reset($quota, $now, $floor)['reset_at'];
     }
 
     /**
@@ -172,10 +186,12 @@ final class ResetSchedule
      * The latest reset among the buckets at 100% or more, else the soonest future one. Buckets whose reset has
      * passed never count (a stale full bucket has already rolled over); `past` tells "all passed" from "none".
      *
+     * `$floor` leaves out of the soonest-reset choice the buckets below that percent; a full bucket always counts.
+     *
      * @param array<string, mixed>|null $quota
      * @return array{reset_at:?int, past:bool}
      */
-    private static function stored_reset(?array $quota, int $now): array
+    private static function stored_reset(?array $quota, int $now, int $floor = 0): array
     {
         $buckets = array_filter((array)$quota, static fn (mixed $b): bool => is_array($b) && is_int($b['resets_at'] ?? null));
         $future = array_filter($buckets, static fn (array $b): bool => $b['resets_at'] > $now);
@@ -185,9 +201,11 @@ final class ResetSchedule
             return ['reset_at' => max(array_column($full, 'resets_at')), 'past' => false];
         }
 
-        return $future !== []
-            ? ['reset_at' => min(array_column($future, 'resets_at')), 'past' => false]
-            : ['reset_at' => null, 'past' => $buckets !== []];
+        $pressed = array_filter($future, static fn (array $b): bool => (int)($b['pct'] ?? 0) >= $floor);
+
+        return $pressed !== []
+            ? ['reset_at' => min(array_column($pressed, 'resets_at')), 'past' => false]
+            : ['reset_at' => null, 'past' => $future === [] && $buckets !== []];
     }
 
     /**
@@ -257,6 +275,10 @@ final class ResetSchedule
         }
 
         if (isset($pending['job'])) {
+            if ((AutoWakeStore::get($conversation)['job'] ?? null) === $pending['job']) {
+                AutoWakeStore::forget($conversation);
+            }
+
             return ['ok' => true, 'job' => $pending['job'], 'at' => $at, 'existing' => true];
         }
 

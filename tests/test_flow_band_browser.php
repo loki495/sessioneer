@@ -142,75 +142,16 @@ try {
             );
         };
 
-        echo "stored offer: the band shows with no model turn (phone)\n";
+        echo "ROTATE on a card: one chip with the reason, no buttons, no model turn (phone)\n";
         cdp_set_viewport($page, 390, 844, 1.0, true);
         assert_true($load('/'), 'the dashboard loads');
-        assert_true(fbb_wait($page, 'document.querySelectorAll("[data-flow-where=card] [data-flow-act]").length > 0'), 'the card carries the band');
-        assert_equal(['continue', 'edit', 'start', 'takeover'], $acts('[data-flow-where="card"]'), 'an offer with a handoff: Start receiver, Take over, Continue, Edit (no Hand off and start)');
-        assert_contains('why ROTATE', (string)cdp_evaluate($page, 'document.querySelector("[data-flow-where=card]").textContent'), 'the reason is shown');
+        assert_true(fbb_wait($page, 'document.querySelector("[data-flow-chip][data-flow-state=ROTATE]") !== null'), 'the card carries the rotate chip');
+        assert_equal(0, cdp_evaluate($page, 'document.querySelectorAll("[data-flow-act]").length'), 'no Hand off, Take over, Continue or Edit buttons');
+        assert_contains('why ROTATE', (string)cdp_evaluate($page, 'document.querySelector("[data-flow-chip]").textContent'), 'the reason is shown');
         sleep(1);
         assert_equal([], fbb_log($log), 'nothing reached the host on load and after a poll: no model turn, no flow request');
-        assert_equal(true, cdp_evaluate($page, 'document.documentElement.scrollWidth <= window.innerWidth'), 'the band fits a 390px screen');
-        assert_equal(true, cdp_evaluate($page, 'Array.prototype.every.call(document.querySelectorAll("[data-flow-where=card] [data-flow-act]"), function (b) { var r = b.getBoundingClientRect(); return r.height >= 32 && r.width > 0 && r.right <= window.innerWidth && r.left >= 0; })'), 'every button is touch-sized and inside the screen');
-
-        echo "a tap with a wrong CSRF token never reaches the host\n";
-        cdp_evaluate($page, 'Array.prototype.forEach.call(document.querySelectorAll("[data-csrf]"), function (el) { el.setAttribute("data-csrf", "wrong"); })');
-        cdp_evaluate($page, $click($card('continue')));
-        sleep(2);
-        assert_equal([], fbb_log($log), 'continue with a wrong token: the server refuses it before the host sees it');
-
-        echo "continue and wait dismiss the offer\n";
-        $load('/');
-        assert_true(fbb_wait($page, '(function () { var host = document.querySelector("[data-flow-where=card]"); return host !== null && host.getAttribute("data-csrf") !== "wrong"; }())'), 'the reload restores the real CSRF token');
-        assert_true((bool)cdp_evaluate($page, $click($card('continue'))), 'Continue here is tappable');
-        $entries = fbb_logged($log);
-        assert_equal('flow_offer_dismiss', $entries[0]['action'] ?? null, 'continue posts flow_offer_dismiss');
-        assert_equal(FBB_SESSION, $entries[0]['self'] ?? null, 'it names the session the host dismisses the offer of');
-        assert_equal(1, count($entries), 'one tap, one request');
-
-        echo "edit opens the New Session form prefilled\n";
-        $setState($decision('ROTATE'), $offer(['handoff_id' => '4486', 'prompt' => 'Use the handoff 4486']));
-        $load('/');
-        fbb_wait($page, 'document.querySelectorAll("[data-flow-where=card] [data-flow-act]").length > 0');
-        cdp_evaluate($page, $click($card('edit')));
-        assert_true(fbb_wait($page, 'document.getElementById("ui-new-dialog").open === true'), 'the New Session dialog opens');
-        assert_true(fbb_wait($page, 'document.getElementById("ui-new-prompt").value.length > 0'), 'with a first message filled in');
-        assert_equal([], fbb_log($log), 'edit sends nothing to the host');
-
-        echo "start receiver posts the handoff and follows the redirect\n";
-        $load('/');
-        fbb_wait($page, 'document.querySelectorAll("[data-flow-where=card] [data-flow-act]").length > 0');
-        cdp_evaluate($page, $click($card('start')));
-        $entries = fbb_logged($log);
-        assert_equal('flow_rotate', $entries[0]['action'] ?? null, 'start posts flow_rotate');
-        assert_equal('4486', (string)($entries[0]['handoff_id'] ?? ''), 'with the offer\'s handoff id');
-        assert_equal(FBB_SESSION, $entries[0]['session'] ?? null, 'for the source session');
-        assert_true(fbb_wait($page, 'location.pathname === "/session" && location.search.indexOf("cc-fake-headless") !== -1'), 'the page goes to the receiver the host reports');
-
-        echo "hand off and take over, with no handoff id, ask the source for it\n";
-        foreach (['handoff', 'takeover'] as $act) {
-            $setState($decision('ROTATE'), null);
-            $load('/');
-            assert_true($awaitActs(['continue', 'edit', 'handoff', 'takeover']), "$act: the card band shows the state just written");
-            assert_equal(['continue', 'edit', 'handoff', 'takeover'], $acts('[data-flow-where="card"]'), "$act: no offer, so Hand off and start rather than Start receiver");
-            cdp_evaluate($page, $click($card($act)));
-            $entries = fbb_logged($log);
-            assert_equal('flow_rotate_request', $entries[0]['action'] ?? null, "$act posts flow_rotate_request (one turn to the source)");
-            assert_equal(FBB_SESSION, $entries[0]['session'] ?? null, "$act: for the source session");
-            assert_equal(1, count($entries), "$act: one request");
-        }
-
-        echo "ask a small model posts flow_judge\n";
-        $close = $decision('ROTATE', ['trigger' => 'quota', 'close_call' => true, 'reset_at' => time() + 600, 'receiver' => ['key' => 'codex/main', 'agent' => 'codex', 'profile' => 'main']]);
-        $setState($close, null);
-        $load('/');
-        assert_true($awaitActs(['continue', 'edit', 'handoff', 'judge', 'takeover']), 'judge: the card band shows the state just written');
-        assert_true(in_array('judge', $acts('[data-flow-where="card"]'), true), 'a close quota call offers the model button');
-        cdp_evaluate($page, $click($card('judge')));
-        $entries = fbb_logged($log);
-        assert_equal('flow_judge', $entries[0]['action'] ?? null, 'judge posts flow_judge');
-        assert_equal(FBB_SESSION, $entries[0]['session'] ?? null, 'for the source session');
-        assert_equal(1, count($entries), 'one request, the host answers without a second call');
+        assert_equal(true, cdp_evaluate($page, 'document.documentElement.scrollWidth <= window.innerWidth'), 'the page fits a 390px screen');
+        assert_equal(true, cdp_evaluate($page, 'document.querySelector("[data-flow-chip]").offsetParent !== null'), 'the chip stays visible with the details collapsed');
 
         echo "PARK waits, WARM_TIGHT is a chip\n";
         $setState($decision('PARK', ['trigger' => 'quota', 'reset_at' => time() + 7200]), null);
@@ -244,10 +185,10 @@ try {
         echo "text from the host stays text\n";
         $setState($decision('ROTATE', ['why' => '<img src=x onerror="window.__flowXss=1">']), null);
         $load('/');
-        fbb_wait($page, 'document.querySelectorAll("[data-flow-where=card] [data-flow-act]").length > 0');
+        fbb_wait($page, 'document.querySelector("[data-flow-chip]") !== null');
         usleep(300000);
         assert_equal(null, cdp_evaluate($page, 'window.__flowXss === undefined ? null : window.__flowXss'), 'the reason never runs as markup');
-        assert_contains('<img src=x', (string)cdp_evaluate($page, 'document.querySelector("[data-flow-where=card]").textContent'), 'it is shown as text');
+        assert_contains('<img src=x', (string)cdp_evaluate($page, 'document.querySelector("[data-flow-chip]").textContent'), 'it is shown as text');
 
         echo "session page: rotation bands hidden, both themes, both widths\n";
         $setState($decision('ROTATE'), $offer(['handoff_id' => '4486', 'prompt' => 'Use the handoff 4486']));

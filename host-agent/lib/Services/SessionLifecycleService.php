@@ -6,6 +6,7 @@ namespace HostAgent\Services;
 
 use HostAgent\Agents\AgentRegistry;
 use HostAgent\Agents\ClaudeCodeAdapter;
+use HostAgent\Launch\ArchiveGuard;
 use HostAgent\Runtimes\RuntimeType;
 use HostAgent\Stores\SidecarStore;
 use HostAgent\Stores\PendingToolStore;
@@ -371,7 +372,7 @@ class SessionLifecycleService
             return ['ok' => false, 'message' => "Failed to kill {$requested}: " . trim($result['stderr'])];
         }
 
-        SidecarStore::delete_sidecar($requested);
+        SidecarStore::delete_sidecar($requested, 'killed');
         PendingToolStore::delete_pending_tool($requested);
         SessionStatusStore::delete_status($requested);
 
@@ -381,8 +382,10 @@ class SessionLifecycleService
     /**
      * Kills tracked sessions idle past the threshold, except pinned ones: a pin means
      * automatic reaping leaves the session alone, while Kill and Archive still act on it.
+     * Sessions the archive guard refuses are listed as unfinished and left running; a
+     * bulk pass asks no one, so it never archives over the guard.
      *
-     * @return array{ok:bool, killed:string[], failed:string[], kept:string[]}
+     * @return array{ok:bool, killed:string[], failed:string[], kept:string[], unfinished:string[]}
      */
     public static function cleanup_inactive_sessions(): array
     {
@@ -390,6 +393,7 @@ class SessionLifecycleService
         $killed = [];
         $failed = [];
         $kept = [];
+        $unfinished = [];
         $pinned = SidecarStore::pinned_names();
 
         foreach (TmuxService::list_tracked_tmux_sessions() as $session) {
@@ -402,17 +406,22 @@ class SessionLifecycleService
                 continue;
             }
 
+            if (ArchiveGuard::check($session['name']) !== null) {
+                $unfinished[] = $session['name'];
+                continue;
+            }
+
             $result = TmuxService::tmux_run(['kill-session', '-t', $session['name']]);
 
             if ($result['exit'] === 0) {
-                SidecarStore::delete_sidecar($session['name']);
+                SidecarStore::delete_sidecar($session['name'], 'reaped (idle)');
                 $killed[] = $session['name'];
             } else {
                 $failed[] = $session['name'];
             }
         }
 
-        return ['ok' => empty($failed), 'killed' => $killed, 'failed' => $failed, 'kept' => $kept];
+        return ['ok' => empty($failed), 'killed' => $killed, 'failed' => $failed, 'kept' => $kept, 'unfinished' => $unfinished];
     }
 
     /**

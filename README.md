@@ -73,6 +73,11 @@ from a real one.
   See ["Command line"](#command-line) below and [`docs/cli.md`](docs/cli.md).
 - **Quick Prompt (optional)**: a bearer-token `POST /api/quick-prompt` starts a
   new headless session from a phone shortcut (see "iOS Quick Prompt" below).
+- **Remote MCP server (optional)**: a `POST /mcp` with its own OAuth 2.1 login,
+  so a claude.ai connector can see session end states and, when you allow it,
+  send a session a message or answer its prompt ([docs/mcp.md](docs/mcp.md)).
+- **End-state webhook (optional)**: a signed JSON POST to a URL you choose when a
+  session needs you, errors or finishes ([docs/webhook.md](docs/webhook.md)).
 - **Rename sessions**: from a session card's `...` menu or the session page's
   details, set your own name for any session; leave it empty to go back to the
   agent's title.
@@ -142,7 +147,7 @@ agent-specific notes.
 
 ## Network binding (read this)
 
-There is **no dashboard login** - the network binding *is* its access control. The optional Quick Prompt endpoint additionally requires its own bearer token. This
+There is **no dashboard login** - the network binding *is* its access control. The optional Quick Prompt endpoint additionally requires its own bearer token. The optional MCP server requires its own OAuth token, and only its paths may be exposed publicly ([docs/mcp.md](docs/mcp.md), "Exposing it"). This
 app is intentionally **not** meant to be reachable from the public
 internet - it can create and kill agent sessions on your machine.
 
@@ -272,10 +277,12 @@ For detailed agent version compatibility and known quirks, see [`docs/agent-comp
 ### Claude Code
 
 New Claude sessions run headless by default (below); the tmux runtime
-(`cc-*` sessions) is the alternative. In tmux, five hooks in
+(`cc-*` sessions) is the alternative. In tmux, hooks in
 `~/.claude/settings.json` (`SessionStart`, `PreToolUse`,
 `PermissionRequest`, `UserPromptSubmit`, and `Stop`) maintain transcript
-identity, flow state, permission details, mode, and the last response. The
+identity, flow state, permission details, mode, and the last response;
+`Stop`, `SessionEnd` and `PreCompact` also ask for an immediate history
+import and transcript snapshot ([`docs/hooks.md`](docs/hooks.md)). The
 installer merges only Sessioneer's entries and refuses to overwrite malformed
 JSON. The health check treats `$HOME`, `${HOME}` and a leading `~` as the home
 directory, so a settings file kept in a dotfiles repo with portable paths still
@@ -480,7 +487,7 @@ menu → Add to Home Screen).
 
 ## Web Push notifications
 
-Lets a session that needs you (a pending prompt or a "Waiting on Andres:"
+Lets a session that needs you (a pending prompt or a "Waiting on Andres to run/review/decide:"
 status line) or stopped on an error reach your phone without the tab open and
 polling. While you are away (`sessioneer --away`) a wait pushes at once; otherwise
 after two minutes unanswered. `PUSH_LEVEL_*` in `host-agent/.env.example` chooses

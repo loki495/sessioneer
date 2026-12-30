@@ -55,6 +55,7 @@ class UiController extends Controller
             'sessions' => $sessions,
             'sessionsHtml' => UiView::sessions_html($sessions, $csrfToken, $this->flow_resets($sessions), $inboxConfig['task_url_template'], $listResult['dibs_cards'] ?? []),
             'bareHtml' => UiView::bare_html($bare, $csrfToken),
+            'droppedHtml' => $agentReachable ? UiView::dropped_html($listResult) : '',
             'hooksMissing' => $agentReachable && (bool)($hookResult['ok'] ?? false) && !($hookResult['installed'] ?? false),
             'pushTimerSeconds' => (bool)($pushTimerResult['ok'] ?? false) ? (int)($pushTimerResult['interval_seconds'] ?? 0) : null,
             'vapidPublicKey' => $agentReachable ? (string)(AgentClient::agent_call(['action' => 'push_public_key'])['public_key'] ?? '') : '',
@@ -293,6 +294,193 @@ class UiController extends Controller
         echo json_encode($out);
     }
 
+    public function historyRetention(): void
+    {
+        $this->renderRetention();
+    }
+
+    public function historyRetentionPost(): void
+    {
+        AuthService::start_app_session();
+        if (!AuthService::same_origin_or_no_origin()) {
+            http_response_code(403);
+            echo 'Rejected: cross-origin request.';
+            return;
+        }
+        AuthService::require_csrf();
+        AuthService::close_app_session();
+        $op = is_string($_POST['op'] ?? null) ? $_POST['op'] : '';
+        $request = match ($op) {
+            'approve' => ['action' => 'retention_approve'],
+            'revoke' => ['action' => 'retention_revoke'],
+            'keep' => ['action' => 'retention_pin', 'pinned' => true],
+            'unkeep' => ['action' => 'retention_pin', 'pinned' => false],
+            default => null,
+        };
+        $banner = $request === null ? ['ok' => false, 'message' => 'Unknown retention operation'] : AgentClient::agent_call($request + [
+            'agent' => is_string($_POST['agent'] ?? null) ? $_POST['agent'] : '',
+            'conversation_id' => is_string($_POST['conversation_id'] ?? null) ? $_POST['conversation_id'] : '',
+        ]);
+        $this->renderRetention($banner);
+    }
+
+    /** @param array<string, mixed>|null $banner */
+    private function renderRetention(?array $banner = null): void
+    {
+        AuthService::start_app_session();
+        $token = AuthService::csrf_token();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-store');
+        echo UiView::history_retention_page([
+            'result' => AgentClient::agent_call(['action' => 'retention_list']),
+            'banner' => $banner, 'csrfToken' => $token,
+            'embed' => ($_GET['embed'] ?? $_POST['embed'] ?? '') === '1',
+        ]);
+    }
+
+    /** The History search page: a GET form, one host `history_search` call when a query is given, results rendered on the server. */
+    public function historySearch(): void
+    {
+        AuthService::start_app_session();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-cache');
+
+        $field = static fn (string $key): string => is_string($_GET[$key] ?? null) ? trim($_GET[$key]) : '';
+        $form = ['q' => $field('q'), 'agent' => $field('agent'), 'workdir' => $field('workdir'), 'task' => $field('task'), 'since' => $field('since'), 'until' => $field('until')];
+        $request = ['action' => 'history_search', 'q' => $form['q']];
+        $error = null;
+
+        foreach (['agent', 'workdir'] as $key) {
+            if ($form[$key] !== '') {
+                $request[$key] = $form[$key];
+            }
+        }
+        if ($form['task'] !== '') {
+            if (preg_match('/\A[1-9][0-9]{0,9}\z/', $form['task']) === 1) {
+                $request['task_id'] = (int)$form['task'];
+            } else {
+                $error = 'Task must be a whole number of 1 or more.';
+            }
+        }
+        foreach (['since' => 0, 'until' => 86399] as $key => $offset) {
+            if ($form[$key] === '') {
+                continue;
+            }
+            $day = preg_match('/\A(\d{4})-(\d{2})-(\d{2})\z/', $form[$key], $m) === 1 && checkdate((int)$m[2], (int)$m[3], (int)$m[1])
+                ? gmmktime(0, 0, 0, (int)$m[2], (int)$m[3], (int)$m[1]) : false;
+            if ($day === false) {
+                $error = ucfirst($key) . ' must be a date as YYYY-MM-DD.';
+            } else {
+                $request[$key] = $day + $offset;
+            }
+        }
+        if (mb_strlen($form['q']) > 200) {
+            $error = 'The query is limited to 200 characters.';
+        }
+
+        $result = null;
+        if ($form['q'] !== '' && $error === null) {
+            $result = AgentClient::agent_call($request);
+        }
+
+        echo UiView::history_search_page(['form' => $form, 'result' => $result, 'error' => $error, 'embed' => ($_GET['embed'] ?? '') === '1']);
+    }
+
+    public function attention(): void
+    {
+        AuthService::start_app_session();
+        $csrfToken = AuthService::csrf_token();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-cache');
+
+        $all = ($_GET['all'] ?? '') === '1';
+        echo UiView::attention_page([
+            'result' => AgentClient::agent_call(['action' => 'attention']),
+            'projects' => $all ? AgentClient::agent_call(['action' => 'project_status']) : null,
+            'all' => $all,
+            'embed' => ($_GET['embed'] ?? '') === '1',
+            'csrfToken' => $csrfToken,
+        ]);
+    }
+
+    public function attentionCount(): void
+    {
+        $this->start_readonly_json();
+        $result = AgentClient::agent_call(['action' => 'attention_count']);
+        $ok = ($result['ok'] ?? false) === true;
+        echo json_encode(['ok' => $ok, 'count' => $ok && is_int($result['count'] ?? null) ? $result['count'] : null]);
+    }
+
+    /** The Loose ends page: one host `loose_ends` call, grouped by case and rendered on the server. */
+    public function looseEnds(): void
+    {
+        AuthService::start_app_session();
+        AuthService::close_app_session();
+        header('Cache-Control: private, no-cache');
+
+        $given = $_GET['days'] ?? null;
+        $days = is_string($given) ? trim($given) : '';
+        $request = ['action' => 'loose_ends'];
+        $error = null;
+        if ($given !== null && !is_string($given)) {
+            $error = 'Days must be a whole number from 1 to 365.';
+        } elseif ($days !== '') {
+            if (preg_match('/\A[0-9]{1,3}\z/', $days) === 1 && (int)$days >= 1 && (int)$days <= 365) {
+                $request['days'] = (int)$days;
+            } else {
+                $error = 'Days must be a whole number from 1 to 365.';
+            }
+        }
+
+        echo UiView::loose_ends_page([
+            'days' => $days,
+            'result' => $error === null ? AgentClient::agent_call($request) : null,
+            'error' => $error,
+            'embed' => ($_GET['embed'] ?? '') === '1',
+        ]);
+    }
+
+    /** The Project status page: one card per project plus the cross-project stale list, from the host agent's cached page. */
+    public function projectStatus(): void
+    {
+        AuthService::start_app_session();
+        AuthService::close_app_session();
+        // The page is a cached snapshot with its own "as of" line; a browser copy older than that would contradict it.
+        header('Cache-Control: private, no-cache');
+
+        echo UiView::project_status_page([
+            'result' => AgentClient::agent_call(['action' => 'project_status']),
+            'embed' => ($_GET['embed'] ?? '') === '1',
+        ]);
+    }
+
+    /** The same body as the page, as JSON: the page replaces itself with it while the host agent refreshes a stale cache. */
+    public function projectStatusData(): void
+    {
+        $this->start_readonly_json();
+
+        $result = AgentClient::agent_call(['action' => 'project_status']);
+
+        echo json_encode([
+            'ok' => ($result['ok'] ?? false) === true,
+            'stale' => ($result['cache']['stale'] ?? false) === true,
+            'html' => UiView::project_status_html($result),
+        ]);
+    }
+
+    /** One project's 7-day timeline as rendered markup; the key is only a lookup, the host agent decides what it names. */
+    public function projectTimeline(): void
+    {
+        $this->start_readonly_json();
+
+        $project = substr(trim((string)($_GET['project'] ?? '')), 0, 100);
+        $result = AgentClient::agent_call(['action' => 'project_timeline', 'project' => $project]);
+
+        echo json_encode(($result['ok'] ?? false) === true
+            ? ['ok' => true, 'html' => UiView::project_timeline_html($result)]
+            : ['ok' => false, 'message' => (string)($result['message'] ?? 'Unknown error')]);
+    }
+
     /** A valid at job number: ASCII digits, no leading zero. */
     private static function wake_job(mixed $value): ?int
     {
@@ -394,6 +582,9 @@ class UiController extends Controller
                 'runtime' => (string)($_POST['runtime'] ?? ''),
             ]),
             'mark_all_seen' => AgentClient::agent_call(['action' => 'mark_all_seen']),
+            'dropped_resume' => $this->dropped_resume(),
+            'attention_continue' => $this->attention_continue(),
+            'attention_prefill' => $this->attention_prefill(),
             'ask_context' => AgentClient::agent_call(['action' => 'ask_context', 'session' => is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '']),
             'bulk_check' => $this->bulk_check(),
             'bulk_send' => $this->bulk_send(),
@@ -421,8 +612,8 @@ class UiController extends Controller
             'flow_offer_dismiss' => $this->flow_offer_dismiss(),
             'flow_judge' => $this->flow_judge(),
             'flow_schedule' => $this->flow_schedule(),
-            'kill' => $this->agent_plain(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? ''), 'force' => true]),
-            'archive_idle' => $this->agent_plain(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? '')]),
+            'kill' => $this->archive(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? ''), 'force' => true]),
+            'archive_idle' => $this->archive(['action' => 'launch_kill', 'target' => (string)($_POST['session'] ?? '')]),
             'take_over' => $this->take_over(),
             'take_over_confirm' => trim((string)($_POST['agent_session_id'] ?? '')) === ''
                 ? ['ok' => false, 'message' => 'Pick a conversation to resume']
@@ -443,6 +634,52 @@ class UiController extends Controller
         };
 
         echo json_encode($result);
+    }
+
+    /**
+     * Read-only: the prompt and task the New Session form is prefilled with; the host re-validates both values.
+     *
+     * @return array<string, mixed>
+     */
+    private function attention_prefill(): array
+    {
+        $id = $_POST['plan_id'] ?? null;
+        if (!is_string($id) || preg_match('/\A[1-9][0-9]{0,9}\z/', $id) !== 1) {
+            return ['ok' => false, 'message' => 'A numeric plan id is required'];
+        }
+        $mode = $_POST['mode'] ?? null;
+        if ($mode !== 'continue' && $mode !== 'manager') {
+            return ['ok' => false, 'message' => 'The mode must be continue or manager'];
+        }
+
+        return AgentClient::agent_call(['action' => 'attention_prefill', 'plan_id' => $id, 'mode' => $mode]);
+    }
+
+    /** @return array<string, mixed> */
+    private function attention_continue(): array
+    {
+        $id = $_POST['plan_id'] ?? null;
+        if (!is_string($id) || preg_match('/\A[1-9][0-9]{0,9}\z/', $id) !== 1) {
+            return ['ok' => false, 'message' => 'A numeric plan id is required'];
+        }
+
+        return AgentClient::agent_call_attention_continue(['action' => 'attention_continue', 'plan_id' => $id]);
+    }
+
+    /**
+     * The id is checked here only to keep junk off the socket; the host re-validates it and reads the workdir itself.
+     *
+     * @return array<string, mixed>
+     */
+    private function dropped_resume(): array
+    {
+        $id = $_POST['task_id'] ?? null;
+
+        if (!is_string($id) || preg_match('/\A[1-9][0-9]{0,9}\z/', $id) !== 1) {
+            return ['ok' => false, 'message' => 'A numeric task id is required'];
+        }
+
+        return AgentClient::agent_call(['action' => 'dropped_resume', 'task_id' => $id]);
     }
 
     /** @return array<string, mixed> */
@@ -768,6 +1005,22 @@ class UiController extends Controller
             $params['profile'] = $profile;
         }
 
+        $task = is_string($_POST['task_id'] ?? null) ? trim($_POST['task_id']) : (isset($_POST['task_id']) ? 'invalid' : '');
+
+        if ($task !== '') {
+            if (preg_match('/\A[1-9][0-9]{0,9}\z/', $task) !== 1) {
+                return ['ok' => false, 'message' => 'Dibs task must be a Dibs id, digits only'];
+            }
+
+            $params['task_id'] = (int)$task;
+        }
+
+        $noTask = is_string($_POST['no_task_reason'] ?? null) ? trim($_POST['no_task_reason']) : '';
+
+        if ($noTask !== '') {
+            $params['no_task_reason'] = $noTask;
+        }
+
         // The UI runs everything headless; Antigravity is tmux-only, so it cannot be created here.
         if ($params['agent'] === 'antigravity') {
             return ['ok' => false, 'message' => 'Antigravity needs a terminal and is not available in this UI.'];
@@ -794,7 +1047,7 @@ class UiController extends Controller
         $sent = AgentClient::agent_call(['action' => 'send_message', 'session' => $query['session'], 'text' => $prompt, 'attachment_paths' => []]);
 
         if (!($sent['ok'] ?? false)) {
-            $created['notice'] = 'Session created, but the first message was not sent: ' . (string)($sent['message'] ?? 'unknown error');
+            $created['notice'] = trim('Session created, but the first message was not sent: ' . (string)($sent['message'] ?? 'unknown error') . ' ' . (string)($created['notice'] ?? ''));
         }
 
         return $created;
@@ -1042,10 +1295,15 @@ class UiController extends Controller
         $killed = $result['killed'] ?? [];
         $failed = $result['failed'] ?? [];
         $kept = $result['kept'] ?? [];
+        $unfinished = $result['unfinished'] ?? [];
         $message = count($killed) > 0 ? 'Killed: ' . implode(', ', $killed) : 'No sessions inactive for more than 12h';
 
         if (!empty($kept)) {
             $message .= ' (kept pinned: ' . implode(', ', $kept) . ')';
+        }
+
+        if (!empty($unfinished)) {
+            $message .= ' (kept unfinished: ' . implode(', ', $unfinished) . ')';
         }
 
         if (!empty($failed)) {
@@ -1053,6 +1311,30 @@ class UiController extends Controller
         }
 
         return ['ok' => (bool)($result['ok'] ?? false), 'message' => $message];
+    }
+
+    /**
+     * The host validates force_archive; an empty one is left off so the archive guard still runs. A guard refusal keeps
+     * needs_archive_confirm and archive_guard so the page can ask for a confirmation and resend.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private function archive(array $params): array
+    {
+        $reason = $_POST['force_archive'] ?? null;
+        if (is_string($reason) && $reason !== '') {
+            $params['force_archive'] = $reason;
+        }
+        $result = AgentClient::agent_call($params);
+        $ok = (bool)($result['ok'] ?? false);
+        $out = ['ok' => $ok, 'message' => (string)($result['message'] ?? 'Unknown error')];
+        if (!$ok && ($result['needs_archive_confirm'] ?? null) === true) {
+            $out['needs_archive_confirm'] = true;
+            $out['archive_guard'] = is_array($result['archive_guard'] ?? null) ? $result['archive_guard'] : null;
+        }
+
+        return $out;
     }
 
     /**
@@ -1082,6 +1364,10 @@ class UiController extends Controller
 
         if ($ok && is_string($result['name'] ?? null) && $result['name'] !== '') {
             $out['redirect'] = '/session?session=' . urlencode($result['name']);
+        }
+
+        if ($ok && is_string($result['warning'] ?? null) && $result['warning'] !== '') {
+            $out['notice'] = $result['warning'];
         }
 
         return $out;

@@ -46,9 +46,9 @@ $now = time();
 function iub_rows(int $now): array
 {
     return array_reverse([
-        inbox_ui_row('n-old', 'needs_you', ['project' => 'Beta', 'since' => $now - 9000, 'activity' => $now - 9000]),
-        inbox_ui_row('n-mid', 'needs_you', ['project' => 'Beta', 'since' => $now - 3000, 'activity' => $now - 3000]),
-        inbox_ui_row('n-new', 'needs_you_status', ['project' => 'alpha', 'since' => $now - 600, 'activity' => $now - 100]),
+        inbox_ui_row('n-old', 'needs_prompt', ['project' => 'Beta', 'since' => $now - 9000, 'activity' => $now - 9000]),
+        inbox_ui_row('n-mid', 'needs_prompt', ['project' => 'Beta', 'since' => $now - 3000, 'activity' => $now - 3000]),
+        inbox_ui_row('n-new', 'needs_decide', ['project' => 'alpha', 'since' => $now - 600, 'activity' => $now - 100]),
         inbox_ui_row('r-1', 'running', ['project' => 'Gamma', 'activity' => $now - 100]),
         inbox_ui_row('r-2', 'running', ['project' => 'alpha', 'activity' => $now - 50]),
         inbox_ui_row('p-1', 'problem', ['project' => 'Gamma', 'activity' => $now - 700]),
@@ -64,6 +64,8 @@ function iub_rows(int $now): array
 /** The visible, whitespace-collapsed text of one card. */
 function iub_card_text(array &$page, string $name): string
 {
+    cdp_evaluate($page, '(function () { var c = document.querySelector(".ui-card[data-session=" + JSON.stringify(' . json_encode($name) . ') + "]"); var t = c && c.querySelector("[data-act=toggle-more]"); if (t && !c.classList.contains("is-open")) { t.click(); } }())');
+
     return (string)ibb($page, 'window.__ib.cardText(' . json_encode($name) . ')');
 }
 
@@ -168,8 +170,8 @@ $group = static function (string $title, callable $body) use (&$page): void {
     });
 };
 
-$sectionTitles = ['Needs you (3)', 'Ready for you (2)', 'Running (2)', 'Waiting (2)', 'Idle (2)', 'Problems (1)'];
-$buckets = ['needs_you', 'your_move', 'running', 'waiting', 'idle', 'problem'];
+$sectionTitles = ['Running (2)', 'Problems (1)', 'Blocked on a prompt (2)', 'Waiting on your decision or input (1)', 'Waiting (2)', 'Ready for you (2)', 'Idle (2)'];
+$buckets = ['running', 'problem', 'needs_prompt', 'needs_decide', 'waiting', 'your_move', 'idle'];
 
 try {
     foreach (ibb_viewports() as [$width, $height, $mobile]) {
@@ -180,9 +182,9 @@ try {
         $group("{$tag}: Inbox is the default view, one section per non-empty bucket in bucket order", static function () use (&$page, $base, $tag, $sectionTitles, $buckets): void {
             assert_true(ibb_open($page, $base, '/', [], true, 12), "{$tag}: the dashboard loads with 12 cards");
             $read = ibb_sections($page) ?? ['groups' => [], 'orphans' => ['unreadable']];
-            assert_equal($buckets, ibb_section_keys($page), "{$tag}: the six sections, in bucket order");
+            assert_equal($buckets, ibb_section_keys($page), "{$tag}: the seven sections, in bucket order");
             assert_equal($sectionTitles, ibb_section_texts($page), "{$tag}: each headed \"<Label> (N)\"");
-            assert_equal([3, 2, 2, 2, 2, 1], array_map(static fn (array $s): mixed => $s['count'], $read['groups']), "{$tag}: with data-count");
+            assert_equal([2, 1, 2, 1, 2, 2, 2], array_map(static fn (array $s): mixed => $s['count'], $read['groups']), "{$tag}: with data-count");
             assert_equal([], $read['orphans'], "{$tag}: no card sits outside a section");
             assert_equal(true, ibb($page, "window.__ib.viewOn().indexOf('inbox') !== -1 || document.querySelectorAll('[data-inbox-section]').length > 0"), "{$tag}: the Inbox view is on");
             assert_equal(false, ibb($page, "document.getElementById('ui-session-filters').open"), "{$tag}: filters are collapsed initially");
@@ -190,9 +192,9 @@ try {
             ibb($page, "document.querySelector('#ui-session-filters summary').click(); true");
             assert_equal(true, ibb($page, "window.__ib.shown(document.getElementById('ui-agent-filter'))"), "{$tag}: filters open when tapped");
             ibb($page, "document.querySelector('#ui-session-filters summary').click(); true");
-            assert_equal(true, ibb($page, "(function () { var g = document.querySelector('[data-inbox-section=needs_you]'); return !!g && getComputedStyle(g).borderLeftWidth !== '0px' && g.scrollWidth <= g.clientWidth; }())"), "{$tag}: status group has a visible edge and no horizontal overflow");
+            assert_equal(true, ibb($page, "(function () { var g = document.querySelector('[data-inbox-section=needs_prompt]'); return !!g && getComputedStyle(g).borderLeftWidth !== '0px' && g.scrollWidth <= g.clientWidth; }())"), "{$tag}: status group has a visible edge and no horizontal overflow");
             if ($tag === '1440px') {
-                assert_equal(true, ibb($page, "(function () { var a = document.querySelector('[data-inbox-section=needs_you]').getBoundingClientRect(); var b = document.querySelector('[data-inbox-section=your_move]').getBoundingClientRect(); return b.top >= a.bottom - 1 && Math.abs(a.left - b.left) < 2 && a.width <= 380; }())"), 'desktop: status groups stack in the 380px sidebar');
+                assert_equal(true, ibb($page, "(function () { var a = document.querySelector('[data-inbox-section=needs_prompt]').getBoundingClientRect(); var b = document.querySelector('[data-inbox-section=your_move]').getBoundingClientRect(); return b.top >= a.bottom - 1 && Math.abs(a.left - b.left) < 2 && a.width <= 380; }())"), 'desktop: status groups stack in the 380px sidebar');
             }
             if (getenv('SESSIONEER_VISUAL_SCREENSHOTS') === '1') {
                 foreach (['light', 'dark'] as $theme) {
@@ -206,7 +208,7 @@ try {
         $group("{$tag}: card attributes", static function () use (&$page, $now, $tag): void {
             $attrs = static fn (string $name): array => (array)ibb($page, 'window.__ib.attrs(' . json_encode($name) . ')');
             $old = $attrs('n-old');
-            assert_equal('needs_you', $old['data-bucket'] ?? null, "{$tag}: data-bucket");
+            assert_equal('needs_prompt', $old['data-bucket'] ?? null, "{$tag}: data-bucket");
             assert_equal($now - 9000, (int)($old['data-since'] ?? 0), "{$tag}: data-since is the inbox since");
             assert_equal($now - 9000, (int)($old['data-activity'] ?? 0), "{$tag}: data-activity");
             assert_equal('beta', $old['data-project'] ?? null, "{$tag}: data-project is the key");
@@ -218,7 +220,7 @@ try {
         });
 
         $group("{$tag}: Inbox sort order", static function () use (&$page, $tag): void {
-            assert_equal(['n-old', 'n-mid', 'n-new'], ibb_section_cards($page, 'needs_you'), "{$tag}: needs you: oldest waiting first");
+            assert_equal(['n-old', 'n-mid'], ibb_section_cards($page, 'needs_prompt'), "{$tag}: prompts: oldest waiting first");
             assert_equal(['r-2', 'r-1'], ibb_section_cards($page, 'running'), "{$tag}: running: newest activity first");
             assert_equal(['p-1'], ibb_section_cards($page, 'problem'), "{$tag}: problems");
             assert_equal(['w-2', 'w-1'], ibb_section_cards($page, 'waiting'), "{$tag}: waiting: newest activity first");
@@ -243,8 +245,8 @@ try {
         $group("{$tag}: exhausted quota groups every source state and splits wakes", static function () use (&$page, $base, $tag, $set, $now): void {
             $wake = ['count' => 1, 'next_at' => $now + 3600, 'next_at_local' => '2026-01-01 13:00'];
             $set([
-                inbox_ui_row('quota-blocked', 'needs_you', ['quota_exhausted' => true]),
-                inbox_ui_row('quota-status', 'needs_you_status', ['quota_exhausted' => true, 'pending_wake' => $wake]),
+                inbox_ui_row('quota-blocked', 'needs_prompt', ['quota_exhausted' => true]),
+                inbox_ui_row('quota-status', 'needs_decide', ['quota_exhausted' => true, 'pending_wake' => $wake]),
                 inbox_ui_row('quota-error', 'problem', ['quota_exhausted' => true]),
                 inbox_ui_row('quota-idle', 'idle', ['quota_exhausted' => true, 'pending_wake' => $wake]),
                 inbox_ui_row('quota-working', 'running', ['quota_exhausted' => true]),
@@ -252,14 +254,14 @@ try {
                 inbox_ui_row('unknown', 'problem', ['quota_exhausted' => null]),
             ]);
             assert_true(ibb_open($page, $base, '/', [], true, 7), "{$tag}: quota examples load");
-            assert_equal(['idle', 'quota', 'problem'], ibb_section_keys($page), "{$tag}: quota precedes problems and unknown/available remain in their buckets");
+            assert_equal(['quota', 'problem', 'idle'], ibb_section_keys($page), "{$tag}: quota precedes problems and unknown/available remain in their buckets");
             assert_equal(5, ibb_section($page, 'quota')['count'] ?? null, "{$tag}: all five exhausted sessions are grouped");
             $names = static fn (string $wakeState): mixed => ibb($page, "Array.prototype.map.call(document.querySelectorAll('[data-quota-wake=\"{$wakeState}\"] .ui-card'), function (c) { return c.getAttribute('data-session'); }).sort()");
             assert_equal(['quota-idle', 'quota-status'], $names('1'), "{$tag}: sessions with a wake are together");
             assert_equal(['quota-blocked', 'quota-error', 'quota-working'], $names('0'), "{$tag}: sessions without a wake are together");
-            assert_equal('2', ibb($page, "document.getElementById('ui-round-open').getAttribute('data-count')"), "{$tag}: needs-you sessions remain in the answer round");
+            assert_equal('1', ibb($page, "document.getElementById('ui-round-open').getAttribute('data-count')"), "{$tag}: only the prompt enters the answer round");
             ibb($page, "document.getElementById('ui-round-open').click(); true");
-            assert_true(ibb_wait($page, "document.getElementById('ui-round-dialog').open && document.querySelector('#ui-round-dialog [data-round-progress]').textContent.indexOf('1 of 2') !== -1"), "{$tag}: answer round opens for the quota-exhausted sessions");
+            assert_true(ibb_wait($page, "document.getElementById('ui-round-dialog').open && document.querySelector('#ui-round-dialog [data-round-progress]').textContent.indexOf('1 of 1') !== -1"), "{$tag}: answer round opens for the quota-exhausted prompt");
             ibb($page, "document.getElementById('ui-round-dialog').close(); true");
             if (getenv('SESSIONEER_UI_SCREENSHOTS') === '1') {
                 cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', 'light')");
@@ -277,7 +279,7 @@ try {
 
         $group("{$tag}: text filter follows views and polls", static function () use (&$page, $base, $tag, $set, $now): void {
             $rows = [
-                inbox_ui_row('session-alpha', 'needs_you', ['title' => 'North Star', 'project' => 'Shop', 'tags' => ['urgent']]),
+                inbox_ui_row('session-alpha', 'needs_prompt', ['title' => 'North Star', 'project' => 'Shop', 'tags' => ['urgent']]),
                 inbox_ui_row('session-beta', 'running', ['agent_session_id' => '01234567-89ab-4def-8123-123456789abc', 'title' => 'Other work', 'project' => 'Docs', 'last_message' => ['role' => 'assistant', 'blocks' => [['kind' => 'text', 'text' => 'Finished marmalade']]]]),
                 inbox_ui_row('session-gamma', 'idle', ['title' => 'Resting', 'project' => 'Shop', 'quota_exhausted' => true]),
             ];
@@ -330,9 +332,9 @@ try {
         });
 
         $group("{$tag}: an empty bucket has no section", static function () use (&$page, $base, $tag, $set, $now): void {
-            $set([inbox_ui_row('only-1', 'needs_you', ['since' => $now - 100]), inbox_ui_row('only-2', 'idle')]);
+            $set([inbox_ui_row('only-1', 'needs_prompt', ['since' => $now - 100]), inbox_ui_row('only-2', 'idle')]);
             ibb_open($page, $base, '/', [], true, 2);
-            assert_equal(['needs_you', 'idle'], ibb_section_keys($page), "{$tag}: only the two non-empty buckets are shown");
+            assert_equal(['needs_prompt', 'idle'], ibb_section_keys($page), "{$tag}: only the two non-empty buckets are shown");
             $set(iub_rows($now));
         });
     }
@@ -342,7 +344,7 @@ try {
     $group('Remembered per device: view, section state, focus', static function () use (&$page, $base): void {
         ibb_open($page, $base, '/', [], true, 12);
         assert_true(ibb($page, "['inbox', 'projects', 'list'].every(function (v) { return !!document.querySelector('[data-view=\"' + v + '\"]'); })") === true, 'the toggle has [data-view] inbox, projects and list');
-        assert_true(ibb($page, "window.__ib.toggleSection('running')") === true && ibb($page, "window.__ib.toggleSection('needs_you')") === true, 'Running is opened and Needs you is closed');
+        assert_true(ibb($page, "window.__ib.toggleSection('running')") === true && ibb($page, "window.__ib.toggleSection('needs_prompt')") === true, 'Running is opened and Needs you is closed');
         assert_true(ibb_view($page, 'projects'), 'Projects is chosen');
         iub_reload($page, $base, 12);
         assert_equal('projects', iub_mode($page), 'after a reload the Projects view is still the one shown');
@@ -350,13 +352,37 @@ try {
         iub_reload($page, $base, 12);
         assert_equal('inbox', iub_mode($page), 'after a reload the Inbox view is shown');
         assert_equal(['r-2', 'r-1'], ibb_section($page, 'running')['shownCards'] ?? null, 'Running stays open after a reload');
-        assert_equal([], ibb_section($page, 'needs_you')['shownCards'] ?? ['x'], 'Needs you stays closed');
+        assert_equal([], ibb_section($page, 'needs_prompt')['shownCards'] ?? ['x'], 'Needs you stays closed');
         assert_equal([], ibb_section($page, 'idle')['shownCards'] ?? ['x'], 'Idle is still at its default, closed');
         assert_true(ibb_view($page, 'list'), 'List is chosen');
         iub_reload($page, $base, 12);
         assert_equal('list', iub_mode($page), 'after a reload the List view is shown');
         ibb($page, "document.getElementById('ui-session-filters').open = true; true");
         assert_equal(true, ibb($page, "(function () { var f = document.querySelector('.ui-filters'); return !!f && window.__ib.shown(f); }())"), 'with the All / Needs input / Working / Idle filters');
+    });
+
+    $group('All waiting kinds have distinct sections and other-kind counts', static function () use (&$page, $base, $set, $now): void {
+        $rows = [
+            inbox_ui_row('p', 'problem'),
+            inbox_ui_row('prompt', 'needs_prompt', ['inbox' => ['other_kinds' => ['run', 'review', 'decide'], 'waits' => [
+                ['kind' => 'run', 'text' => 'Run one'], ['kind' => 'run', 'text' => 'Run two'],
+                ['kind' => 'review', 'text' => 'Review one'], ['kind' => 'decide', 'text' => 'Decide one'],
+            ]]]),
+            inbox_ui_row('run', 'needs_run', ['since' => $now - 400]),
+            inbox_ui_row('review', 'needs_review', ['since' => $now - 300]),
+            inbox_ui_row('decide', 'needs_decide', ['since' => $now - 200]),
+        ];
+        $set($rows);
+        ibb_open($page, $base, '/', [], true, 5);
+        assert_equal(['problem', 'needs_prompt', 'needs_run', 'needs_review', 'needs_decide'], ibb_section_keys($page), 'all four waiting kinds follow Problems');
+        assert_equal(['Problems (1)', 'Blocked on a prompt (1)', 'Waiting on you to run something (1)', 'Waiting for your review (1)', 'Waiting on your decision or input (1)'], ibb_section_texts($page), 'each section has its own label and count');
+        $text = iub_card_text($page, 'prompt');
+        foreach (['Run (2)', 'Review (1)', 'Decide (1)'] as $chip) {
+            assert_contains($chip, $text, "other-kind chip {$chip} counts the matching waits");
+        }
+        assert_equal('1', ibb($page, "String(document.getElementById('ui-round-open').getAttribute('data-count'))"), 'only the prompt enters the round');
+        assert_equal('5 interactive sessions. Past 3 is hard to keep in mind: finish or park one.', iub_warning($page, 'ui-interactive-warning'), 'all four waiting kinds count as interactive alongside the problem');
+        $set(iub_rows($now));
     });
 
     $group('List view is the old flat list', static function () use (&$page, $base, $now): void {
@@ -378,7 +404,7 @@ try {
         assert_equal(['alpha', 'beta', 'gamma'], array_column($read['groups'], 'key'), 'one [data-lane] per project key, sorted by label ignoring case');
         assert_equal([], $read['orphans'], 'no card outside a lane');
         $by = array_column($read['groups'], null, 'key');
-        assert_equal(['n-new', 'r-2', 'w-2', 'i-1'], $by['alpha']['cards'] ?? null, 'alpha: needs you, running, waiting, idle');
+        assert_equal(['r-2', 'n-new', 'w-2', 'i-1'], $by['alpha']['cards'] ?? null, 'alpha: running, decide, waiting, idle');
         assert_equal(['n-old', 'n-mid', 'w-1', 'y-2'], $by['beta']['cards'] ?? null, 'Beta: the two needs-you cards oldest first, then waiting, then ready');
         assert_equal(['r-1', 'p-1', 'y-1', 'i-2'], $by['gamma']['cards'] ?? null, 'Gamma: running, problem, ready, idle');
         assert_equal([4, 4, 4], [$by['alpha']['count'] ?? null, $by['beta']['count'] ?? null, $by['gamma']['count'] ?? null], 'data-count is the number of cards');
@@ -386,7 +412,7 @@ try {
         assert_equal(1, preg_match('/^alpha \(4\)\s+1 need you$/', (string)($by['alpha']['text'] ?? '')), 'the alpha header reads "alpha (4)" and "1 need you"');
         assert_equal(1, preg_match('/^Beta \(4\)\s+2 need you$/', (string)($by['beta']['text'] ?? '')), 'the Beta header reads "Beta (4)" and "2 need you"');
         assert_equal(1, preg_match('/^Gamma \(4\)$/', (string)($by['gamma']['text'] ?? '')), 'the Gamma header has no need-you part when the count is zero');
-        assert_equal('3', ibb($page, "String(document.getElementById('ui-round-open').getAttribute('data-count'))"), 'the Answer round button (#ui-round-open) shows above Projects too, with data-count 3');
+        assert_equal('2', ibb($page, "String(document.getElementById('ui-round-open').getAttribute('data-count'))"), 'the Answer round counts only the two prompts');
     });
 
     $group('Counts: badge, title and subtitle count needs-you', static function () use (&$page, $base): void {
@@ -419,7 +445,7 @@ try {
     $group('Interactive warning: more than the configured limit of non-worker sessions in needs you, running, ready or problem', static function () use (&$page, $base, $set, $now): void {
         $warning = static fn (int $n, int $limit): string => "{$n} interactive sessions. Past {$limit} is hard to keep in mind: finish or park one.";
         $cfg = static fn (int $limit): array => ['list_extra' => ['inbox_config' => ['interactive_limit' => $limit, 'summary_enabled' => true, 'task_url_template' => null]]];
-        $three = [inbox_ui_row('a1', 'needs_you'), inbox_ui_row('a2', 'running'), inbox_ui_row('a3', 'your_move'), inbox_ui_row('a4', 'waiting'), inbox_ui_row('a5', 'idle'), inbox_ui_row('a6', 'idle')];
+        $three = [inbox_ui_row('a1', 'needs_prompt'), inbox_ui_row('a2', 'running'), inbox_ui_row('a3', 'your_move'), inbox_ui_row('a4', 'waiting'), inbox_ui_row('a5', 'idle'), inbox_ui_row('a6', 'idle')];
         $set($three, $cfg(3));
         ibb_open($page, $base, '/', [], true, 6);
         assert_equal(null, iub_warning($page, 'ui-interactive-warning'), 'exactly 3 interactive (waiting and idle do not count): no warning');
@@ -442,7 +468,7 @@ try {
         assert_equal($warning(3, 2), iub_warning($page, 'ui-new-interactive-warning'), 'and so does the New session sheet');
 
         $set(array_merge($three, [
-            inbox_ui_row('w1', 'needs_you', ['kind' => 'worker', 'parent_session_id' => 'a1', 'launched_by' => 'a1']),
+            inbox_ui_row('w1', 'needs_prompt', ['kind' => 'worker', 'parent_session_id' => 'a1', 'launched_by' => 'a1']),
             inbox_ui_row('w2', 'running', ['kind' => 'worker', 'parent_session_id' => 'a1', 'launched_by' => 'a1']),
         ]), $cfg(3));
         ibb_open($page, $base, '/', ['v2-show-workers' => '1'], true, 8);
@@ -457,14 +483,14 @@ try {
 
     $group('Card: state line, fact chips, since-you-looked', static function () use (&$page, $base, $set, $now): void {
         $commit = ['sha' => 'abc1234' . str_repeat('d', 33), 'subject' => 'Add inbox tests'];
-        $full = inbox_ui_row('f-1', 'needs_you_status', [
+        $full = inbox_ui_row('f-1', 'needs_decide', [
             'since' => $now - 7230, 'activity' => $now - 100,
             'inbox' => ['blocks' => 2, 'unread' => true, 'changes' => ['goal', 'state', 'now', 'decided', 'last_commit', 'last_test']],
             'record' => [
                 'goal' => ['value' => 'Name the project', 'at' => $now - 8000], 'task' => ['value' => 42, 'at' => $now - 8000],
                 'now' => ['value' => 'writing the tests', 'at' => $now - 500], 'decided' => ['value' => ['Decided by default: use haiku'], 'at' => $now - 400],
                 'last_commit' => ['value' => $commit, 'at' => $now - 300], 'last_test' => ['value' => ['command' => 'pest', 'ok' => true], 'at' => $now - 200],
-                'state' => ['value' => 'Waiting on Andres: pick a name', 'at' => $now - 7230],
+                'state' => ['value' => 'Waiting on Andres to decide: pick a name', 'at' => $now - 7230],
             ],
         ]);
         $stateOnly = inbox_ui_row('f-2', 'your_move', ['record' => ['state' => ['value' => 'All planned work is done.', 'at' => $now - 900]], 'inbox' => ['changes' => ['state', 'last_commit']]]);
@@ -508,7 +534,7 @@ try {
     });
 
     $group('The task chip is a link when the host sends a task url template', static function () use (&$page, $base, $set, $now): void {
-        $row = inbox_ui_row('t-1', 'needs_you_status', ['since' => $now - 100, 'record' => ['task' => ['value' => 42, 'at' => $now - 900]]]);
+        $row = inbox_ui_row('t-1', 'needs_decide', ['since' => $now - 100, 'record' => ['task' => ['value' => 42, 'at' => $now - 900]]]);
         $chipLink = static fn (): mixed => ibb($page, "(function () { var c = window.__ib.card('t-1'); var all = Array.prototype.slice.call(c.querySelectorAll('a, button, span, b, small, div')); var chip = all.filter(function (e) { return !e.children.length && window.__ib.norm(e.textContent) === 'task 42'; })[0]; if (!chip) { return {found: false}; } var a = chip.closest('a'); return {found: true, href: a ? a.getAttribute('href') : null}; }())");
         $set([$row], ['list_extra' => ['inbox_config' => ['interactive_limit' => 3, 'summary_enabled' => true, 'task_url_template' => 'https://tasks.example/task/{id}']]]);
         ibb_open($page, $base, '/', [], true, 1);
@@ -613,7 +639,7 @@ try {
 
     $group('Filters apply to all three views', static function () use (&$page, $base, $set, $now): void {
         $rows = iub_rows($now);
-        $rows[] = inbox_ui_row('work-1', 'needs_you', ['project' => 'alpha', 'profile' => 'work', 'since' => $now - 100, 'tags' => ['urgent']]);
+        $rows[] = inbox_ui_row('work-1', 'needs_prompt', ['project' => 'alpha', 'profile' => 'work', 'since' => $now - 100, 'tags' => ['urgent']]);
         $set($rows);
         ibb_open($page, $base, '/', [], true, 13);
         iub_select($page, 'ui-profile-filter', 'work');
@@ -624,7 +650,7 @@ try {
         }
 
         ibb_view($page, 'inbox');
-        assert_equal(['needs_you'], ibb_section_keys($page), 'profile filter, Inbox: only the one non-empty section');
+        assert_equal(['needs_prompt'], ibb_section_keys($page), 'profile filter, Inbox: only the one non-empty section');
         assert_equal('1', ibb($page, "String(document.getElementById('ui-round-open').getAttribute('data-count'))"), 'and the Answer round counts what is left (1)');
         iub_select($page, 'ui-profile-filter', '');
         iub_select($page, 'ui-tag-filter', 'urgent');
@@ -679,7 +705,7 @@ try {
         $rows = [];
 
         foreach (['x1', 'x2', 'x3', 'x4'] as $i => $name) {
-            $rows[] = inbox_ui_row($name, 'needs_you', ['since' => $now - 1000 - $i]);
+            $rows[] = inbox_ui_row($name, 'needs_prompt', ['since' => $now - 1000 - $i]);
         }
 
         $set($rows);
@@ -728,7 +754,7 @@ try {
 
     $group('Lanes: side by side with horizontal scroll from 900 px, collapsible below', static function () use (&$page, $base, $set): void {
         $projects = ['alpha', 'beta', 'delta', 'epsilon', 'zeta', 'kappa'];
-        $set(array_map(static fn (string $p): array => inbox_ui_row("l-{$p}", 'needs_you', ['project' => $p]), $projects));
+        $set(array_map(static fn (string $p): array => inbox_ui_row("l-{$p}", 'needs_prompt', ['project' => $p]), $projects));
 
         cdp_set_viewport($page, 1050, 900, 1.0, false);
         ibb_open($page, $base, '/', [], true, 6);
@@ -750,7 +776,7 @@ try {
         assert_true($after !== $before, '390: and collapses or expands that lane');
     });
     $group('The task chip link is tappable: it opens the task url in a new tab, not the session page (Contract 14.9)', static function () use (&$page, $base, $set, $now): void {
-        $row = inbox_ui_row('t-2', 'needs_you_status', ['since' => $now - 100, 'record' => ['task' => ['value' => 42, 'at' => $now - 900]]]);
+        $row = inbox_ui_row('t-2', 'needs_decide', ['since' => $now - 100, 'record' => ['task' => ['value' => 42, 'at' => $now - 900]]]);
         $config = ['list_extra' => ['inbox_config' => ['interactive_limit' => 3, 'summary_enabled' => true, 'task_url_template' => 'https://tasks.example/task/{id}']]];
         $probe = "(function () { var c = window.__ib.card('t-2'); if (!c) { return {found: false}; } var a = Array.prototype.slice.call(c.querySelectorAll('a')).filter(function (e) { return window.__ib.norm(e.textContent) === 'task 42'; })[0]; if (!a) { return {found: false}; } a.scrollIntoView({block: 'center'}); var r = a.getBoundingClientRect(); var x = r.left + r.width / 2; var y = r.top + r.height / 2; var hit = document.elementFromPoint(x, y); var hitLink = hit ? hit.closest('a') : null; return {found: true, href: a.getAttribute('href'), target: a.getAttribute('target'), rel: a.getAttribute('rel'), onScreen: r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x <= window.innerWidth && y <= window.innerHeight, hitIsChip: !!hit && (hit === a || a.contains(hit)), hitHref: hitLink ? hitLink.getAttribute('href') : null, hitText: hit ? window.__ib.norm(hit.textContent).slice(0, 40) : null}; }())";
 

@@ -217,3 +217,82 @@
     if (mq.addEventListener) { mq.addEventListener('change', onChange); } else if (mq.addListener) { mq.addListener(onChange); }
   }
 })();
+
+/* Sidebar width: drag (or arrow-key) the #ui-resizer handle between the sidebar and the pane. The width lives in
+   the --ui-side-w custom property that ui.css reads for every offset, and is remembered in localStorage. The
+   handle is display:none below 1100px, so a narrow window never acts on it or on a stored width. */
+(function () {
+  'use strict';
+
+  var handle = document.getElementById('ui-resizer');
+  if (!handle) { return; }
+
+  var KEY = 'sessioneer.sidebarWidth';
+  var DEFAULT = 380, MIN = 280, MAX = 640, STEP = 20;
+  var root = document.documentElement;
+
+  /** Clamp to MIN..MAX and keep at least 400px for the pane. */
+  function clamp(w) {
+    var max = Math.max(MIN, Math.min(MAX, window.innerWidth - 400));
+    return Math.round(Math.max(MIN, Math.min(max, w)));
+  }
+
+  function apply(w) {
+    root.style.setProperty('--ui-side-w', w + 'px');
+    handle.setAttribute('aria-valuenow', String(w));
+  }
+
+  function save(w) {
+    try { window.localStorage.setItem(KEY, String(w)); } catch (err) { /* private mode: the width just isn't kept */ }
+  }
+
+  function width() { return Math.round(document.getElementById('ui-app').getBoundingClientRect().width) || DEFAULT; }
+
+  var stored = 0;
+  try { stored = parseInt(window.localStorage.getItem(KEY) || '', 10) || 0; } catch (err) { stored = 0; }
+  handle.setAttribute('aria-valuemin', String(MIN));
+  handle.setAttribute('aria-valuemax', String(MAX));
+  apply(stored > 0 ? clamp(stored) : DEFAULT);
+
+  window.addEventListener('resize', function () {
+    if (stored > 0) { apply(clamp(stored)); }
+  });
+
+  handle.addEventListener('pointerdown', function (e) {
+    if (e.button !== 0) { return; }
+    e.preventDefault();
+    if (handle.setPointerCapture) { handle.setPointerCapture(e.pointerId); }
+    handle.classList.add('is-dragging');
+    document.body.classList.add('is-resizing');
+  });
+
+  handle.addEventListener('pointermove', function (e) {
+    if (!handle.classList.contains('is-dragging')) { return; }
+    apply(clamp(e.clientX));
+  });
+
+  function finish() {
+    if (!handle.classList.contains('is-dragging')) { return; }
+    handle.classList.remove('is-dragging');
+    document.body.classList.remove('is-resizing');
+    stored = width();
+    save(stored);
+  }
+  handle.addEventListener('pointerup', finish);
+  handle.addEventListener('pointercancel', finish);
+
+  handle.addEventListener('keydown', function (e) {
+    var delta = e.key === 'ArrowLeft' ? -STEP : (e.key === 'ArrowRight' ? STEP : 0);
+    if (delta === 0) { return; }
+    e.preventDefault();
+    stored = clamp(width() + delta);
+    apply(stored);
+    save(stored);
+  });
+
+  handle.addEventListener('dblclick', function () {
+    stored = 0;
+    apply(DEFAULT);
+    try { window.localStorage.removeItem(KEY); } catch (err) { /* nothing kept */ }
+  });
+})();

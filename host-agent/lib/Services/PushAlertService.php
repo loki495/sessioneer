@@ -14,6 +14,7 @@ final class PushAlertService
 {
     private const KINDS = ['needs_you' => 'PUSH_LEVEL_NEEDS_YOU', 'finished' => 'PUSH_LEVEL_FINISHED', 'problem' => 'PUSH_LEVEL_PROBLEM'];
     private const LEVEL_DEFAULTS = ['needs_you' => 'now', 'finished' => 'digest', 'problem' => 'digest'];
+    private const NEEDS_BUCKETS = ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide'];
     private const DEFAULT_GRACE_SECONDS = 120;
     private const MAX_GRACE_SECONDS = 3600;
 
@@ -70,7 +71,7 @@ final class PushAlertService
             }
 
             // An unknown quota reading (the read failed this tick) is not a recovery: only a real false clears the alert.
-            if ($bucket !== 'needs_you' && $bucket !== 'problem') {
+            if (!in_array($bucket, [...self::NEEDS_BUCKETS, 'problem'], true)) {
                 if (($sentAlerts[$name]['key'] ?? null) === 'p:quota' && array_key_exists('quota_exhausted', $row) && $row['quota_exhausted'] === null) {
                     $alerts[$name] = $sentAlerts[$name];
                 }
@@ -78,8 +79,8 @@ final class PushAlertService
                 continue;
             }
 
-            $kind = $bucket;
-            $key = $kind === 'needs_you' ? self::wait_key($row) : self::problem_key($row);
+            $kind = $bucket === 'problem' ? 'problem' : 'needs_you';
+            $key = $kind === 'needs_you' ? self::wait_key($row, (string)$bucket) : self::problem_key($row);
             $prior = $sentAlerts[$name] ?? null;
 
             // Closing the newest ask can leave an older one as the newest open; it was announced when it was asked.
@@ -106,7 +107,7 @@ final class PushAlertService
             $alerts[$name] = ['key' => $key, 'sent_at' => $now];
 
             if ($seeded && ($levels[$kind] ?? self::LEVEL_DEFAULTS[$kind]) === 'now') {
-                $send[] = self::notification($row, $name, $kind);
+                $send[] = self::notification($row, $name, $kind, (string)$bucket);
             }
         }
 
@@ -114,7 +115,7 @@ final class PushAlertService
     }
 
     /** @param array<string, mixed> $row */
-    private static function wait_key(array $row): string
+    private static function wait_key(array $row, string $bucket): string
     {
         $promptKey = InboxWaitStore::key_for($row);
 
@@ -130,7 +131,8 @@ final class PushAlertService
 
         $state = is_array($row['record']['state'] ?? null) ? $row['record']['state'] : [];
 
-        return 's:' . sha1((string)($state['value'] ?? '') . "\0" . (string)($state['at'] ?? ''));
+        // The bucket is in the hash so a wait that moves between run, review and decide pushes again.
+        return 's:' . sha1($bucket . "\0" . (string)($state['value'] ?? '') . "\0" . (string)($state['at'] ?? ''));
     }
 
     /** @param array<string, mixed> $row */
@@ -145,7 +147,7 @@ final class PushAlertService
      * @param array<string, mixed> $row
      * @return array{name: string, kind: string, title: string, body: string, actions: array{session: string, approve_option: int, deny_option: int}|null, url: string}
      */
-    private static function notification(array $row, string $name, string $kind): array
+    private static function notification(array $row, string $name, string $kind, string $bucket): array
     {
         $actions = null;
 
@@ -154,13 +156,14 @@ final class PushAlertService
             $body = NotificationContentBuilder::push_problem_body($row);
         } elseif (is_string($row['blocked_reason'] ?? null) && $row['blocked_reason'] !== '') {
             $title = NotificationContentBuilder::push_blocked_title($row);
+
             $body = NotificationContentBuilder::push_blocked_body($row);
             $actions = PushDeliveryService::approve_deny_actions($name, is_array($row['prompt_options'] ?? null) ? $row['prompt_options'] : []);
         } elseif (InboxService::open_asks($row['record'] ?? []) !== []) {
             $title = NotificationContentBuilder::push_ask_title($row);
             $body = NotificationContentBuilder::push_ask_body($row);
         } else {
-            $title = NotificationContentBuilder::push_waiting_title($row);
+            $title = NotificationContentBuilder::push_waiting_title($row, str_starts_with($bucket, 'needs_') ? substr($bucket, 6) : null);
             $body = NotificationContentBuilder::push_waiting_body($row);
         }
 

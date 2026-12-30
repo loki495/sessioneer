@@ -1,0 +1,37 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// Reads a passphrase twice from stdin (no echo when interactive), refuses fewer than
+// 16 characters, and prints a single-quoted MCP_AUTHORIZE_PASSPHRASE_HASH line so compose
+// does not interpolate the '$' signs.
+
+$read = static function (string $prompt): string {
+    if (stream_isatty(STDIN)) {
+        fwrite(STDERR, $prompt);
+        $hidden = @shell_exec('stty -echo 2>/dev/null');
+        $line = fgets(STDIN);
+        if (is_string($hidden)) {
+            @shell_exec('stty echo 2>/dev/null');
+        }
+        fwrite(STDERR, PHP_EOL);
+    } else {
+        $line = fgets(STDIN);
+    }
+    return is_string($line) ? rtrim($line, "\r\n") : '';
+};
+
+$first = $read('Passphrase: ');
+$second = $read('Confirm: ');
+
+if (strlen($first) < 16) {
+    fwrite(STDERR, "Passphrase must be at least 16 characters.\n");
+    exit(1);
+}
+if ($first !== $second) {
+    fwrite(STDERR, "Passphrases do not match.\n");
+    exit(1);
+}
+
+echo "MCP_AUTHORIZE_PASSPHRASE_HASH='" . password_hash($first, PASSWORD_BCRYPT) . "'\n";

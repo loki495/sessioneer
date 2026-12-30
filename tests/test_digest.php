@@ -7,11 +7,11 @@ declare(strict_types=1);
  * functions fed with rows, records and times, no database needed beyond the isolated env. Written before the
  * implementation, from the Contract only. Intent notes per group:
  *  - resolve_since: request, else the away's since, else last_away's since, else now minus 24 h;
- *  - build shape: since, now, away (only since/until/note/back_at, never the snapshot), the five groups in Contract order
+ *  - build shape: since, now, away (only since/until/note/back_at, never the snapshot), the eight groups in Contract order (needs_prompt, needs_run, needs_review, needs_decide first)
  *    (empty arrays when empty), idle_count;
- *  - grouping: the first matching rule per listed row (needs_you any age, running, problems, done only when
+ *  - grouping: the first matching rule per listed row (the needs_* groups any age, running, problems, done only when
  *    record.state.at >= since, waiting, everything else counted as idle);
- *  - ordering and caps: needs_you oldest waiting first, every other group newest state.at (else activity) first, 50 items
+ *  - ordering and caps: each needs_* group oldest waiting first, every other group newest state.at (else activity) first, 50 items
  *    per group with `truncated: {group: n}` for the extra;
  *  - item fields: headline fallbacks, url, project, last_commit/last_test only when at >= since, question and options
  *    (prompt and status-line wait, cut at 300/8/80), waiting_since, blocks;
@@ -80,8 +80,8 @@ inbox_group('build: the shape of an empty digest', static function (): void {
     assert_equal(DG_NOW, $digest['now'] ?? null, 'now is the given one');
     assert_true(array_key_exists('away', $digest), 'away is a key of the digest even without an away');
     assert_equal(null, $digest['away'] ?? null, 'away is null without an away');
-    assert_equal(away_group_keys(), array_keys((array)($digest['groups'] ?? [])), 'the five groups, in Contract order');
-    assert_equal(['needs_you' => [], 'done' => [], 'running' => [], 'problems' => [], 'waiting' => []], $digest['groups'] ?? null, 'all empty');
+    assert_equal(away_group_keys(), array_keys((array)($digest['groups'] ?? [])), 'the eight groups, in Contract order: one per needs_* bucket first');
+    assert_equal(['needs_prompt' => [], 'needs_run' => [], 'needs_review' => [], 'needs_decide' => [], 'done' => [], 'running' => [], 'problems' => [], 'waiting' => []], $digest['groups'] ?? null, 'all empty');
     assert_equal(0, $digest['idle_count'] ?? null, 'idle_count is 0');
     assert_equal([], (array)($digest['truncated'] ?? []), 'nothing is truncated');
 });
@@ -99,9 +99,11 @@ inbox_group('build: the away block carries since, until, note and back_at, never
 
 inbox_group('build: every listed row lands in the first matching group', static function (): void {
     $rows = [
-        dg_row('n-prompt', 'needs_you', ['since' => DG_NOW - 4800]),
-        dg_row('n-status', 'needs_you_status', ['since' => DG_NOW - 600]),
-        dg_row('n-ancient', 'needs_you', ['since' => DG_SINCE - 90000]),
+        dg_row('n-prompt', 'needs_prompt', ['since' => DG_NOW - 4800]),
+        dg_row('n-status', 'needs_decide', ['since' => DG_NOW - 600]),
+        dg_row('n-run', 'needs_run', ['since' => DG_NOW - 500]),
+        dg_row('n-review', 'needs_review', ['since' => DG_NOW - 400]),
+        dg_row('n-ancient', 'needs_prompt', ['since' => DG_SINCE - 90000]),
         dg_row('r-1', 'running'),
         dg_row('p-1', 'problem'),
         dg_row('w-1', 'waiting'),
@@ -118,7 +120,15 @@ inbox_group('build: every listed row lands in the first matching group', static 
 
         return $list;
     };
-    assert_equal(['n-ancient', 'n-prompt', 'n-status'], $sorted($names('needs_you')), 'needs_you: prompts and status-line waits of any age, even one older than since');
+    assert_equal(['n-ancient', 'n-prompt'], $sorted($names('needs_prompt')), 'needs_prompt: prompts of any age, even one older than since');
+    assert_equal(['n-run'], $names('needs_run'), 'needs_run: the wait to run something');
+    assert_equal(['n-review'], $names('needs_review'), 'needs_review: the wait to review something');
+    assert_equal(['n-status'], $names('needs_decide'), 'needs_decide: the wait to decide');
+    assert_true(!array_key_exists('needs_you', $digest['groups'] ?? []), 'there is no needs_you group any more');
+    assert_equal(['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'done', 'running', 'problems', 'waiting'], DigestService::GROUPS, 'GROUPS lists the four needs groups in dashboard order');
+    $labels = array_map(static fn (string $g): string => (string)(DigestService::LABELS[$g] ?? ''), ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide']);
+    assert_true(!in_array('', $labels, true) && count(array_unique($labels)) === 4, 'each needs group has its own non-empty label (' . json_encode($labels) . ')');
+    assert_true(!isset(DigestService::LABELS['needs_you']), 'and no needs_you label');
     assert_equal(['r-1'], $names('running'), 'running');
     assert_equal(['p-1'], $names('problems'), 'problems: the problem bucket');
     assert_equal(['w-1'], $names('waiting'), 'waiting');
@@ -132,9 +142,11 @@ inbox_group('build: every listed row lands in the first matching group', static 
 
 inbox_group('build: ordering', static function (): void {
     $rows = [
-        dg_row('n-mid', 'needs_you', ['since' => DG_NOW - 3000]),
-        dg_row('n-old', 'needs_you', ['since' => DG_NOW - 9000]),
-        dg_row('n-new', 'needs_you_status', ['since' => DG_NOW - 100]),
+        dg_row('n-mid', 'needs_prompt', ['since' => DG_NOW - 3000]),
+        dg_row('n-old', 'needs_prompt', ['since' => DG_NOW - 9000]),
+        dg_row('n-new', 'needs_decide', ['since' => DG_NOW - 100]),
+        dg_row('n-run-b', 'needs_run', ['since' => DG_NOW - 200]),
+        dg_row('n-run-a', 'needs_run', ['since' => DG_NOW - 800]),
         dg_row('y-a', 'your_move', ['record' => ['state' => ['value' => 'All planned work is done.', 'at' => DG_SINCE + 100]]]),
         dg_row('y-c', 'your_move', ['record' => ['state' => ['value' => 'All planned work is done.', 'at' => DG_SINCE + 900]]]),
         dg_row('y-b', 'your_move', ['record' => ['state' => ['value' => 'Safe to archive this session.', 'at' => DG_SINCE + 500]]]),
@@ -143,7 +155,9 @@ inbox_group('build: ordering', static function (): void {
         dg_row('r-stated', 'running', ['activity' => DG_NOW - 5000, 'record' => ['state' => ['value' => 'Waiting on other work: x', 'at' => DG_NOW - 10]]]),
     ];
     $digest = DigestService::build($rows, [], null, DG_SINCE, DG_NOW);
-    assert_equal(['n-old', 'n-mid', 'n-new'], dg_names($digest['groups']['needs_you']), 'needs_you: oldest waiting_since first');
+    assert_equal(['n-old', 'n-mid'], dg_names($digest['groups']['needs_prompt']), 'needs_prompt: oldest waiting_since first');
+    assert_equal(['n-new'], dg_names($digest['groups']['needs_decide']), 'needs_decide holds its own wait');
+    assert_equal(['n-run-a', 'n-run-b'], dg_names($digest['groups']['needs_run']), 'needs_run: oldest waiting_since first');
     assert_equal(['y-c', 'y-b', 'y-a'], dg_names($digest['groups']['done']), 'done: newest state.at first');
     assert_equal(['r-stated', 'r-new', 'r-old'], dg_names($digest['groups']['running']), 'running: newest state.at, else activity, first');
 });
@@ -152,7 +166,7 @@ inbox_group('build: at most 50 items per group, with the extra counted in trunca
     $rows = [];
 
     for ($i = 1; $i <= 60; $i++) {
-        $rows[] = dg_row(sprintf('many-%02d', $i), 'needs_you', ['since' => DG_NOW - 10000 + $i]);
+        $rows[] = dg_row(sprintf('many-%02d', $i), 'needs_prompt', ['since' => DG_NOW - 10000 + $i]);
     }
 
     for ($i = 1; $i <= 50; $i++) {
@@ -160,10 +174,10 @@ inbox_group('build: at most 50 items per group, with the extra counted in trunca
     }
 
     $digest = DigestService::build($rows, [], null, DG_SINCE, DG_NOW);
-    assert_equal(50, count($digest['groups']['needs_you']), 'needs_you is cut to 50');
-    assert_equal('many-01', $digest['groups']['needs_you'][0]['name'] ?? null, 'keeping the oldest waiting first');
-    assert_equal('many-50', $digest['groups']['needs_you'][49]['name'] ?? null, 'and dropping the newest ten');
-    assert_equal(10, $digest['truncated']['needs_you'] ?? null, 'truncated names the 10 extra');
+    assert_equal(50, count($digest['groups']['needs_prompt']), 'needs_prompt is cut to 50');
+    assert_equal('many-01', $digest['groups']['needs_prompt'][0]['name'] ?? null, 'keeping the oldest waiting first');
+    assert_equal('many-50', $digest['groups']['needs_prompt'][49]['name'] ?? null, 'and dropping the newest ten');
+    assert_equal(10, $digest['truncated']['needs_prompt'] ?? null, 'truncated names the 10 extra');
     assert_equal(50, count($digest['groups']['running']), 'exactly 50 running rows are all kept');
     assert_true(!isset($digest['truncated']['running']), 'and nothing is truncated for them');
     assert_equal(0, $digest['idle_count'] ?? null, 'idle_count is unaffected by truncation');
@@ -171,7 +185,7 @@ inbox_group('build: at most 50 items per group, with the extra counted in trunca
 
 inbox_group('build: the fields of an item', static function (): void {
     $uuid = 'abcdef12-3456-4789-8abc-def012345678';
-    $row = dg_row('item-1', 'needs_you', [
+    $row = dg_row('item-1', 'needs_prompt', [
         'since' => DG_NOW - 4800, 'agent_session_id' => $uuid, 'title' => 'Importer fix', 'project' => 'shop', 'agent' => 'claude',
         'blocked_reason' => 'Which column holds the SKU?', 'prompt_options' => [['number' => 1, 'label' => 'sku'], ['number' => 2, 'label' => 'code']],
         'record' => [
@@ -182,7 +196,7 @@ inbox_group('build: the fields of an item', static function (): void {
         ],
         'inbox' => ['blocks' => 2],
     ]);
-    $item = DigestService::build([$row], [], null, DG_SINCE, DG_NOW)['groups']['needs_you'][0] ?? [];
+    $item = DigestService::build([$row], [], null, DG_SINCE, DG_NOW)['groups']['needs_prompt'][0] ?? [];
     assert_equal('item-1', $item['name'] ?? null, 'name');
     assert_equal($uuid, $item['conversation_id'] ?? null, 'conversation_id');
     assert_equal('Importer fix', $item['headline'] ?? null, 'headline is the listed row\'s title');
@@ -232,7 +246,7 @@ inbox_group('build: last_commit and last_test only when they are not older than 
 });
 
 inbox_group('build: question and options', static function (): void {
-    $status = dg_row('q-status', 'needs_you_status', ['since' => DG_NOW - 100, 'record' => ['state' => ['value' => 'Waiting on Andres:   pick a name for it  ', 'at' => DG_NOW - 100]]]);
+    $status = dg_row('q-status', 'needs_decide', ['since' => DG_NOW - 100, 'record' => ['state' => ['value' => 'Waiting on Andres to decide:   pick a name for it  ', 'at' => DG_NOW - 100]]]);
     $long = str_repeat('x', 400);
     $options = [];
 
@@ -240,12 +254,22 @@ inbox_group('build: question and options', static function (): void {
         $options[] = ['number' => $i, 'label' => $i === 1 ? str_repeat('o', 120) : "opt{$i}"];
     }
 
-    $prompt = dg_row('q-prompt', 'needs_you', ['since' => DG_NOW - 200, 'blocked_reason' => $long, 'prompt_options' => $options]);
+    $prompt = dg_row('q-prompt', 'needs_prompt', ['since' => DG_NOW - 200, 'blocked_reason' => $long, 'prompt_options' => $options]);
     $digest = DigestService::build([$status, $prompt], [], null, DG_SINCE, DG_NOW);
-    $s = dg_find($digest, 'needs_you', 'q-status');
-    assert_equal('pick a name for it', $s['question'] ?? null, 'a status-line wait: the text after "Waiting on Andres:", trimmed');
+    $s = dg_find($digest, 'needs_decide', 'q-status');
+    assert_equal('pick a name for it', $s['question'] ?? null, 'a status-line wait: the text after "Waiting on Andres to decide:", trimmed');
     assert_equal([], $s['options'] ?? null, 'and no options');
-    $p = dg_find($digest, 'needs_you', 'q-prompt');
+    $phrases = ['needs_run' => ['to run', 'apply the migration'], 'needs_review' => ['to review', 'the diff of step 2']];
+
+    foreach ($phrases as $bucket => [$phrase, $text]) {
+        $wait = dg_row("q-{$bucket}", $bucket, ['since' => DG_NOW - 100, 'record' => ['state' => ['value' => "Waiting on Andres {$phrase}: {$text}", 'at' => DG_NOW - 100]]]);
+        $item = dg_find(DigestService::build([$wait], [], null, DG_SINCE, DG_NOW), $bucket, "q-{$bucket}");
+        assert_equal($text, $item['question'] ?? null, "{$bucket}: the question is the text after \"Waiting on Andres {$phrase}:\"");
+    }
+
+    $legacy = dg_row('q-legacy', 'needs_decide', ['since' => DG_NOW - 100, 'record' => ['state' => ['value' => 'Waiting on Andres: old phrase', 'at' => DG_NOW - 100]]]);
+    assert_equal('old phrase', dg_find(DigestService::build([$legacy], [], null, DG_SINCE, DG_NOW), 'needs_decide', 'q-legacy')['question'] ?? null, 'the legacy phrase still gives the question text (decide)');
+    $p = dg_find($digest, 'needs_prompt', 'q-prompt');
     $question = (string)($p['question'] ?? '');
     assert_true(mb_strlen($question) >= 297 && mb_strlen($question) <= 301 && str_starts_with($question, str_repeat('x', 297)), 'a long question is cut at 300 characters (got ' . mb_strlen($question) . ')');
     assert_equal(8, count($p['options'] ?? []), 'at most 8 options');
@@ -262,12 +286,12 @@ inbox_group('build: a multi-question prompt reads the first question of prompt_q
         ['header' => 'DB', 'question' => 'Which database?', 'options' => [['label' => 'MySQL', 'description' => 'Server'], ['label' => 'SQLite', 'description' => 'File']]],
         ['header' => 'Extras', 'question' => 'Which extras?', 'multiSelect' => true, 'options' => [['label' => 'Redis'], ['label' => 'Mail']]],
     ];
-    $row = dg_row('q-multi', 'needs_you', ['since' => DG_NOW - 100, 'blocked_reason' => 'Claude has 2 questions', 'prompt_multi_question' => true, 'prompt_questions' => $questions, 'prompt_options' => []]);
-    $item = dg_find(DigestService::build([$row], [], null, DG_SINCE, DG_NOW), 'needs_you', 'q-multi') ?? [];
+    $row = dg_row('q-multi', 'needs_prompt', ['since' => DG_NOW - 100, 'blocked_reason' => 'Claude has 2 questions', 'prompt_multi_question' => true, 'prompt_questions' => $questions, 'prompt_options' => []]);
+    $item = dg_find(DigestService::build([$row], [], null, DG_SINCE, DG_NOW), 'needs_prompt', 'q-multi') ?? [];
     assert_equal('Which database?', $item['question'] ?? null, 'the question is the first question\'s text');
     assert_equal(['MySQL', 'SQLite'], $item['options'] ?? null, 'and the options are that question\'s labels');
-    $plain = dg_row('q-plain', 'needs_you', ['since' => DG_NOW - 100, 'blocked_reason' => 'Run the tests?', 'prompt_options' => [['number' => 1, 'label' => 'Yes'], ['number' => 2, 'label' => 'No']]]);
-    $p = dg_find(DigestService::build([$plain], [], null, DG_SINCE, DG_NOW), 'needs_you', 'q-plain') ?? [];
+    $plain = dg_row('q-plain', 'needs_prompt', ['since' => DG_NOW - 100, 'blocked_reason' => 'Run the tests?', 'prompt_options' => [['number' => 1, 'label' => 'Yes'], ['number' => 2, 'label' => 'No']]]);
+    $p = dg_find(DigestService::build([$plain], [], null, DG_SINCE, DG_NOW), 'needs_prompt', 'q-plain') ?? [];
     assert_equal(['Run the tests?', ['Yes', 'No']], [$p['question'] ?? null, $p['options'] ?? null], 'an ordinary prompt: blocked_reason and the labels of prompt_options');
     assert_true(!array_key_exists('needs_andres', $plain), 'and the fixture row really has no needs_andres key');
 });
@@ -315,7 +339,7 @@ inbox_group('build: the away snapshot names sessions that ended during the absen
     $listedConv = 'ffffffff-4444-4444-8444-ffffffffffff';
     $away = ['since' => DG_SINCE, 'until' => null, 'note' => 'out', 'snapshot' => [
         ['name' => 'snap-gone', 'conversation_id' => $gone, 'bucket' => 'running'],
-        ['name' => 'snap-waiting', 'conversation_id' => 'ffffffff-6666-4666-8666-ffffffffffff', 'bucket' => 'needs_you'],
+        ['name' => 'snap-waiting', 'conversation_id' => 'ffffffff-6666-4666-8666-ffffffffffff', 'bucket' => 'needs_prompt'],
         ['name' => 'snap-idle', 'conversation_id' => $idleGone, 'bucket' => 'idle'],
         ['name' => 'snap-stated', 'conversation_id' => $stated, 'bucket' => 'running'],
         ['name' => 'snap-listed', 'conversation_id' => $listedConv, 'bucket' => 'running'],
@@ -393,7 +417,7 @@ inbox_group('render_text: an away that ended, the Contract example', static func
     $since = gmmktime(14, 2, 0, 12, 3, 2026);
     $back = gmmktime(17, 40, 0, 12, 3, 2026);
     $digest = away_digest([
-        'needs_you' => [away_item('imp', ['headline' => 'Importer fix', 'project' => ['key' => 'shop', 'label' => 'shop'], 'waiting_since' => $back - 4800, 'question' => 'Which column holds the SKU?', 'options' => ['sku', 'code']])],
+        'needs_prompt' => [away_item('imp', ['headline' => 'Importer fix', 'project' => ['key' => 'shop', 'label' => 'shop'], 'waiting_since' => $back - 4800, 'question' => 'Which column holds the SKU?', 'options' => ['sku', 'code']])],
         'done' => [away_item('docs', ['headline' => 'Docs refresh', 'project' => ['key' => 'sessioneer', 'label' => 'sessioneer'], 'state' => ['value' => 'All planned work is done.', 'at' => $back - 600],
             'last_commit' => ['sha' => 'abc1234def5678', 'subject' => 'Fix the index', 'at' => $back - 700], 'last_test' => ['command' => 'bash tests/run.sh', 'ok' => true, 'at' => $back - 650]])],
         'running' => [away_item('run', ['headline' => 'Big refactor'])],
@@ -402,7 +426,7 @@ inbox_group('render_text: an away that ended, the Contract example', static func
     $lines = explode("\n", rtrim(DigestService::render_text($digest, $tz)));
     assert_equal('Away 14:02 to 17:40 (3 h 38 m). Note: was fixing the importer', $lines[0] ?? null, 'the note line comes first');
     $at = static fn (string $prefix): int => (int)array_search(true, array_map(static fn (string $l): bool => str_starts_with($l, $prefix), $lines), true);
-    assert_equal('Waiting on you (1)', $lines[1] ?? null, 'then the groups: Waiting on you (count)');
+    assert_equal(DigestService::LABELS['needs_prompt'] . ' (1)', $lines[1] ?? null, 'then the groups: the needs_prompt label and (count)');
     assert_true(str_starts_with($lines[2] ?? '', '- Importer fix [shop] waiting 1 h 20 m: Which column holds the SKU? Options: sku / code'), 'an item: headline, [project], waiting time, question and options');
     assert_true(preg_match('~^- Importer fix \[shop\] waiting 1 h 20 m: Which column holds the SKU\? Options: sku / code( / Type something)?$~', $lines[2] ?? '') === 1, 'with nothing else after the options except the Contract\'s optional "Type something"');
     assert_equal('Done (1)', $lines[3] ?? null, 'Done (count)');
@@ -415,6 +439,23 @@ inbox_group('render_text: an away that ended, the Contract example', static func
     assert_equal(10, count($lines), 'and nothing else (no empty group, no blank lines)');
     assert_true(!str_contains(implode("\n", $lines), 'Waiting on other work'), 'a group with no items is omitted, not printed as (0)');
     assert_equal(0, $at('Away'), 'the Away line is the first line');
+});
+
+inbox_group('render_text: each needs group prints under its own label, in dashboard order', static function (): void {
+    $since = gmmktime(14, 2, 0, 12, 3, 2026);
+    $back = gmmktime(17, 40, 0, 12, 3, 2026);
+    $groups = [];
+
+    foreach (['needs_decide', 'needs_review', 'needs_run', 'needs_prompt'] as $key) {
+        $groups[$key] = [away_item($key, ['headline' => "H {$key}", 'waiting_since' => $back - 600, 'question' => "Q {$key}", 'options' => []])];
+    }
+
+    $digest = away_digest($groups, ['since' => $since, 'now' => $back, 'away' => ['since' => $since, 'until' => null, 'note' => null, 'back_at' => $back]]);
+    $lines = explode("\n", rtrim(DigestService::render_text($digest, new DateTimeZone('UTC'))));
+    $headers = array_values(array_filter($lines, static fn (string $l): bool => !str_starts_with($l, '-') && !str_starts_with($l, 'Away') && !str_starts_with($l, 'Idle')));
+    $expected = array_map(static fn (string $k): string => DigestService::LABELS[$k] . ' (1)', ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide']);
+    assert_equal($expected, $headers, 'four headers, one per needs group, prompt then run then review then decide whatever the array order');
+    assert_equal(4, count(array_filter($lines, static fn (string $l): bool => str_starts_with($l, '- H needs_'))), 'one line per item, each under its group');
 });
 
 inbox_group('render_text: the time zone is the one given', static function (): void {

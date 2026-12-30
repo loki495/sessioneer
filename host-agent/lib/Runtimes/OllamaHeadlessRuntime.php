@@ -137,7 +137,7 @@ class OllamaHeadlessRuntime implements RuntimeProvider
 
         $this->stop_worker($sessionRef);
         SessionStatusStore::delete_status($sessionRef);
-        SidecarStore::delete_sidecar($sessionRef);
+        SidecarStore::delete_sidecar($sessionRef, 'killed');
 
         return ['ok' => true, 'message' => "Stopped {$sessionRef}"];
     }

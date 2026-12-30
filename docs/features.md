@@ -12,7 +12,7 @@ Legend: **✓** supported · **◐** supported with a caveat · **✗** unavaila
 
 | Agent | Session prefix | Runtime | Conversation source | Activity / blocked source | Write path |
 |---|---:|---|---|---|---|
-| Claude Code | `claude-headless-*` headless (default) / `cc-*` tmux | headless (`claude -p` owned by the headless manager) by default, or tmux | Claude JSONL | tmux: five Claude hooks, narrow pane fallbacks; headless: the process's own event stream | tmux key input, or the manager's stdin |
+| Claude Code | `claude-headless-*` headless (default) / `cc-*` tmux | headless (`claude -p` owned by the headless manager) by default, or tmux | Claude JSONL | tmux: seven Claude hooks, narrow pane fallbacks; headless: the process's own event stream | tmux key input, or the manager's stdin |
 | Antigravity | `ag-*` | tmux | `transcript_full.jsonl` | Four Antigravity hooks plus the pane for approval visibility | tmux key input |
 | OpenCode | `ses_*` headless / `oc-*` tmux | `opencode serve` by default, tmux fallback | `opencode.db` | Serve API, SQLite, permissions plugin, and TUI pane where necessary | serve API or tmux key input |
 | Codex | native thread UUID | headless only | Codex rollout JSONL and app-server | Bridge attached to the managed daemon Codex Remote also uses (private app-server as fallback); Codex hooks as a fallback signal | Persistent queue after materialization; private bridge for a new thread's first turn and owned prompt replies |
@@ -148,6 +148,39 @@ other.
 The push-check timer lists headless Claude sessions through the same code path
 as the dashboard, so a headless session waiting on a prompt notifies with the
 prompt itself.
+
+Claude Code deletes its own transcripts once they are older than
+`cleanupPeriodDays` (default 30). The daily `sessioneer-history-snapshot` timer
+copies every transcript within `HISTORY_SNAPSHOT_MARGIN_DAYS` (default 7) of that
+age into `HISTORY_SNAPSHOT_DIR`, one owner-only copy per content hash, and drops a
+copy once a newer one of the same conversation contains it. The health box shows
+each account's effective `cleanupPeriodDays` (managed settings, then the account's
+`settings.json`, else 30) and turns red for an invalid value or a period no longer
+than the margin. Project and local settings are not read. `install.sh` installs the
+timer without enabling it; see docs/state.md, "Transcript snapshots".
+
+The launch ledger also keeps what each conversation produced, taken from its imported
+history: the final reply, commits, pull request URLs, test outcomes and the Dibs
+comments, completions and releases it wrote. `sessioneer --ledger TARGET` prints them
+under `Results:`; see docs/state.md, `ledger_results`.
+
+`sessioneer --loose-ends` and the dashboard's Loose ends page list work that stopped
+without a next owner, from the ledger joined with Dibs and the wake queue: an archived
+conversation that never reported done while its plan has open steps, a conversation never
+bound to a task or plan, "Waiting on other work" with nothing scheduled to wake it, a
+plan whose newest handoff nobody picked up, and "Continue in a different session" with
+nothing launched. See docs/cli.md, "Loose ends".
+
+Archiving refuses an unfinished session (last state not done and no handoff on its task or
+plan newer than its last turn) unless you confirm on the dashboard or pass
+`sessioneer --kill TARGET --force-archive REASON`; the reason is kept on the ledger. See
+docs/cli.md, "Archive guard".
+
+A session that is done runs `sessioneer --finish`: Sessioneer checks that it holds no claim,
+that its step is closed or handed off and that its plan has a next owner, then tells its
+launcher it is done, or archives it once idle when it has no launcher. `--keep` renames it
+"[idle: waiting for next job]" instead. A plan left with no next owner, by a finish or any
+other archive, is marked stalled on the attention page. See docs/cli.md, "Archive lifecycle".
 
 ### Launch from the command line
 
@@ -439,7 +472,7 @@ and `PostToolUse` hooks read the markers from the thread's rollout file into the
 record's `asks` field ([session record](cli.md#session-record)). The headless bridge
 also reads asks after completed items and turns, so recording does not depend on
 hook delivery. At turn completion it records the final assistant message too. While
-an ask is open the session is in the Inbox **Needs you** bucket even when it is working, the
+an ask is open the session is in the Inbox **Blocked on a prompt** section even when it is working, the
 session facts list it under "Open questions", `sessioneer --show` prints it, and
 Web Push sends one "asks" push per ask id (the title is the session title plus
 "asks", the body the newest question with its options and "(+N more)"). Agents emit
@@ -450,7 +483,7 @@ option, a free-text **Reply** and **Dismiss** (see [ui.md](ui.md)). An option se
 `Answer to ask <id>: <option>` to the session and leaves the ask open until the agent
 writes `[ask-done <id>]`; **Dismiss** runs the host action `ask_dismiss`, which marks
 one open ask `dismissed` (a dismissed ask is not reopened by replaying older markers
-and no longer makes the session **Needs you**).
+and no longer puts the session there).
 
 Implementation entry points:
 
@@ -496,7 +529,10 @@ deliberately narrow.
   model never appears as a chat choice. The endpoint is `OLLAMA_URL`
   (default `http://127.0.0.1:11434`), not the Quick Prompt router on 11435:
   that unit keeps one small classification model loaded and would evict it on
-  every turn.
+  every turn. `host-agent/install.sh` installs `sessioneer-ollama-chat.service`
+  for a loopback `OLLAMA_URL`; `tests/ollama_session_classify_baseline_live.php`
+  scores a model's classification of the tracked sessions against Sessioneer's
+  own status data.
 - **No quota row and no archive.** A local model has no usage window, and a
   killed session's transcript file stays on disk: there is no agent-side store
   to discover the conversation back from.
@@ -506,20 +542,32 @@ deliberately narrow.
 - UI: the mobile-first web UI (`/`, `/session`, `/archived-session`; details, coverage and what is
   deferred in `docs/ui.md`). The old classic UI is gone (its URLs answer 404); the old `/v2` page
   URLs redirect to the plain ones.
+- Attention: `/attention` brings stalled plans, plans waiting on you, ready-to-merge work and loose ends into one action list. Each plan shows its next step and owner, with a Continue button for stalled plans. Show all adds other plans, project cards and stale work. Every full page links to Attention with a cached badge counting plans that need action. Continue rechecks the plan, live sessions, blockers, quota and workdir before launching a resume packet; it needs `SESSIONEER_STEP_CMD`. **Continue in form** and **New manager** open the New Session form filled with the resume packet or a manager prompt, the Dibs task, and the folder and account of the plan's last session, so you can review them before launching. The existing project status and loose-ends pages remain available. Details in `docs/ui.md`, "Attention page".
+- Project status: `/project-status`, linked from the dashboard's Status tab, shows one card per project (counts of
+  done, in progress, planned, bugs and requests, plan progress, next up, in-flight claims with a dropped badge, git state,
+  and a 7-day timeline) under a cross-project stale list. It is classified on the host from Dibs and git with no model
+  call, served from a cache, and marks a card degraded, with the reason, when a source failed. Details in `docs/ui.md`,
+  "Project status page", and the actions in `docs/socket.md`.
 - Wide layout: from 1100px the session list is a sidebar and the open session or archived transcript shows
   beside it, Search, Archived and Status open over that pane, and `n` jumps to the next session waiting on a
   prompt. Details in `docs/ui.md`, "Wide layout".
 - Dashboard Inbox: the Sessions tab opens on an Inbox that sorts every session by what you have to do with
-  it (Needs you, Ready for you, Running, Waiting, Idle, Out of quota, Problems), with Projects (one color-coded lane per
+  it (Running, Out of quota, Problems, Blocked on a prompt, Waiting on you to run something, Waiting for your
+  review, Waiting on your decision or input, Waiting, Ready for you, Idle), with Projects (one color-coded lane per
   project) and List views one tap away and a project focus that narrows all three. Cards show the recorded
   goal, now line, task, last commit and last test, how long a prompt has waited, how many sessions it blocks,
   and what changed since you last looked. Read state is stored on the server and shared by your devices;
   **Mark read** and **Mark all read** clear it. A banner warns when more than three interactive sessions are
-  active. **Answer round** walks through every waiting session in turn, answering prompts (options, folder trust
-  and multi-question forms included) and status-line waits in place. **More context** shows the recorded facts at once, an on-demand model summary labelled as a
+  active. **Answer round** walks through every session blocked on a prompt in turn, answering options, folder trust,
+  multi-question forms and open Codex asks in place. **More context** shows the recorded facts at once, an on-demand model summary labelled as a
   summary, and, for a safe status-line wait, one message asking the session to explain itself. No model runs
   without a tap. Details in `docs/ui.md`; settings (`INBOX_*`, `TASK_URL_TEMPLATE`) in
   `host-agent/.env.example`.
+- Dropped work: the dashboard lists Dibs tasks that were started and left (the `sessioneer --dropped` list)
+  after the session cards, with a one-tap **Resume in new worker** that starts a headless Claude session from the
+  step's resume packet (`--resume-packet ID --launch`). Hidden when `SESSIONEER_DROPPED_CMD` is unset or the list
+  cannot be read; refuses a task that already has a worker, is no longer dropped, or when the quota is at the park
+  line. Details in `docs/ui.md`, "Dropped work"; `DROPPED_DASHBOARD_CACHE_SECONDS` in `host-agent/.env.example`.
 - Session names on cards: every card in the dashboard, the sessions popup and the archived list shows the
   session's own name in monospace under its title (the `claude-headless-…`, `cc-…`, `ag-…`, `oc-…` or
   Codex thread id an agent uses), and the card menu copies it. The title is free-form and can be a whole
@@ -596,15 +644,20 @@ deliberately narrow.
   sidebar.
 - Web Push has two levels per kind, `now` (a push) and `digest` (no push; the digest shows it), set with
   `PUSH_LEVEL_NEEDS_YOU` (default `now`), `PUSH_LEVEL_FINISHED` and `PUSH_LEVEL_PROBLEM` (both default `digest`).
-  A session that needs you (a pending prompt or a "Waiting on Andres:" status line) pushes once per wait: at once
+  A session that needs you (a pending prompt or a `Waiting on Andres to run:`, `to review:` or `to decide:` status line) pushes once per wait: at once
   while you are away, and after `PUSH_PRESENT_GRACE_SECONDS` (default 120) unanswered while you are present. A
   prompt push carries Approve and Deny actions where the prompt has them. A session that stopped on an error or an
   exhausted quota pushes once per error. A long-enough working-to-idle transition pushes when finished is `now`. For
   Codex Remote a needs-you push carries the notice "Approval required in Codex Remote." (or "Input required in Codex
   Remote."), directing the user back to the owning app.
+- End-state webhook (optional): with `SESSIONEER_WEBHOOK_URL` and `SESSIONEER_WEBHOOK_SECRET` set, the push-check
+  timer POSTs a signed JSON event once per transition when a session newly needs you, stops on an error or quota, or
+  finishes, independently of Web Push. The payload carries ids, the state, the time, the ledger's task and launcher
+  and a scrubbed status line, never paths or prompt text; delivery retries twice and is bounded. See
+  [webhook.md](webhook.md).
 - Away and digest: `sessioneer --away`, `--back` and `--digest` (docs/cli.md, "Away and digest"), the dashboard
   **Away** button, away banner and digest sheet (docs/ui.md), and the `/away` and `/back` slash commands. Away
-  changes notifications and the digest only. The digest groups what waits on you, what finished, what still runs,
+  changes notifications and the digest only. The digest groups what waits on you (by kind), what finished, what still runs,
   what failed or ended and what waits on other work, since the away began, with no model call. **Answer round**
   from the digest answers every waiting prompt in place.
 - The health panel is split into Global, Claude Code, OpenCode, and Codex
@@ -692,3 +745,16 @@ deliberately narrow.
 The optional bearer-token `POST /api/quick-prompt` uses the existing Claude headless manager and Codex bridge, returns only terminal short answers inline, and otherwise returns a session link (including approval waits). It supports allowlisted project/model/profile choices, deterministic `@sessioneer` hints, bounded waiting, shared rate limiting, and optional idempotency keys. An optional local Ollama router picks agent/account/model/project from the prompt; a session that finishes with a short, tool-free answer is archived, as are failed ones. Claude starts in auto mode by default. Continuation is restricted to compatible live idle Quick Prompt Claude sessions in their original mode; Codex requests create fresh threads. See [quick-prompt.md](quick-prompt.md) for configuration and Shortcuts setup.
 
 Session details recommend rotation or takeover based on the live source, claims and prepared handoff or plan. The recommendation is checked only when the details sheet opens, and rotation rechecks before acting.
+
+## Remote MCP server
+
+An optional MCP server at `POST /mcp` (stateless Streamable HTTP, JSON-RPC) offers twelve read tools: `list_sessions`, `get_session`, `digest`, `quota_resets`, `list_ai_docs`, `get_ai_doc`, `get_cli_usage`, `get_usage`, `get_next`, `list_wakes`, `list_dropped` and `list_peers`. They report each session's end state (finished, working, waiting on a permission or question, quota, errored) without a model call, and every reply is redacted on the host. With `MCP_WRITE_ENABLED=1` and a token approved with the write box ticked (`sessions:write`), ten write tools join them: `launch_session`, `resume_session`, `kill_session`, `schedule_wake`, `cancel_wake`, `schedule_reset`, `rotate_session` and `offer_rotation` (prompts stamped as the connector, workdirs limited to `MCP_LAUNCH_ROOTS`, a stop never forced) beside `send_message` delivers a peer message stamped as the MCP connector, and `answer_prompt` answers a blocked prompt, permission requests included, after re-checking the option label against a fresh read and binding the answer to the prompt you read (`expected_request_id` for a headless session, `expected_fingerprint` from `get_session`'s `prompt_fingerprint` for a tmux one). `send_message` is refused for a tmux session waiting on a prompt, and both tools refuse control characters and blank values. The host agent also needs `MCP_WRITE_ENABLED=1`. Writes are rate limited (`MCP_WRITE_RATE_LIMIT`) and audited without their text. Access needs an opaque bearer token from the built-in OAuth 2.1 server (dynamic client registration limited to allowlisted redirect URIs, PKCE S256, a passphrase-gated approval page with a global lockout, rotating refresh tokens with reuse revocation). It is off unless `MCP_ENABLED=1`. See [mcp.md](mcp.md).
+
+### History retention
+
+Archived imported history and snapshots can be cleaned after a bound task has been
+closed for 30 days with no open parent. The period is configurable. Open or unbound
+work needs dashboard approval; durable Keep pins always prevent cleanup. Dibs lookup
+failures refuse the whole pass. Cursors, original transcripts, ledger records,
+events and extracted results survive. The daily cleanup timer is installed disabled;
+the entry script supports a dry run. See [storage and retention](state.md#history-retention).

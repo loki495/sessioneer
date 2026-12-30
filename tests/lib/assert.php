@@ -3,6 +3,18 @@ declare(strict_types=1);
 
 $GLOBALS['__sessioneer_test_failures'] = 0;
 
+// A test file run by hand (not through tests/run.sh) would otherwise write the
+// real, never-pruned launch ledger under host-agent/state/.
+if (getenv('LEDGER_SQLITE_FILE') === false || getenv('LEDGER_SQLITE_FILE') === '') {
+    $ledger = sys_get_temp_dir() . '/sessioneer-test-ledger-' . getmypid() . '.sqlite';
+    putenv('LEDGER_SQLITE_FILE=' . $ledger);
+    register_shutdown_function(static function () use ($ledger): void {
+        foreach (['', '-wal', '-shm'] as $suffix) {
+            @unlink($ledger . $suffix);
+        }
+    });
+}
+
 function assert_true(bool $condition, string $message): void
 {
     if ($condition) {

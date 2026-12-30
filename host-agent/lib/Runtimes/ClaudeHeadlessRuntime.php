@@ -166,7 +166,7 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
         ]);
 
         if (($reply['ok'] ?? false) !== true) {
-            SidecarStore::delete_sidecar($name);
+            SidecarStore::delete_sidecar($name, 'spawn failed');
             SessionStatusStore::delete_status($name);
 
             return ['ok' => false, 'message' => self::message($reply, 'Could not start the Claude session')];
@@ -257,7 +257,7 @@ class ClaudeHeadlessRuntime implements RuntimeProvider
             $reply = $this->client->request('sessioneer/spawn', ['session' => $name] + ($model === 'default' ? ['model' => 'default'] : []));
 
             if (($reply['ok'] ?? false) !== true) {
-                SidecarStore::delete_sidecar($name);
+                SidecarStore::delete_sidecar($name, 'spawn failed');
                 SessionStatusStore::delete_status($name);
 
                 return ['ok' => false, 'message' => self::message($reply, 'Could not resume the Claude session')];

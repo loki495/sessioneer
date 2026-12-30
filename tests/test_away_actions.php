@@ -89,7 +89,7 @@ inbox_group('away_set: starts the away with a snapshot of every listed session',
     sort($names);
     assert_equal([AA_S1, AA_S2, AA_S3, AA_S4], $names, 'the snapshot lists every listed session');
     assert_equal(['name' => AA_S1, 'conversation_id' => AA_C1, 'bucket' => 'idle'], $snapshot[AA_S1] ?? null, 'an idle session: name, conversation id and bucket');
-    assert_equal('needs_you', $snapshot[AA_S2]['bucket'] ?? null, 'a pending prompt: bucket needs_you');
+    assert_equal('needs_prompt', $snapshot[AA_S2]['bucket'] ?? null, 'a pending prompt: bucket needs_prompt');
     assert_equal(['name' => AA_S3, 'conversation_id' => null, 'bucket' => 'idle'], $snapshot[AA_S3] ?? null, 'a session with no conversation: conversation_id null');
     assert_equal('waiting', $snapshot[AA_S4]['bucket'] ?? null, 'a session waiting on other work: bucket waiting');
     $config = (array)(aa_action('list')['inbox_config'] ?? []);
@@ -179,7 +179,7 @@ inbox_group('away_clear: ends the away, returns last_away and the digest', stati
     $digest = (array)($reply['digest'] ?? []);
     assert_equal($since, $digest['since'] ?? null, 'the digest is built since the away started');
     assert_equal(['since' => $since, 'until' => $set['away']['until'], 'note' => 'lunch', 'back_at' => $away['back_at']], $digest['away'] ?? null, 'and names the away it belongs to, with back_at');
-    assert_equal(away_group_keys(), array_keys((array)($digest['groups'] ?? [])), 'with the five groups');
+    assert_equal(away_group_keys(), array_keys((array)($digest['groups'] ?? [])), 'with the eight groups, one per needs bucket first');
     assert_true(in_array(AA_S1, array_column($digest['groups']['done'] ?? [], 'name'), true), 'the session that finished while away is in done');
     $status = aa_action('away_status');
     assert_true(array_key_exists('away', $status), 'away is a key of the status even when null');
@@ -217,11 +217,11 @@ inbox_group('digest: groups from one listing, without observing wait times', sta
     $row = ['name' => $name, 'blocked_reason' => 'Do you want to proceed?', 'prompt_request_id' => 'req-observed', 'prompt_options' => []];
     assert_equal([], InboxWaitStore::peek_many([$row]), 'before: no wait time is stored for the new prompt');
     $digest = (array)aa_action('digest', ['since' => time() - 3600])['digest'];
-    assert_true(in_array($name, array_column($digest['groups']['needs_you'] ?? [], 'name'), true), 'the pending prompt is in needs_you');
+    assert_true(in_array($name, array_column($digest['groups']['needs_prompt'] ?? [], 'name'), true), 'the pending prompt is in needs_prompt');
     assert_equal([], InboxWaitStore::peek_many([$row]), 'after the digest: still no wait time stored (the digest reads without observing)');
     $item = null;
 
-    foreach ($digest['groups']['needs_you'] as $candidate) {
+    foreach ($digest['groups']['needs_prompt'] as $candidate) {
         if (($candidate['name'] ?? null) === $name) {
             $item = $candidate;
         }
@@ -277,7 +277,7 @@ inbox_group('away stays active while the record exists, whatever its return time
 
 inbox_group('digest: the question and options of a waiting row come from the listed row (Contract 11.7)', static function (): void {
     $digest = (array)aa_action('digest', ['since' => time() - 7200])['digest'];
-    $item = array_column($digest['groups']['needs_you'] ?? [], null, 'name')[AA_S2] ?? [];
+    $item = array_column($digest['groups']['needs_prompt'] ?? [], null, 'name')[AA_S2] ?? [];
     assert_equal('Do you want to proceed?', $item['question'] ?? null, 'the question is the prompt text of the row');
     assert_equal(['Yes', 'No'], $item['options'] ?? null, 'and the options are the labels of its prompt options');
 });

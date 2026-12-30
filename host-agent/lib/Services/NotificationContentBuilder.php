@@ -315,23 +315,27 @@ class NotificationContentBuilder
      *
      * @param array{name?:mixed, title?:mixed, workdir?:mixed} $session
      */
-    public static function push_waiting_title(array $session): string
+    public static function push_waiting_title(array $session, ?string $kind = null): string
     {
-        return self::push_notification_title($session) . ' needs you';
+        return self::push_notification_title($session) . ' needs you' . ($kind === null ? '' : ' to ' . $kind);
     }
 
     /**
-     * The status line's own text after "Waiting on Andres:".
+     * The status line's own text after its "Waiting on Andres ...:" phrase; any other status means a plan is up for review.
      *
-     * @param array{record?:mixed} $session
+     * @param array{record?:mixed, inbox?:mixed} $session
      */
     public static function push_waiting_body(array $session): string
     {
         $state = is_array($session['record']['state'] ?? null) ? $session['record']['state'] : [];
         $value = is_string($state['value'] ?? null) ? $state['value'] : '';
-        $text = trim(str_starts_with($value, StatusLine::WAITING_ANDRES) ? substr($value, strlen(StatusLine::WAITING_ANDRES)) : $value);
+        $text = StatusLine::wait_text($value);
 
-        return $text === '' ? 'Waiting on you' : self::push_truncate($text);
+        if ($text !== '') {
+            return self::push_truncate($text);
+        }
+
+        return ($session['inbox']['bucket'] ?? null) === 'needs_review' ? 'Its plan is ready for your review' : 'Waiting on you';
     }
 
     /**

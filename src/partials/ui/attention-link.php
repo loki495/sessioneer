@@ -1,0 +1,2 @@
+<?php $icon = !empty($icon); $tab = !empty($tab); ?>
+<a class="<?= $tab ? 'ui-tab' : 'ui-inline-link ui-attention-link' . ($icon ? ' ui-attention-icon' : '') ?>" data-attention-link href="/attention"<?= $icon ? ' aria-label="Attention" title="Attention"' : '' ?>><?php if ($tab || $icon): ?><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 21h20L12 3zM12 9v5M12 17v1"/></svg><?php endif ?><?php if (!$icon): ?><span>Attention</span><?php endif ?><b class="ui-badge" data-attention-badge hidden></b></a>

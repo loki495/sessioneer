@@ -6,12 +6,16 @@ namespace HostAgent\Services;
 
 /**
  * Checks/installs this app's own Claude Code hooks (SessionStart,
- * PreToolUse, PermissionRequest, UserPromptSubmit, Stop) into
+ * PreToolUse, PermissionRequest, UserPromptSubmit, Stop, SessionEnd,
+ * PreCompact) into
  * ~/.claude/settings.json - entirely data-driven off app_hooks_status(),
  * so adding a new hook only ever needs one line added there.
  */
 class HookService
 {
+    /** Claude Code's per-hook `timeout` (seconds) on the lifecycle marker entries. */
+    private const LIFECYCLE_HOOK_TIMEOUT_SECONDS = 10;
+
     /**
      * PHP's JSON_PRETTY_PRINT always uses 4-space indent with no way to
      * configure it - re-indented to 2 spaces here to match how
@@ -103,6 +107,22 @@ class HookService
     }
 
     /**
+     * @param array<string, mixed> $settings
+     */
+    public static function session_end_hook_present(array $settings): bool
+    {
+        return self::hook_command_present($settings, 'SessionEnd', Config::session_end_hook_command());
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     */
+    public static function pre_compact_hook_present(array $settings): bool
+    {
+        return self::hook_command_present($settings, 'PreCompact', Config::pre_compact_hook_command());
+    }
+
+    /**
      * Every hook event + command this app installs - check_session_hook()/
      * install_session_hook() are entirely data-driven off this list, so
      * adding a new hook only ever needs one line added here (plus the new
@@ -117,7 +137,12 @@ class HookService
      * personal hooks are already registered for those same events (multiple
      * hook commands coexist per event there today).
      *
-     * @return array<int, array{event:string, command:string, present:bool}>
+     * Stop, SessionEnd and PreCompact are also history lifecycle markers
+     * (HostAgent\History\LifecycleMarker); their entries get a short
+     * `timeout` so even a stuck hook process cannot hold the session.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<int, array{event:string, command:string, present:bool, timeout?:int}>
      */
     public static function app_hooks_status(array $settings): array
     {
@@ -126,7 +151,9 @@ class HookService
             ['event' => 'PreToolUse', 'command' => Config::pre_tool_use_hook_command(), 'present' => self::pre_tool_use_hook_present($settings)],
             ['event' => 'PermissionRequest', 'command' => Config::permission_request_hook_command(), 'present' => self::permission_request_hook_present($settings)],
             ['event' => 'UserPromptSubmit', 'command' => Config::user_prompt_submit_hook_command(), 'present' => self::user_prompt_submit_hook_present($settings)],
-            ['event' => 'Stop', 'command' => Config::stop_hook_command(), 'present' => self::stop_hook_present($settings)],
+            ['event' => 'Stop', 'command' => Config::stop_hook_command(), 'present' => self::stop_hook_present($settings), 'timeout' => self::LIFECYCLE_HOOK_TIMEOUT_SECONDS],
+            ['event' => 'SessionEnd', 'command' => Config::session_end_hook_command(), 'present' => self::session_end_hook_present($settings), 'timeout' => self::LIFECYCLE_HOOK_TIMEOUT_SECONDS],
+            ['event' => 'PreCompact', 'command' => Config::pre_compact_hook_command(), 'present' => self::pre_compact_hook_present($settings), 'timeout' => self::LIFECYCLE_HOOK_TIMEOUT_SECONDS],
         ];
     }
 
@@ -209,11 +236,15 @@ class HookService
 
         foreach ($missing as $hook) {
             $settings['hooks'][$hook['event']] ??= [];
+            $command = ['type' => 'command', 'command' => $hook['command']];
+
+            if (isset($hook['timeout'])) {
+                $command['timeout'] = $hook['timeout'];
+            }
+
             $settings['hooks'][$hook['event']][] = [
                 'matcher' => '*',
-                'hooks' => [
-                    ['type' => 'command', 'command' => $hook['command']],
-                ],
+                'hooks' => [$command],
             ];
         }
 

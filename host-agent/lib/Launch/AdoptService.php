@@ -119,7 +119,7 @@ class AdoptService
             return ['ok' => true, 'dry_run' => true, 'prompt' => $prompt, 'board' => $board];
         }
 
-        $launchRequest = ['action' => 'launch', 'agent' => 'claude', 'prompt' => $prompt, 'workdir' => $workdir, 'task_id' => (int)$planId];
+        $launchRequest = ['action' => 'launch', 'agent' => 'claude', 'prompt' => $prompt, 'workdir' => $workdir, 'task_id' => (int)$planId, 'launcher' => 'adopt'];
 
         foreach (self::LAUNCH_KEYS as $key) {
             if (isset($request[$key])) {
@@ -338,7 +338,7 @@ class AdoptService
                 $holds = false;
 
                 if ($conversation !== null) {
-                    $held[$conversation] ??= DroppedService::claims_held($claimsCommand, $conversation);
+                    $held[$conversation] ??= ClaimIdentity::claims_held($claimsCommand, $conversation);
 
                     if ($held[$conversation] === null) {
                         return 'The claims check (SESSIONEER_CLAIMS_CMD) failed, so the board cannot be built';

@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 require_once __DIR__ . '/lib/free_port.php';
 require_once __DIR__ . '/lib/harness.php';
 
@@ -498,6 +499,7 @@ try {
     assert_equal(0, $code, '--peers from an OpenCode session exits 0');
     assert_contains($second, $out, 'and lists the other session in the repository');
 
+    archive_guard_mark_finished($second);
     [$code, $out] = run_cli_opencode([$bin, '--agent', 'opencode', '--kill', $second], $socketPath);
     assert_equal(0, $code, '--kill stops an idle OpenCode session');
     assert_contains($second, $out, 'naming the session it stopped');
@@ -506,6 +508,7 @@ try {
     assert_equal(0, $code, '--list exits 0');
     assert_contains($cliName, $out, 'and lists the first session');
 
+    archive_guard_mark_finished($cliName);
     [$code, $out] = run_cli_opencode([$bin, '--agent', 'opencode', '--kill', $cliName], $socketPath);
     assert_equal(0, $code, '--kill stops the first OpenCode session');
     assert_contains($cliName, $out, 'naming it');

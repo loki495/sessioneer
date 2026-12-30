@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace HostAgent\Launch;
 
+use HostAgent\Mcp\PromptFingerprint;
 use HostAgent\Runtimes\RuntimeType;
 use HostAgent\Services\BareProcessService;
 use HostAgent\Services\ProcessInspector;
@@ -28,6 +29,8 @@ use HostAgent\Stores\SidecarStore;
  *   option            int     answer: the 1-based option number
  *   expected_label    string  answer: refuse unless that option's label is this
  *   expected_request_id string answer: refuse unless the waiting prompt has this request id (headless); defaults to the id read during the call
+ *   expected_fingerprint string answer: refuse unless the waiting prompt hashes to this (PromptFingerprint, as get_session shows it)
+ *   require_binding   bool    answer: refuse unless the prompt's request id (or, with none, its fingerprint) is given; set by the MCP write service
  *   text              string  answer: free text sent with the option
  *   answers           array   answer: one entry per question of a multi-question prompt
  *   agent_session_id  string  take_over: the conversation to resume (confirm step)
@@ -68,7 +71,7 @@ class SessionControl
         $name = self::resolve((string)($request['target'] ?? ''));
 
         if ($name === null) {
-            return self::not_found($request);
+            return self::show_bare($request) ?? LedgerService::as_shown((string)($request['target'] ?? '')) ?? self::not_found($request);
         }
 
         $detail = self::dispatch(['action' => 'session_detail', 'session' => $name]);
@@ -83,6 +86,64 @@ class SessionControl
 
         if ($limit > 0) {
             $history = self::dispatch(['action' => 'session_history', 'session' => $name, 'limit' => min($limit, 200)]);
+            $shown['history'] = ($history['ok'] ?? false) === true ? ($history['entries'] ?? []) : [];
+        }
+
+        return $shown;
+    }
+
+    /**
+     * Read-only view of a terminal ("bare") Claude process, which has no
+     * sidecar row: `target` is its pid or the conversation id it runs, and the
+     * transcript comes straight from the conversation id. Nothing is written
+     * and no status is guessed (`status` is `unknown`: a bare process fires no
+     * Sessioneer hooks). Null when no bare process matches.
+     *
+     * @param array<string, mixed> $request
+     * @return array<string, mixed>|null
+     */
+    private static function show_bare(array $request): ?array
+    {
+        $target = trim((string)($request['target'] ?? ''));
+
+        if ($target === '') {
+            return null;
+        }
+
+        $row = null;
+
+        foreach (self::bare()['bare'] as $candidate) {
+            $matchesPid = ctype_digit($target) && (int)($candidate['pid'] ?? 0) === (int)$target;
+
+            if ($matchesPid || ($candidate['resolved_agent_session_id'] ?? null) === $target) {
+                $row = $candidate;
+
+                break;
+            }
+        }
+
+        if ($row === null) {
+            return null;
+        }
+
+        $conversation = is_string($row['resolved_agent_session_id'] ?? null) ? $row['resolved_agent_session_id'] : null;
+        $shown = [
+            'ok' => true,
+            'name' => 'bare-' . (int)$row['pid'],
+            'bare' => true,
+            'pid' => (int)$row['pid'],
+            'agent' => 'claude',
+            'runtime' => 'terminal',
+            'status' => 'unknown',
+            'workdir' => $row['cwd'] ?? null,
+            'title' => $row['resolved_title'] ?? null,
+            'agent_session_id' => $conversation,
+        ];
+        $limit = (int)($request['history'] ?? 0);
+
+        if ($limit > 0) {
+            $profile = is_string($row['resolved_profile'] ?? null) ? $row['resolved_profile'] : null;
+            $history = $conversation === null ? ['ok' => false] : self::dispatch(['action' => 'archived_session_history', 'agent_session_id' => $conversation, 'profile' => $profile, 'limit' => min($limit, 200)]);
             $shown['history'] = ($history['ok'] ?? false) === true ? ($history['entries'] ?? []) : [];
         }
 
@@ -181,6 +242,16 @@ class SessionControl
 
         if ($seen !== '' && $seen !== $pending) {
             return ['ok' => false, 'name' => $name, 'message' => 'The prompt is not the one you read (request ' . $pending . ', not ' . $seen . '); run --show'];
+        }
+
+        if (($request['require_binding'] ?? false) === true) {
+            if ($pending !== null && $seen === '') {
+                return ['ok' => false, 'name' => $name, 'message' => 'This prompt has a request id; pass expected_request_id from get_session'];
+            }
+
+            if ($pending === null && (!is_string($request['expected_fingerprint'] ?? null) || !hash_equals(PromptFingerprint::of($detail), $request['expected_fingerprint']))) {
+                return ['ok' => false, 'name' => $name, 'message' => 'The prompt is not the one you read; call get_session again'];
+            }
         }
 
         $bound = ['session' => $name] + ($seen !== '' || $pending !== null ? ['expected_request_id' => $seen !== '' ? $seen : $pending] : []);

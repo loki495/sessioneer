@@ -376,6 +376,14 @@ class Config
         return self::sessioneer_config('CACHE_DIR', '/run/user/' . getmyuid() . '/sessioneer-cache');
     }
 
+    /** How long the assembled project status page is served without a refresh (stale-while-revalidate after that). */
+    public static function project_status_cache_ttl_seconds(): float
+    {
+        $value = self::sessioneer_config('PROJECT_STATUS_CACHE_TTL_SECONDS', '');
+
+        return is_numeric($value) && (float)$value >= 0 ? (float)$value : 60.0;
+    }
+
     /**
      * See SessionListCacheStore's own doc comment for why this is a
      * fraction of a second rather than a minutes-scale TTL - it only needs
@@ -544,6 +552,79 @@ class Config
     }
 
     /**
+     * The launch ledger (LaunchLedgerStore): persistent like push.sqlite, but
+     * its own file because its rows are never deleted.
+     */
+    public static function ledger_sqlite_path(): string
+    {
+        return self::sessioneer_config('LEDGER_SQLITE_FILE', self::sessioneer_repo_root() . '/host-agent/state/ledger.sqlite');
+    }
+
+    /**
+     * Imported transcript history (HostAgent\History): persistent, and a file
+     * of its own so retention can prune history without touching the ledger.
+     */
+    public static function history_sqlite_path(): string
+    {
+        return self::sessioneer_config('HISTORY_SQLITE_FILE', self::sessioneer_repo_root() . '/host-agent/state/history.sqlite');
+    }
+
+    /** Characters of a tool call or tool output kept in history; the rest is cut. */
+    public static function history_tool_output_max_chars(): int
+    {
+        return self::int_config_at_least('HISTORY_TOOL_OUTPUT_MAX_CHARS', 4000, 200);
+    }
+
+    /** New transcript bytes one import pass reads from one file before leaving the rest for the next pass. */
+    public static function history_import_max_bytes(): int
+    {
+        return self::int_config_at_least('HISTORY_IMPORT_MAX_BYTES', 8388608, 4096);
+    }
+
+    /** How long one history import run may keep starting imports; the timer runs it every minute. */
+    public static function history_import_budget_seconds(): int
+    {
+        return self::int_config_at_least('HISTORY_IMPORT_BUDGET_SECONDS', 45, 1);
+    }
+
+    /**
+     * Persistent copies of transcripts taken before the agent's own cleanup can delete them
+     * (HostAgent\History\TranscriptSnapshots); kept beside history.sqlite.
+     */
+    public static function history_snapshot_dir(): string
+    {
+        return self::sessioneer_config('HISTORY_SNAPSHOT_DIR', self::sessioneer_repo_root() . '/host-agent/state/snapshots');
+    }
+
+    public static function history_retention_days(): int
+    {
+        return self::int_config_at_least('HISTORY_RETENTION_DAYS', 30, 1);
+    }
+
+    /**
+     * Days before Claude's cleanupPeriodDays that the daily sweep starts copying a transcript.
+     * The CLI does not document how it measures age or when its cleanup runs, hence the margin.
+     */
+    public static function history_snapshot_margin_days(): int
+    {
+        return self::int_config_at_least('HISTORY_SNAPSHOT_MARGIN_DAYS', 7, 0);
+    }
+
+    /** Claude Code's managed settings file (Linux location); it outranks every other settings file. */
+    public static function claude_managed_settings_path(): string
+    {
+        return self::sessioneer_config('CLAUDE_MANAGED_SETTINGS_FILE', '/etc/claude-code/managed-settings.json');
+    }
+
+    private static function int_config_at_least(string $key, int $default, int $minimum): int
+    {
+        $value = trim(self::sessioneer_config($key, (string)$default));
+        if (preg_match('/^\d+$/', $value) !== 1) return $default;
+        $int = (int)$value;
+        return $int >= $minimum ? $int : $default;
+    }
+
+    /**
      * OpenCode's own SQLite database - lives at ~/.local/share/opencode/opencode.db
      * by default (see `opencode debug paths`'s `data` entry), WAL mode
      * (PRAGMA journal_mode=wal, concurrent
@@ -692,6 +773,31 @@ class Config
     public static function stop_hook_command(): string
     {
         return 'php ' . self::sessioneer_repo_root() . '/host-agent/hooks/stop.php';
+    }
+
+    /**
+     * Same convention as session_start_hook_command(), for the SessionEnd
+     * lifecycle marker (host-agent/hooks/session_end.php, see
+     * HostAgent\History\LifecycleMarker).
+     */
+    public static function session_end_hook_command(): string
+    {
+        return 'php ' . self::sessioneer_repo_root() . '/host-agent/hooks/session_end.php';
+    }
+
+    /**
+     * Same convention as session_start_hook_command(), for the PreCompact
+     * lifecycle marker (host-agent/hooks/pre_compact.php).
+     */
+    public static function pre_compact_hook_command(): string
+    {
+        return 'php ' . self::sessioneer_repo_root() . '/host-agent/hooks/pre_compact.php';
+    }
+
+    /** The systemctl the lifecycle hooks start their import unit with; the tests point it at a fake. */
+    public static function systemctl_bin(): string
+    {
+        return self::sessioneer_config('SYSTEMCTL_BIN', 'systemctl');
     }
 
     /**

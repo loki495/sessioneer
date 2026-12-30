@@ -14,16 +14,17 @@ declare(strict_types=1);
  *  - answering: an option button posts option, expected_label and expected_request_id (none when the detail has no
  *    request id); "Type something" opens an inline box and posts the text; the round advances after an answer;
  *  - fresh detail: each step reads session_detail when it is shown, later steps are not prefetched;
- *  - already handled: a step whose fresh detail has an inbox bucket other than needs_you says "Already handled", advances by
+ *  - already handled: a step whose fresh detail has an inbox bucket other than needs_prompt says "Already handled", advances by
  *    itself, posts nothing; after the last step the round says "All caught up", closes after about 1.5 s and the dashboard refreshes;
  *  - refused answer: the host's message is shown and the step is read again;
- *  - status-line wait: shows the status line and the newest message as plain text (capped, never rendered as HTML)
+ *  - prompts only: cards waiting for a run, a review or a decision are not part of the round;
+ *  - open ask (a needs_prompt card with no pending prompt): shows the status line and the newest message as plain text (capped, never rendered as HTML)
  *    with a reply box that sends through the normal send path (data-act=round-send);
  *  - open in the session: only a prompt the session page cannot answer either (an option-less prompt, a read-only session)
  *    says "Open session to answer"; folder-trust, multi-question and tmux prompts are answered in place (Contract 10, see
  *    test_ui_round_answers_browser.php);
  *  - more context: recorded facts need no model call, Summarize asks for one summary and labels it (and is hidden when
- *    the host says summaries are off), failures show their reason, "Ask the session" only for a status-line wait in a
+ *    the host says summaries are off), failures show their reason, "Ask the session" only for a card with no pending prompt in a
  *    writable session (headless and writable is not false; a tmux session never is, nor is it offered a reply box);
  *  - no empty section (Contract 14.10): in the More context sheet every section that is drawn has something besides its
  *    heading; a part with nothing to show (no "Ask the session" offer, no Summarize with summaries off, no recorded
@@ -44,10 +45,18 @@ $now = time();
 function iur_prompts(int $now): array
 {
     return [
-        inbox_ui_row('q-new', 'needs_you', ['since' => $now - 100, 'activity' => $now - 100]),
-        inbox_ui_row('q-mid', 'needs_you', ['since' => $now - 2000, 'activity' => $now - 2000]),
-        inbox_ui_row('q-old', 'needs_you', ['since' => $now - 9000, 'activity' => $now - 9000]),
+        inbox_ui_row('q-new', 'needs_prompt', ['since' => $now - 100, 'activity' => $now - 100]),
+        inbox_ui_row('q-mid', 'needs_prompt', ['since' => $now - 2000, 'activity' => $now - 2000]),
+        inbox_ui_row('q-old', 'needs_prompt', ['since' => $now - 9000, 'activity' => $now - 9000]),
     ];
+}
+
+/** An open question a Codex session left in its reply: needs_prompt with no pending prompt. @param array<string, mixed> $over @return array<string, mixed> */
+function iur_ask_row(string $name, array $over = []): array
+{
+    $over['record'] = (array)($over['record'] ?? []) + ['state' => ['value' => 'Waiting on Andres to decide: pick a name', 'at' => $over['since'] ?? time() - 600]];
+
+    return inbox_ui_row($name, 'needs_prompt', $over + ['status' => 'idle', 'blocked_reason' => null, 'prompt_context' => null, 'prompt_options' => [], 'prompt_request_id' => null]);
 }
 
 const IUR_ROUND = '#ui-round-dialog';
@@ -223,7 +232,7 @@ try {
     });
 
     $group('No request id in the detail: none is sent', static function () use (&$page, $base, $set, $now, $log): void {
-        $set([inbox_ui_row('plain', 'needs_you', ['prompt_request_id' => null, 'since' => $now - 100])]);
+        $set([inbox_ui_row('plain', 'needs_prompt', ['prompt_request_id' => null, 'since' => $now - 100])]);
         iur_open_round($page, $base, 1);
         iur_option($page, 'No');
         $posted = iur_wait_requests($log, 'answer_prompt', 'plain');
@@ -231,7 +240,7 @@ try {
     });
 
     $group('Type something: an inline box, posted as text', static function () use (&$page, $base, $set, $now, $log): void {
-        $set([inbox_ui_row('free', 'needs_you', ['since' => $now - 100, 'prompt_options' => [['number' => 1, 'label' => 'Yes'], ['number' => 2, 'label' => 'Type something.']]])]);
+        $set([inbox_ui_row('free', 'needs_prompt', ['since' => $now - 100, 'prompt_options' => [['number' => 1, 'label' => 'Yes'], ['number' => 2, 'label' => 'Type something.']]])]);
         iur_open_round($page, $base, 1);
         assert_equal(0, ibb($page, 'window.__ib.fieldShown(' . json_encode(IUR_ROUND) . ')'), 'no text box before it is asked for');
         assert_true(ibb($page, 'window.__ib.clickRe("Type something", ' . json_encode(IUR_ROUND) . ')') === true, 'the Type something option is tapped');
@@ -243,7 +252,7 @@ try {
         assert_equal('req-free', $posted[0]['expected_request_id'] ?? null, 'with the request id of the prompt read');
     });
 
-    $group('Already handled: said when the fresh detail is not needs_you, advances by itself, posts nothing; "All caught up" after the last step', static function () use (&$page, $base, $set, $now, $log): void {
+    $group('Already handled: said when the fresh detail is not needs_prompt, advances by itself, posts nothing; "All caught up" after the last step', static function () use (&$page, $base, $set, $now, $log): void {
         $gone = ['status' => 'idle', 'working' => false, 'blocked_reason' => null, 'prompt_options' => [], 'prompt_request_id' => null, 'prompt_context' => null, 'inbox' => ['bucket' => 'idle', 'since' => $now - 9000, 'blocks' => 0, 'project' => ['key' => 'alpha', 'label' => 'alpha'], 'unread' => false, 'changes' => []]];
         $set(iur_prompts($now), ['detail_sequences' => ['q-old' => [$gone]]]);
         iur_open_round($page, $base, 3);
@@ -254,7 +263,7 @@ try {
     });
 
     $group('All caught up: after the last step, closes after about 1.5 s and the dashboard refreshes', static function () use (&$page, $base, $set, $now, $stack, $log): void {
-        $pending = inbox_ui_row('last-1', 'needs_you', ['since' => $now - 100]);
+        $pending = inbox_ui_row('last-1', 'needs_prompt', ['since' => $now - 100]);
         $set([$pending]);
         iur_open_round($page, $base, 1);
         assert_true(iur_progress($page, 1, 1), 'one step, "1 of 1"');
@@ -266,18 +275,30 @@ try {
         assert_true(ibb_wait($page, "!window.__ib.dialogOpen('" . IUR_ROUND . "')", 5.0), 'and closes by itself');
         $after = microtime(true) - $shownAt;
         assert_true($after >= 0.5 && $after <= 4.0, 'after about 1.5 s (took ' . round($after, 2) . ' s from first sight)');
-        assert_true(ibb_wait($page, "window.__ib.sections().groups.every(function (g) { return g.key !== 'needs_you'; })", 5.0), 'and the dashboard refreshed: no Needs you section is left');
+        assert_true(ibb_wait($page, "window.__ib.sections().groups.every(function (g) { return g.key.indexOf('needs_') !== 0; })", 5.0), 'and the dashboard refreshed: no needs_* section is left');
 
         $gone = ['status' => 'idle', 'working' => false, 'blocked_reason' => null, 'prompt_options' => [], 'prompt_request_id' => null, 'prompt_context' => null, 'inbox' => ['bucket' => 'idle', 'since' => $now - 100, 'blocks' => 0, 'project' => ['key' => 'alpha', 'label' => 'alpha'], 'unread' => false, 'changes' => []]];
-        $set([inbox_ui_row('last-2', 'needs_you', ['since' => $now - 100])], ['detail_sequences' => ['last-2' => [$gone]]]);
+        $set([inbox_ui_row('last-2', 'needs_prompt', ['since' => $now - 100])], ['detail_sequences' => ['last-2' => [$gone]]]);
         iur_open_round($page, $base, 1);
         assert_true(iur_matches($page, '/Already handled/'), 'a last step that is already handled says so');
         assert_true(iur_matches($page, '/All caught up/', IUR_ROUND, 5.0), 'and then "All caught up"');
         assert_equal([], inbox_requests($log, 'answer_prompt'), 'with nothing posted');
     });
 
+    $group('Prompts only: run, review and decide cards are not in the round', static function () use (&$page, $base, $set, $now, $log): void {
+        $waits = [inbox_ui_row('w-run', 'needs_run', ['since' => $now - 9000]), inbox_ui_row('w-review', 'needs_review', ['since' => $now - 8000]), inbox_ui_row('w-decide', 'needs_decide', ['since' => $now - 7000])];
+        $set(array_merge($waits, [inbox_ui_row('only', 'needs_prompt', ['since' => $now - 100])]));
+        iur_open_round($page, $base, 4);
+        assert_true(iur_progress($page, 1, 1), 'one step for the one prompt, "1 of 1"');
+        assert_contains('Title only', ibb_text($page, IUR_ROUND), 'and it is the prompt, though the others have waited longer');
+        assert_equal(0, count(inbox_requests($log, 'session_detail', 'w-run')) + count(inbox_requests($log, 'session_detail', 'w-review')) + count(inbox_requests($log, 'session_detail', 'w-decide')), 'the other waits are never fetched for it');
+        $set($waits);
+        ibb_open($page, $base, '/', [], true, 3);
+        assert_equal(false, ibb($page, "window.__ib.shown(document.getElementById('ui-round-open'))"), 'with no prompt there is no Answer round button');
+    });
+
     $group('Refused answer: the host message is shown and the step is read again', static function () use (&$page, $base, $set, $now, $log): void {
-        $set([inbox_ui_row('stale', 'needs_you', ['since' => $now - 100])], ['replies' => ['answer_prompt' => ['ok' => false, 'message' => 'The prompt is not the one you read']]]);
+        $set([inbox_ui_row('stale', 'needs_prompt', ['since' => $now - 100])], ['replies' => ['answer_prompt' => ['ok' => false, 'message' => 'The prompt is not the one you read']]]);
         iur_open_round($page, $base, 1);
         $before = count(inbox_requests($log, 'session_detail', 'stale'));
         iur_option($page, 'Yes');
@@ -293,12 +314,12 @@ try {
         assert_true(iur_progress($page, 1, 1), 'and stays on the same step');
     });
 
-    $group('Status-line wait: status line, the newest message as plain text, a reply box', static function () use (&$page, $base, $set, $now, $log): void {
+    $group('Open ask: status line, the newest message as plain text, a reply box', static function () use (&$page, $base, $set, $now, $log): void {
         $long = '<b>bold</b> ' . str_repeat('lorem ipsum ', 400) . 'TAILMARKER';
-        $set([inbox_ui_row('wait-1', 'needs_you_status', ['since' => $now - 100, 'last_message' => ['role' => 'assistant', 'timestamp' => '2026-01-01T12:05:00Z', 'blocks' => [['kind' => 'text', 'text' => $long]], 'line' => 9]])]);
+        $set([iur_ask_row('wait-1', ['since' => $now - 100, 'last_message' => ['role' => 'assistant', 'timestamp' => '2026-01-01T12:05:00Z', 'blocks' => [['kind' => 'text', 'text' => $long]], 'line' => 9]])]);
         iur_open_round($page, $base, 1);
         $text = ibb_text($page, IUR_ROUND);
-        assert_contains('Waiting on Andres: pick a name', $text, 'the status line is shown');
+        assert_contains('Waiting on Andres to decide: pick a name', $text, 'the status line is shown');
         assert_contains('<b>bold</b>', $text, 'the message is shown as text: the tag is visible, not applied');
         assert_equal(0, ibb($page, "document.querySelectorAll('#ui-round-dialog b').length"), 'no bold element was made from it');
         assert_true(!str_contains($text, 'TAILMARKER'), 'a long message is cut');
@@ -311,6 +332,24 @@ try {
         assert_equal([], inbox_requests($log, 'answer_prompt'), 'and not as a prompt answer');
     });
 
+    $group('Blocked prompt: the agent text before it is shown above the question, once', static function () use (&$page, $base, $set, $now): void {
+        $said = ['role' => 'assistant', 'timestamp' => '2026-01-01T12:05:00Z', 'blocks' => [['kind' => 'text', 'text' => 'Tests pass. Ready to push.']], 'line' => 9];
+        $set([inbox_ui_row('said', 'needs_prompt', ['since' => $now - 100, 'blocked_reason' => 'Push now?', 'last_message' => $said])]);
+        iur_open_round($page, $base, 1);
+        $text = ibb_text($page, IUR_ROUND);
+        assert_contains('Tests pass. Ready to push.', $text, 'the preceding agent text is shown');
+        assert_equal(1, substr_count($text, 'Tests pass. Ready to push.'), 'exactly once');
+        $order = ibb($page, "(function () { var t = window.__ib.norm(document.querySelector('#ui-round-dialog').textContent); return t.indexOf('Tests pass') >= 0 && t.indexOf('Tests pass') < t.indexOf('Push now?'); }())");
+        assert_equal(true, $order, 'above the question');
+        assert_true(iur_option($page, 'Yes'), 'and the options still render');
+
+        $set([inbox_ui_row('mine', 'needs_prompt', ['since' => $now - 100, 'blocked_reason' => 'Push now?', 'last_message' => ['role' => 'user', 'blocks' => [['kind' => 'text', 'text' => 'USERTEXT']], 'line' => 3]])]);
+        iur_open_round($page, $base, 1);
+        assert_true(!str_contains(ibb_text($page, IUR_ROUND), 'USERTEXT'), 'a user message is not shown as agent text');
+        assert_equal(0, ibb($page, "document.querySelectorAll('#ui-round-dialog .ui-round-message-text').length"), 'and no text element is drawn');
+        assert_true(iur_matches($page, '/Push now\?/'), 'while the prompt still renders');
+    });
+
     $group('Prompts the round cannot answer say "Open session to answer"', static function () use (&$page, $base, $set, $now): void {
         $cases = [
             'bare' => ['prompt_options' => []],
@@ -318,7 +357,7 @@ try {
         ];
 
         foreach ($cases as $name => $over) {
-            $set([inbox_ui_row("odd-{$name}", 'needs_you', ['since' => $now - 100] + $over)]);
+            $set([inbox_ui_row("odd-{$name}", 'needs_prompt', ['since' => $now - 100] + $over)]);
             iur_open_round($page, $base, 1);
             assert_true(iur_matches($page, '/Open session to answer/'), "{$name}: the step says to open the session");
             assert_equal(false, ibb($page, 'window.__ib.hasRe("(^|\\\\. )(Yes|No)$", ' . json_encode(IUR_ROUND) . ')'), "{$name}: and has no answer buttons (probed without clicking)");
@@ -328,10 +367,10 @@ try {
 
     $group('More context: recorded facts without a model call, Summarize on demand', static function () use (&$page, $base, $set, $now, $log): void {
         $commit = ['sha' => 'abc1234' . str_repeat('d', 33), 'subject' => 'Add inbox tests'];
-        $set([inbox_ui_row('mc-1', 'needs_you_status', ['since' => $now - 100, 'record' => [
+        $set([iur_ask_row('mc-1', ['since' => $now - 100, 'record' => [
             'goal' => ['value' => 'Name the project', 'at' => $now - 8000], 'now' => ['value' => 'writing the tests', 'at' => $now - 500],
             'decided' => ['value' => ['Decided by default: use haiku'], 'at' => $now - 400], 'last_commit' => ['value' => $commit, 'at' => $now - 300],
-            'last_test' => ['value' => ['command' => 'pest', 'ok' => true], 'at' => $now - 200], 'state' => ['value' => 'Waiting on Andres: pick a name', 'at' => $now - 100],
+            'last_test' => ['value' => ['command' => 'pest', 'ok' => true], 'at' => $now - 200], 'state' => ['value' => 'Waiting on Andres to decide: pick a name', 'at' => $now - 100],
         ]])]);
         iur_open_round($page, $base, 1);
         assert_true(iur_open_context($page), 'More context (data-act=round-context) opens #ui-context-dialog');
@@ -354,7 +393,7 @@ try {
 
     $group('More context: a failed summary shows its reason, no summary label', static function () use (&$page, $base, $set, $now): void {
         foreach (['timeout' => 'The summary took too long', 'disabled' => 'Summaries are switched off', 'busy' => 'Another summary is running', 'unavailable' => 'No summary model is configured', 'failed' => 'The summary call failed'] as $reason => $message) {
-            $set([inbox_ui_row("mf-{$reason}", 'needs_you_status', ['since' => $now - 100])], ['replies' => ['session_summary' => ['ok' => false, 'reason' => $reason, 'message' => $message]]]);
+            $set([iur_ask_row("mf-{$reason}", ['since' => $now - 100])], ['replies' => ['session_summary' => ['ok' => false, 'reason' => $reason, 'message' => $message]]]);
             iur_open_round($page, $base, 1);
             iur_open_context($page);
             ibb_act($page, 'summarize', IUR_CONTEXT);
@@ -363,13 +402,14 @@ try {
         }
     });
 
-    $group('More context: "Ask the session" only for a status-line wait in a writable session', static function () use (&$page, $base, $set, $now, $log): void {
+    $group('More context: "Ask the session" only without a pending prompt in a writable session', static function () use (&$page, $base, $set, $now, $log): void {
         $note = 'Sends one message; the session spends a turn of its own model.';
         $cases = [
-            'ask-status' => [inbox_ui_row('ask-status', 'needs_you_status', ['since' => $now - 100]), true],
-            'ask-prompt' => [inbox_ui_row('ask-prompt', 'needs_you', ['since' => $now - 100]), false],
-            'ask-tmux' => [inbox_ui_row('ask-tmux', 'needs_you_status', ['since' => $now - 100, 'runtime' => 'tmux', 'writable' => true]), false],
-            'ask-readonly' => [inbox_ui_row('ask-readonly', 'needs_you_status', ['since' => $now - 100, 'runtime' => 'headless', 'writable' => false]), false],
+            'ask-status' => [iur_ask_row('ask-status', ['since' => $now - 100]), true],
+            'ask-prompt' => [inbox_ui_row('ask-prompt', 'needs_prompt', ['since' => $now - 100]), false],
+            'ask-plan-review' => [iur_ask_row('ask-plan-review', ['since' => $now - 100, 'record' => ['state' => ['value' => 'Safe to archive this session.', 'at' => $now - 100]]]), false],
+            'ask-tmux' => [iur_ask_row('ask-tmux', ['since' => $now - 100, 'runtime' => 'tmux', 'writable' => true]), false],
+            'ask-readonly' => [iur_ask_row('ask-readonly', ['since' => $now - 100, 'runtime' => 'headless', 'writable' => false]), false],
         ];
 
         foreach ($cases as $name => [$row, $offered]) {
@@ -395,12 +435,12 @@ try {
         $goal = ['goal' => ['value' => 'Sheet goal text', 'at' => $now - 900]];
         $off = ['list_extra' => ['inbox_config' => ['interactive_limit' => 3, 'summary_enabled' => false, 'task_url_template' => null]]];
         $cases = [
-            'pending prompt, ask not offered' => [inbox_ui_row('es-prompt', 'needs_you', ['since' => $now - 100, 'record' => $goal]), []],
-            'tmux session, ask not offered' => [inbox_ui_row('es-tmux', 'needs_you_status', ['since' => $now - 100, 'runtime' => 'tmux', 'writable' => true, 'record' => $goal]), []],
-            'read-only session, ask not offered' => [inbox_ui_row('es-readonly', 'needs_you_status', ['since' => $now - 100, 'runtime' => 'headless', 'writable' => false, 'record' => $goal]), []],
-            'summaries off' => [inbox_ui_row('es-nosum', 'needs_you_status', ['since' => $now - 100, 'record' => $goal]), $off],
-            'summaries off and no ask' => [inbox_ui_row('es-nosum-prompt', 'needs_you', ['since' => $now - 100, 'record' => $goal]), $off],
-            'nothing recorded' => [inbox_ui_row('es-bare', 'needs_you', ['since' => $now - 100]), []],
+            'pending prompt, ask not offered' => [inbox_ui_row('es-prompt', 'needs_prompt', ['since' => $now - 100, 'record' => $goal]), []],
+            'tmux session, ask not offered' => [iur_ask_row('es-tmux', ['since' => $now - 100, 'runtime' => 'tmux', 'writable' => true, 'record' => $goal]), []],
+            'read-only session, ask not offered' => [iur_ask_row('es-readonly', ['since' => $now - 100, 'runtime' => 'headless', 'writable' => false, 'record' => $goal]), []],
+            'summaries off' => [iur_ask_row('es-nosum', ['since' => $now - 100, 'record' => $goal]), $off],
+            'summaries off and no ask' => [inbox_ui_row('es-nosum-prompt', 'needs_prompt', ['since' => $now - 100, 'record' => $goal]), $off],
+            'nothing recorded' => [inbox_ui_row('es-bare', 'needs_prompt', ['since' => $now - 100]), []],
         ];
         $probe = "(function () { var d = document.querySelector('#ui-context-dialog'); var out = {shown: 0, empty: []}; Array.prototype.slice.call(d.querySelectorAll('section, [data-context-facts], [data-context-summary], [data-context-ask]')).forEach(function (el) { if (!window.__ib.shown(el) || el.getBoundingClientRect().height <= 0) { return; } var heading = el.querySelector('h2, h3, h4'); var own = window.__ib.norm(el.innerText); if (heading && el.contains(heading)) { own = window.__ib.norm(own.replace(window.__ib.norm(heading.innerText), '')); } out.shown++; if (own === '') { out.empty.push(el.getAttribute('data-context-ask') !== null ? 'ask' : (el.getAttribute('aria-label') || el.tagName.toLowerCase())); } }); return out; }())";
 
@@ -415,7 +455,7 @@ try {
     });
 
     $group('More context from a needs-you card on the dashboard', static function () use (&$page, $base, $set, $now): void {
-        $set([inbox_ui_row('card-mc', 'needs_you_status', ['since' => $now - 100, 'record' => ['goal' => ['value' => 'Card goal text', 'at' => $now - 900]]])]);
+        $set([inbox_ui_row('card-mc', 'needs_decide', ['since' => $now - 100, 'record' => ['goal' => ['value' => 'Card goal text', 'at' => $now - 900]]])]);
         ibb_open($page, $base, '/', [], true, 1);
         assert_equal(true, ibb($page, "window.__ib.cardAct('card-mc', 'more-context')"), 'the card button (data-act=more-context) is tapped');
         ibb_wait($page, "window.__ib.dialogOpen('" . IUR_CONTEXT . "')");
@@ -434,20 +474,20 @@ try {
         assert_equal([], inbox_requests($log, 'mark_seen'), 'it posts no mark_seen');
     });
 
-    $group('Status-line reply box only for a writable headless session', static function () use (&$page, $base, $set, $now): void {
+    $group('Open ask: reply box only for a writable headless session', static function () use (&$page, $base, $set, $now): void {
         $cases = ['reply-ok' => [[], true], 'reply-tmux' => [['runtime' => 'tmux', 'writable' => true], false], 'reply-readonly' => [['runtime' => 'headless', 'writable' => false], false]];
 
         foreach ($cases as $name => [$over, $offered]) {
-            $set([inbox_ui_row($name, 'needs_you_status', ['since' => $now - 100] + $over)]);
+            $set([iur_ask_row($name, ['since' => $now - 100] + $over)]);
             iur_open_round($page, $base, 1);
-            assert_true(iur_matches($page, '/Waiting on Andres: pick a name/'), "{$name}: the status line shows");
+            assert_true(iur_matches($page, '/Waiting on Andres to decide: pick a name/'), "{$name}: the status line shows");
             assert_equal($offered, ibb($page, "(function () { var r = document.querySelector('#ui-round-dialog [data-round-reply]'); return !!r && window.__ib.shown(r); }())"), "{$name}: the reply box is " . ($offered ? 'there' : 'not offered'));
             assert_equal($offered, ibb_has_act($page, 'round-send', IUR_ROUND), "{$name}: and so is the Send button");
         }
     });
 
     $group('More context: no Summarize when the host says summaries are off', static function () use (&$page, $base, $set, $now): void {
-        $row = inbox_ui_row('sum-off', 'needs_you_status', ['since' => $now - 100, 'record' => ['goal' => ['value' => 'Still shown goal', 'at' => $now - 900]]]);
+        $row = iur_ask_row('sum-off', ['since' => $now - 100, 'record' => ['goal' => ['value' => 'Still shown goal', 'at' => $now - 900]]]);
         $set([$row], ['list_extra' => ['inbox_config' => ['interactive_limit' => 3, 'summary_enabled' => false, 'task_url_template' => null]]]);
         iur_open_round($page, $base, 1);
         iur_open_context($page);
@@ -460,7 +500,7 @@ try {
     });
 
     $group('The session page: More context beside a pending prompt', static function () use (&$page, $base, $set, $now): void {
-        $set([inbox_ui_row('sp-prompt', 'needs_you', ['since' => $now - 100, 'record' => ['goal' => ['value' => 'Session page goal', 'at' => $now - 900]]]), inbox_ui_row('sp-idle', 'idle')]);
+        $set([inbox_ui_row('sp-prompt', 'needs_prompt', ['since' => $now - 100, 'record' => ['goal' => ['value' => 'Session page goal', 'at' => $now - 900]]]), inbox_ui_row('sp-idle', 'idle')]);
         assert_true(cdp_navigate($page, $base . '/session?session=sp-prompt'), 'the session page of a pending prompt loads');
         ibb_install($page);
         assert_true(ibb_wait($page, "(function () { var b = document.querySelector('[data-act=\"more-context\"]'); return !!b && window.__ib.shown(b); }())", 8.0), 'a More context button (data-act=more-context) is shown');

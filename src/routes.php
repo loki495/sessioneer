@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use App\Controllers\BrowseController;
 use App\Controllers\DashboardController;
+use App\Controllers\McpController;
+use App\Controllers\OAuthController;
 use App\Controllers\PushController;
 use App\Controllers\QuotaController;
 use App\Controllers\SessionController;
@@ -27,6 +29,19 @@ $router->get('/api/quick-prompt', [\App\Controllers\QuickPromptController::class
     }
 })($router);
 
+// MCP gateway + OAuth: all bypass the cookie session and CSRF. /mcp registers both verbs so a
+// wrong verb reaches the controller's 405 (not a bare 404); public/index.php also falls back to
+// the GET handler for any other verb on /mcp.
+$router->get('/.well-known/oauth-protected-resource', [OAuthController::class, 'protectedResource']);
+$router->get('/.well-known/oauth-protected-resource/mcp', [OAuthController::class, 'protectedResource']);
+$router->get('/.well-known/oauth-authorization-server', [OAuthController::class, 'authorizationServer']);
+$router->post('/oauth/register', [OAuthController::class, 'register']);
+$router->get('/oauth/authorize', [OAuthController::class, 'authorize']);
+$router->post('/oauth/authorize', [OAuthController::class, 'authorize']);
+$router->post('/oauth/token', [OAuthController::class, 'token']);
+$router->post('/mcp', [McpController::class, 'handle']);
+$router->get('/mcp', [McpController::class, 'handle']);
+
 // Every endpoint that's POST-only in behavior also registers a GET route
 // to the same method - the method's own require_post_json() call is what
 // actually produces the 405, not the router. Keeps that 405 (rather than
@@ -44,6 +59,15 @@ $router->get('/archived-history', [UiController::class, 'archivedHistory']);
 $router->get('/fragment', [UiController::class, 'fragment']);
 $router->get('/archived', [UiController::class, 'archived']);
 $router->get('/wakes', [UiController::class, 'wakes']);
+$router->get('/history-retention', [UiController::class, 'historyRetention']);
+$router->post('/history-retention', [UiController::class, 'historyRetentionPost']);
+$router->get('/history-search', [UiController::class, 'historySearch']);
+$router->get('/attention', [UiController::class, 'attention']);
+$router->get('/attention-count', [UiController::class, 'attentionCount']);
+$router->get('/loose-ends', [UiController::class, 'looseEnds']);
+$router->get('/project-status', [UiController::class, 'projectStatus']);
+$router->get('/project-status-data', [UiController::class, 'projectStatusData']);
+$router->get('/project-timeline', [UiController::class, 'projectTimeline']);
 $router->get('/action', [UiController::class, 'action']);
 $router->post('/action', [UiController::class, 'action']);
 

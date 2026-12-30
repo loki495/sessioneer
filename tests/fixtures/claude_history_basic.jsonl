@@ -1,0 +1,18 @@
+{"type":"file-history-snapshot","messageId":"m0","snapshot":{}}
+{"type":"user","uuid":"u-0001","timestamp":"2026-01-02T03:04:05.000Z","cwd":"/home/user/proj","message":{"role":"user","content":"Please deploy with sk-ant-api03-ABCDEF1234567890abcdef now"}}
+{"type":"assistant","uuid":"a-0001","timestamp":"2026-01-02T03:04:06.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hidden reasoning","signature":"sig"},{"type":"text","text":"Deploying now. ghp_abcdefghij1234567890 is the token in use"},{"type":"tool_use","id":"toolu_01","name":"Bash","input":{"command":"curl -H 'Authorization: Bearer abc.def.ghi' https://user:hunter2pass@example.com/x","api_key":"s3cr3tvalue","description":"run it"}}]}}
+{"type":"user","uuid":"u-0002","timestamp":"2026-01-02T03:04:07.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"API_KEY=supersecretvalue123\n-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----\ndone"}]}}
+
+{not json
+{"type":"assistant","uuid":"a-side","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"sidechain text"}]}}
+{"type":"user","uuid":"u-meta","isMeta":true,"message":{"role":"user","content":"meta text"}}
+{"type":"user","uuid":"u-sum","isCompactSummary":true,"timestamp":"2026-01-02T03:04:08.000Z","message":{"role":"user","content":"Summary of earlier work"}}
+{"type":"attachment","uuid":"q-0001","timestamp":"2026-01-02T03:04:09.000Z","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"queued prompt one"}}
+{"type":"attachment","uuid":"q-0002","attachment":{"type":"queued_command","commandMode":"prompt","prompt":[{"type":"text","text":"queued block text"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}
+{"type":"attachment","uuid":"q-0003","attachment":{"type":"hook_success","content":"attachment text must not import"}}
+{"type":"system","uuid":"s-0001","content":"system text must not import"}
+{"type":"user","uuid":"u-0003","message":{"role":"user","content":[{"type":"text","text":"second prompt"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"no uuid reply"}]}}
+{"type":"user","uuid":"u-0004","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_02","content":[{"type":"text","text":"listed output"}]}]}}
+{"type":"attachment","uuid":"q-0004","attachment":{"type":"queued_command","commandMode":"bash","prompt":"bash mode must not import"}}
+{"type":"assistant","uuid":"a-0002","message":{"role":"assistant","content":[{"type":"redacted_thinking","data":"xx"},{"type":"text","text":""}]}}

@@ -375,3 +375,7 @@ body:has(dialog[open], .sess-viewer:not([hidden]), .sess-fullscreen:not([hidden]
 .sess-composerow .sess-saved { flex: none; padding: 0; }
 .sess-composerow textarea { min-width: 100px; }
 @media (max-width: 480px) { .sess-composerow { gap: 6px; } }
+
+.sess-bar2 .ui-attention-icon { position: relative; justify-content: center; width: 38px; height: 36px; padding: 0; border: 1px solid var(--accent-line); border-radius: 10px; background: var(--surface-2); color: var(--text); }
+.sess-bar2 .ui-attention-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sess-bar2 .ui-attention-icon .ui-badge { position: absolute; top: -7px; right: -7px; left: auto; }

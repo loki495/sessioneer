@@ -66,7 +66,8 @@
 
   // The "Writable" definition of the Contract: only a headless session that does not say otherwise.
   function writable(d) { return d.runtime === 'headless' && d.writable !== false; }
-  function needsYou(d) { return d.inbox && d.inbox.bucket ? d.inbox.bucket === 'needs_you' : !!d.blocked_reason; }
+  function needsYou(d) { return d.inbox && d.inbox.bucket ? d.inbox.bucket.indexOf('needs_') === 0 : !!d.blocked_reason; }
+  function needsPrompt(d) { return d.inbox && d.inbox.bucket ? d.inbox.bucket === 'needs_prompt' : !!d.blocked_reason; }
 
   // Recorded facts as [label, [lines], at] rows; the same ones feed the round step and the context sheet.
   function factRows(d) {
@@ -86,7 +87,7 @@
       });
       if (open.length) { add('Open questions', open, f.at); }
     }
-    if (d.inbox && d.inbox.bucket === 'needs_you' && d.inbox.since) { add('Waiting', ['waiting ' + waited(d.inbox.since)], d.inbox.since); }
+    if (d.inbox && needsYou(d) && d.inbox.since) { add('Waiting', ['waiting ' + waited(d.inbox.since)], d.inbox.since); }
     if (d.inbox && d.inbox.blocks > 0) { add('Blocks', ['blocks ' + d.inbox.blocks], null); }
 
     return rows;
@@ -125,7 +126,8 @@
   function drawAsk(part, d) {
     part.ask.textContent = '';
     part.ask.hidden = true;
-    if (!(needsYou(d) && !d.blocked_reason && writable(d))) { return; }
+    var state = field(d, 'state');
+    if (!(needsYou(d) && state && /^Waiting on Andres/.test(state.value) && !d.blocked_reason && writable(d))) { return; }
     part.ask.hidden = false;
     part.ask.appendChild(make('h3', 'ui-section-title', 'Ask the session'));
     part.ask.appendChild(make('p', 'ui-small ui-muted', 'Sends one message; the session spends a turn of its own model.'));
@@ -189,6 +191,28 @@
         button.disabled = false;
         out.textContent = (res && res.message) || 'Could not ask';
       }
+    });
+  }
+
+  // ---- dropped work ----
+  // Only a tap starts a worker; the server re-resolves the task, so the button carries nothing but the id.
+  function droppedResume(button) {
+    if (button.disabled) { return; }
+    button.disabled = true;
+    post('/action', { action: 'dropped_resume', task_id: button.getAttribute('data-task') }).then(function (res) {
+      if (!res || res.ok !== true) {
+        button.disabled = false;
+        cfg.toast((res && res.message) || 'Could not start a worker', true);
+        return;
+      }
+      var started;
+      if (typeof res.name === 'string' && res.name !== '') {
+        started = make('a', 'ui-chip', 'Started');
+        started.setAttribute('href', '/session?session=' + encodeURIComponent(res.name));
+      } else {
+        started = make('span', 'ui-chip', 'Started');
+      }
+      button.parentNode.replaceChild(started, button);
     });
   }
 
@@ -269,7 +293,7 @@
       body.appendChild(make('p', 'ui-muted', (d && d.message) || 'Could not read this session'));
       return;
     }
-    if (!needsYou(d)) {
+    if (!needsPrompt(d)) {
       body.appendChild(make('p', 'ui-round-handled', 'Already handled'));
       var token = round.token;
       round.timer = setTimeout(function () { if (token === round.token) { showStep(round.index + 1); } }, HANDLED_MS);
@@ -281,12 +305,13 @@
     if (project) { body.appendChild(make('p', 'ui-muted ui-small', 'Project: ' + project)); }
     var facts = make('div', 'ui-small');
     renderFacts(facts, d);
+    var text = newestAgentText(d);
     if (d.blocked_reason) {
+      if (text) { body.appendChild(make('p', 'ui-round-message-text', text)); }
       drawPrompt(body, d, name);
     } else {
       var state = field(d, 'state');
       body.appendChild(make('p', 'ui-prompt-title', state && state.value ? String(state.value) : 'Waiting on you'));
-      var text = newestAgentText(d);
       if (text) { body.appendChild(make('p', 'ui-round-message-text', text)); }
       if (writable(d)) {
         body.appendChild(compose('Send'));
@@ -419,6 +444,7 @@
         break;
       case 'summarize': summarize(el); break;
       case 'ask-context': askContext(el); break;
+      case 'dropped-resume': droppedResume(el); break;
       case 'round-context': if (inRound) { openContext(round.names[round.index]); } break;
       case 'round-skip': showStep(round.index + 1); break;
       case 'round-close': roundDialog.close(); break;

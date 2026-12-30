@@ -312,12 +312,24 @@ Docker-spawned, makes that impossible by construction — not by convention.
    independently of the push gate, to send automatic parent notices
    (docs/cli.md, "Automatic notices to the parent"); `PARENT_NOTIFY_ENABLED=0`
    turns it off.
+   The same tick runs `ArchiveLifecycle::tick()` (`HostAgent\Lifecycle`): it archives
+   sessions that ran `sessioneer --finish` with no tracked launcher once idle, and
+   works through `lifecycle_stall_checks` (queued by `SidecarStore` when a session
+   with a task is killed, reaped or gone), marking a plan with no next owner
+   (`NextOwnerGate`) stalled in `plan_stalls` for the attention page
+   (docs/cli.md, "Archive lifecycle"); `ARCHIVE_LIFECYCLE_ENABLED=0` turns it off.
+   After the Inbox annotation, the parent-notice pass and the cutoff-wake pass, and before the Web Push gate, the tick
+   runs the end-state webhook pass
+   (`WebhookService::tick()`, docs/webhook.md) whether or not Web Push is configured: off unless
+   `SESSIONEER_WEBHOOK_URL` and `SESSIONEER_WEBHOOK_SECRET` are valid, it detects nothing on an incomplete listing,
+   seeds silently on first enable, a URL or secret change, or after any disabled tick (which empties its tables), signs each attempt with HMAC-SHA256 and never logs the URL, secret
+   or body. Its state is the `webhook_*` tables of the sessions database.
    The tick lists the sessions through the dashboard's overlay (`sessioneer_with_flow`), annotates them once with
    `InboxService::annotate()` (which observes prompt wait times) and runs three passes, each in its own try/catch
    (a crash is logged at once and rethrown after the last pass in debug): the finished pass
    (`PushDeliveryService::check_and_send_pushes()`), the alert pass (`check_and_send_alerts()`, with
    `PushAlertService::plan()`), then the quota pass, so an alert delivery failure has the last word on the delivery
-   status. The alert pass pushes a `needs_you` row (a prompt or a "Waiting on Andres:" status line) once per wait,
+   status. The alert pass pushes a row in any `needs_*` bucket (a prompt, or a wait for Andres to run, review or decide) once per wait,
    and a `problem` row once per error. Levels are `now` (push) or `digest` (the digest shows it): needs you defaults
    to `now`, finished and problem to `digest`, set by `PUSH_LEVEL_NEEDS_YOU`, `PUSH_LEVEL_FINISHED` and
    `PUSH_LEVEL_PROBLEM` in the host agent environment and read on every tick. A wait pushes at once while `AwayStore`
@@ -385,6 +397,8 @@ Docker-spawned, makes that impossible by construction — not by convention.
    live `/api/session/active` map for an OpenCode working/idle state, which is
    what makes `--wait` see a turn finish instead of a stale stored idle.
 
+   `flow_auto_wake` (`--auto-wake`, `SessionFlow\AutoWake`) keeps one reset wake per quota-pressured conversation, recorded in `AutoWakeStore` (`flow_auto_wakes`); only recorded jobs are cancelled (turn-end Status, rotation links, `SidecarStore::delete_sidecar`), never manual ones (docs/cli.md, "Automatic reset wakes").
+
    `packages/sessioneer-client` is the PHP side of that same CLI contract: a
    standalone Composer package a Laravel app uses to run one `sessioneer --wait
    --json` turn (argv/stdin, safe option tokens, separate streams, a hard
@@ -405,7 +419,7 @@ Composer PSR-4 autoloaded from the one root `composer.json` — `public/`,
 (mirroring the host's own repo-root layout) so the same autoloader works
 in both places.
 
-### Five Claude Code hooks this app installs into `~/.claude/settings.json`
+### Seven Claude Code hooks this app installs into `~/.claude/settings.json`
 
 - **SessionStart** (`host-agent/hooks/session_start.php`) — Claude Code
   rotates to a new transcript-file UUID on `/clear`/`/compact`/`--resume`/
@@ -454,6 +468,16 @@ in both places.
   `TmuxService::tmux_session_panes()`'s old `working` key) was deleted
   outright, not left around unused — see CONTRIBUTING.md for the full
   reasoning. All three are pure-observe, same as PreToolUse.
+
+- **SessionEnd** (`host-agent/hooks/session_end.php`), **PreCompact**
+  (`host-agent/hooks/pre_compact.php`) and, last, **Stop** are history
+  lifecycle markers only: no import work runs in the hook itself.
+  `HostAgent\History\LifecycleMarker::trigger()` starts
+  `sessioneer-history-hook@<conversation id>.service` with a 2 s bounded,
+  never-throwing `systemctl --user start --no-block`, and that unit (which
+  loads `host-agent/.env`, unlike the hook's Claude environment) imports the
+  conversation and snapshots its transcript. Installed entries carry
+  `"timeout": 10`. See docs/hooks.md.
 
 Status writes require `SESSIONEER_SESSION_NAME`; the separate Stop session
 record requires `SESSIONEER_SELF`, which tracked tmux and headless sessions
@@ -575,7 +599,16 @@ pending prompt and waiting-on sessions at read time. See docs/cli.md,
   `tests/test_ui_wide_layout_browser.php`, `tests/test_ui_dashboard.php`, `tests/test_ui_session.php`,
   `tests/test_ui_session_browser.php`, `tests/test_ui_session_agent.php`,
   `tests/test_session_effort_context_browser.php` and
-  `tests/test_opencode_question_page_browser.php` passing.
+  `tests/test_opencode_question_page_browser.php` passing. The Project status page (`/project-status`: `UiController::projectStatus()`,
+  `src/partials/ui/project-*.php`, `public/js/ui-project-status.js`, `public/css/ui-project-status.css`; docs/ui.md, "Project status page")
+  has `tests/test_ui_project_status.php` and `tests/test_ui_project_status_browser.php`. The Attention page
+  (`/attention`, `/attention-count`; `UiController::attention()`/`attentionCount()`,
+  `UiView::attention_page()`, `src/partials/ui/attention*.php`, `public/js/ui-attention*.js`)
+  joins actionable plans and loose ends, with projects under Show all and an Attention badge
+  on every non-embedded page. Continue posts `attention_continue` through `/action` and needs
+  the host's `SESSIONEER_STEP_CMD`; Continue in form and New manager post the read-only `attention_prefill` and open the
+  dashboard's New Session form through the `ui-new-prefill` sessionStorage entry. See docs/ui.md, "Attention page";
+  tests are `test_ui_attention.php` and `test_ui_attention_browser.php`.
 - **`public/js/*.js` is plain ES5** (`var`, `function`, no `const`/`let`,
   arrow functions, `Set`, or template literals) — no transpiler in this
   project, and mobile Safari compatibility has repeatedly been the reason
@@ -644,3 +677,7 @@ approval to interrupt its live sessions.
 ## Quick Prompt boundary
 
 `POST /api/quick-prompt` is a narrowly scoped bearer-token endpoint; it bypasses browser cookie/CSRF authentication only for this route and rejects Origin submissions. Keep it opt-in and fail-closed. `App\Services\QuickPromptService` handles HTTP limits, routing hints and bounded wait; `HostAgent\Services\QuickPromptService` validates host alias/model/account configuration and dispatches through existing headless runtimes. `QuickPromptStore` owns short SQLite idempotency reservations and session metadata in SIDECAR_DIR. No paid model calls in tests. Claude inline answers require the manager's terminal result correlated to `quick_prompt_id`, never mere idle status or partial transcript text. Codex creates with read-only sandbox and on-request approvals; its continuation is deliberately refused. Claude starts in `auto` mode by default (`QUICK_PROMPT_DEFAULT_MODE`, `plan` allowed; the mode is passed as `--permission-mode` at spawn, which `-p` honours since 2.1.302, and the manager's init-vs-requested comparison plus `require_mode` fail closed if it is ever not applied) and the manager enforces the session's original mode on every delivery (`require_mode`). `HostAgent\Services\QuickPromptRouter` optionally asks a local Ollama model (`QUICK_PROMPT_ROUTER_URL`) for agent/account/model/project, accepting a pick only if its name appears in the prompt; it only picks among configured values, explicit client fields win, and any failure means defaults. A second router call (`classify()`) judges one-off versus long-running: long-running returns the session link at once with no inline answer or archiving; it never affects permissions or mode, and a failure means one-off. `host-agent/install.sh` installs and enables `sessioneer-ollama.service` only when the router URL is loopback. Created sessions are archived on agent failure/undeliverable prompt, and after a delivered inline answer (finished, short, tool-free) while the session is idle (`quick_prompt_dispose`); never a running, blocked or continued session. Errors carry a `reason` (quota, auth, service, crash, ...) and a scrubbed `detail` of the agent's own text (`QuickPromptService::scrub()` removes paths, secrets, tokens and addresses); caught exceptions never contribute text. Normal dashboard/CLI behavior is unchanged. See docs/quick-prompt.md for environment placement and deployment requirements.
+
+## MCP boundary
+
+`POST /mcp`, `/oauth/*` and the two OAuth `/.well-known/*` documents (`App\Mcp`, `McpController`, `OAuthController`) bypass the cookie session and CSRF like the Quick Prompt API, and are off unless `MCP_ENABLED=1` with a valid `MCP_PUBLIC_BASE_URL` and `MCP_AUTHORIZE_PASSPHRASE_HASH`. The web side may send the host agent only `action: mcp_read` with a tool from `McpTools::NAMES`, or `action: mcp_write` with a tool from `McpTools::WRITE_NAMES` (`send_message`, `answer_prompt` and the run tools `launch_session`, `resume_session`, `kill_session`, `schedule_wake`, `cancel_wake`, `schedule_reset`, `rotate_session`, `offer_rotation`, served by `McpRunService`); the host's `McpReadService` and `McpWriteService` keep their own allowlists and redact every reply. Write tools exist only when `MCP_WRITE_ENABLED=1` and the token holds `sessions:write`, which the passphrase holder grants with the approval page's checkbox (never the client's scope request; refresh keeps the scope). The host agent has its own gate: `McpWriteService::handle` refuses every call unless the host's `MCP_WRITE_ENABLED` is exactly `1` (`host-agent/.env`). The host socket is the trust boundary: any same-user process that can reach it can send `mcp_write` and get the `MCP connector` stamp while that gate is on; `launch_send` strips `external_sender`. `send_message` goes through the launchers' peer path with `external_sender` (a send is never user input), quotes `[sessioneer peer:` inside the body and is refused for a blocked tmux receiver. `answer_prompt` is `SessionControl::answer()` with no `from` and `require_binding`: `expected_request_id` when the prompt has one, else `expected_fingerprint` (`PromptFingerprint`, shown by `get_session` as `prompt_fingerprint`). Both layers refuse control characters and blank values. A write's audit row is inserted `pending` before the host call (an insert failure refuses the write) and updated afterwards; writes get a 30 s host bound. Writes are rate limited (`write_rate`) and audited without text (`write_audit`) in `mcp.sqlite`. The read tools are `list_sessions`, `get_session`, `digest`, `quota_resets`, `list_ai_docs`, `get_ai_doc`, `get_cli_usage`, `get_usage`, `get_next`, `list_wakes`, `list_dropped`, `list_peers`. Every free text a run tool delivers (`prompt`, `message`) is sent stamped `[sessioneer peer: MCP connector <client8> · remote · -]` with inner stamps quoted; workdirs must lie under the host's `MCP_LAUNCH_ROOTS`, and with the roots unset or empty launch, resume, rotate and a fresh-start `schedule_reset` (handoff or plan; it needs a workdir) are refused; every launch, resume and rotate runs only in a directory under a root (a given workdir, or the session's own cwd, is checked), an untracked conversation needs a workdir to resume, and widening `MCP_LAUNCH_ROOTS` is how other directories are reached; AI docs are the git-tracked regular files under `MCP_AI_DOCS_ROOT`; kill is never forced; `write_audit.params` holds non-free-text args only. Add no further tools or host actions without a new decision. `mcp.sqlite` (in the quick prompt state dir) holds only sha256 hashes of request ids, codes and tokens. Tests: `tests/test_mcp_oauth.php`, `test_mcp_server.php`, `test_mcp_routes.php`, `test_mcp_http.php` (real php -S), `test_mcp_read_service.php` and the `test_mcp_write*.php` files. See docs/mcp.md.

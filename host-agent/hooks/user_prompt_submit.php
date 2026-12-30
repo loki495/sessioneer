@@ -25,7 +25,9 @@ declare(strict_types=1);
 require __DIR__ . '/../lib/Sessions.php';
 
 use HostAgent\Services\PermissionMode;
+use HostAgent\Services\Config;
 use HostAgent\Stores\SessionStatusStore;
+use HostAgent\Stores\SidecarStore;
 
 $sessionName = getenv('SESSIONEER_SESSION_NAME');
 
@@ -49,3 +51,14 @@ if ($mode !== null) {
 }
 
 SessionStatusStore::update_status($sessionName, $fields);
+
+// A submitted prompt is always a new turn, even over a blocked status a missed hook left behind: a finish request or
+// keep made before it no longer holds. Never blocks the prompt.
+try {
+    SidecarStore::withdraw_finish($sessionName);
+} catch (\Throwable $e) {
+    error_log('Sessioneer could not withdraw a finish request: ' . $e->getMessage());
+    if (Config::debug()) {
+        throw $e;
+    }
+}

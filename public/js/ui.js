@@ -25,6 +25,7 @@
 
   var state = {
     filter: 'all',
+    cardOpen: {},
     pollMs: parseInt(load('v2-poll', '3000'), 10) || 3000,
     showWorkers: load('v2-show-workers', '0') === '1',
     hideIdle: load('v2-hide-idle', '0') === '1',
@@ -98,14 +99,31 @@
   }
 
   // One path for every dashboard action: show the outcome, follow a redirect, refresh the list.
+  function finishAction(res, doneMessage) {
+    if (res.ok && res.redirect) {
+      if (res.notice) { try { sessionStorage.setItem('v2-notice', res.notice); } catch (e) {} }
+      window.location.href = res.redirect; return res; }
+    toast(res.ok ? (res.message || doneMessage || 'Done') : (res.message || 'Failed'), !res.ok);
+    if (res.ok) { poll(); }
+    return res;
+  }
+
   function runAction(params, doneMessage) {
     return postJson('/action', params).then(function (res) {
-      if (res.ok && res.redirect) {
-        if (res.notice) { try { sessionStorage.setItem('v2-notice', res.notice); } catch (e) {} }
-        window.location.href = res.redirect; return res; }
-      toast(res.ok ? (res.message || doneMessage || 'Done') : (res.message || 'Failed'), !res.ok);
-      if (res.ok) { poll(); }
-      return res;
+      return finishAction(res, doneMessage);
+    }).catch(function () { toast('Network error', true); });
+  }
+
+  // The host refuses to archive an unfinished session; confirming resends with a reason kept on the ledger.
+  function archiveAction(params, doneMessage) {
+    return postJson('/action', params).then(function (res) {
+      if (res.ok || !res.needs_archive_confirm) { return finishAction(res, doneMessage); }
+      var reason = window.prompt(res.message + '\n\nArchive anyway? Reason (kept on the ledger):', '');
+      if (reason === null) { return res; }
+      var again = {};
+      Object.keys(params).forEach(function (k) { again[k] = params[k]; });
+      again.force_archive = reason.trim() === '' ? 'Confirmed on the dashboard' : reason.trim();
+      return runAction(again, doneMessage);
     }).catch(function () { toast('Network error', true); });
   }
 
@@ -185,9 +203,12 @@
   // The server renders every card in List order into #ui-sessions; the Inbox and Projects views are the same card
   // nodes moved into groups built here, so one render path serves all three and nothing is classified in JS.
   var BUCKETS = [
-    { key: 'needs_you', label: 'Needs you', open: true },
     { key: 'running', label: 'Running', open: false },
     { key: 'problem', label: 'Problems', open: true },
+    { key: 'needs_prompt', label: 'Blocked on a prompt', open: true },
+    { key: 'needs_run', label: 'Waiting on you to run something', open: true },
+    { key: 'needs_review', label: 'Waiting for your review', open: true },
+    { key: 'needs_decide', label: 'Waiting on your decision or input', open: true },
     { key: 'waiting', label: 'Waiting', open: true },
     { key: 'your_move', label: 'Ready for you', open: true },
     { key: 'idle', label: 'Idle', open: false }
@@ -195,6 +216,7 @@
 
   function allCards() { return $all('#ui-cards .ui-card[data-session]'); }
   function numAttr(card, name) { var v = parseInt(card.getAttribute(name), 10); return isNaN(v) ? 0 : v; }
+  function needsYou(card) { return (card.getAttribute('data-bucket') || '').indexOf('needs_') === 0; }
   function bucketRank(card) {
     for (var i = 0; i < BUCKETS.length; i++) { if (BUCKETS[i].key === card.getAttribute('data-bucket')) { return i; } }
     return BUCKETS.length;
@@ -207,7 +229,7 @@
     var rank = bucketRank(a) - bucketRank(b);
     if (rank) { return rank; }
     var diff;
-    if (a.getAttribute('data-bucket') === 'needs_you') {
+    if (needsYou(a)) {
       diff = (numAttr(a, 'data-since') || numAttr(a, 'data-activity')) - (numAttr(b, 'data-since') || numAttr(b, 'data-activity'));
     } else {
       diff = numAttr(b, 'data-activity') - numAttr(a, 'data-activity');
@@ -274,9 +296,8 @@
         body.appendChild(section);
       });
     }
-    ['needs_you', 'your_move', 'running', 'waiting', 'idle', 'problem'].forEach(function (key) {
-      if (key === 'problem' && out.length) { inboxEl.appendChild(quotaGroup); }
-      var b = BUCKETS.filter(function (bucket) { return bucket.key === key; })[0];
+    BUCKETS.forEach(function (b) {
+      if (b.key === 'problem' && out.length) { inboxEl.appendChild(quotaGroup); }
       var list = cards.filter(function (c) { return c.getAttribute('data-quota') !== 'out' && c.getAttribute('data-bucket') === b.key; }).sort(inboxOrder);
       if (!list.length) { return; }
       var group = buildGroup('ui-group', groupHead(b.label + ' (' + list.length + ')'), list, isOpen('s:' + b.key, b.open), 's:' + b.key);
@@ -302,7 +323,7 @@
     });
     keys.forEach(function (k) {
       var list = byKey[k].sort(inboxOrder);
-      var needs = list.filter(function (c) { return c.getAttribute('data-bucket') === 'needs_you'; }).length;
+      var needs = list.filter(needsYou).length;
       var label = list[0].getAttribute('data-project-label');
       var group = buildGroup('ui-lane', groupHead(label + ' (' + list.length + ')', needs ? needs + ' need you' : ''), list, isOpen('l:' + k, true), 'l:' + k);
       group.setAttribute('data-lane', k);
@@ -347,8 +368,9 @@
     syncChrome(view, cards);
   }
 
-  function needsCards() {
-    return allCards().filter(function (c) { return !c.hidden && c.getAttribute('data-bucket') === 'needs_you'; }).sort(inboxOrder);
+  // The answer round walks pending prompts only; the other needs_* cards wait on something outside a prompt.
+  function promptCards() {
+    return allCards().filter(function (c) { return !c.hidden && c.getAttribute('data-bucket') === 'needs_prompt'; }).sort(inboxOrder);
   }
 
   function syncChrome(view, cards) {
@@ -361,7 +383,7 @@
     });
     document.getElementById('ui-mark-all').hidden = view === 'list';
     $('.ui-filters').hidden = view !== 'list';
-    var n = needsCards().length;
+    var n = promptCards().length;
     var round = document.getElementById('ui-round-open');
     round.setAttribute('data-count', String(n));
     round.textContent = 'Answer round (' + n + ')';
@@ -389,6 +411,17 @@
     applyFilters();
   }
 
+  function applyCardOpen(card) {
+    var on = !!state.cardOpen[card.getAttribute('data-session')];
+    card.classList.toggle('is-open', on);
+    var t = card.querySelector('[data-act="toggle-more"]');
+    if (t) {
+      t.setAttribute('aria-expanded', on ? 'true' : 'false');
+      t.setAttribute('aria-label', on ? 'Hide details' : 'Show details');
+      t.innerHTML = on ? 'Details &#9652;' : 'Details &#9662;';
+    }
+  }
+
   function applyFilters() {
     var visible = 0;
     var agentChoice = filterGroups.dashboard.agent.value;
@@ -396,6 +429,7 @@
     var query = /** @type {HTMLInputElement} */ (document.getElementById('ui-session-filter')).value.trim().toLowerCase();
     var view = currentView();
     $all('#ui-cards .ui-card[data-session]').forEach(function (card) {
+      applyCardOpen(card);
       var status = card.getAttribute('data-status');
       var selectedTag = document.getElementById('ui-tag-filter').value;
       var idle = view === 'list' ? status === 'idle' : card.getAttribute('data-bucket') === 'idle';
@@ -610,6 +644,11 @@
       case 'focus':
         setFocus({ key: el.getAttribute('data-project'), label: card.getAttribute('data-project-label') });
         break;
+      case 'toggle-more':
+        state.cardOpen[name] = !state.cardOpen[name];
+        if (!state.cardOpen[name]) { delete state.cardOpen[name]; }
+        applyCardOpen(card);
+        break;
       case 'focus-clear':
         setFocus(null);
         break;
@@ -678,7 +717,7 @@
         }).catch(function () { el.disabled = false; toast('Network error', true); });
         break;
       case 'kill':
-        if (window.confirm('Kill session ' + name + '?')) { runAction({ action: 'kill', session: name }, 'Session killed'); }
+        if (window.confirm('Kill session ' + name + '?')) { archiveAction({ action: 'kill', session: name }, 'Session killed'); }
         break;
       case 'kill-bare':
         if (window.confirm('Kill process ' + el.getAttribute('data-pid') + '?')) { runAction({ action: 'kill_bare', pid: el.getAttribute('data-pid') }, 'Process killed'); }
@@ -792,7 +831,7 @@
   searchResults.addEventListener('click', function (e) {
     var b = closest(e.target, '[data-act="kill-search"]');
     if (b && window.confirm('Archive session ' + b.getAttribute('data-session-name') + '?')) {
-      runAction({ action: 'kill', session: b.getAttribute('data-session-name') }, 'Archived');
+      archiveAction({ action: 'kill', session: b.getAttribute('data-session-name') }, 'Archived');
     }
   });
 
@@ -1150,6 +1189,8 @@
   // Values a session page's "Take over in new session" link prefilled (see readNewPrefill); each is applied
   // once its option list has loaded, then dropped.
   var pendingPrefill = null;
+  // A Dibs task the Attention page prefilled must not bind a later, unrelated launch from the same page.
+  var taskPrefilled = false;
 
   function applyPrefillSelect(select, value) {
     if (!value) { return; }
@@ -1161,6 +1202,12 @@
 
   function openNewDialog(prefill) {
     var wasReview = reviewLaunch;
+    var taskEl = /** @type {HTMLInputElement} */ (document.getElementById('ui-new-task'));
+    if (taskPrefilled && !(prefill && prefill.task)) {
+      taskEl.value = '';
+      if (!(prefill && prefill.prompt)) { /** @type {HTMLTextAreaElement} */ (document.getElementById('ui-new-prompt')).value = ''; }
+    }
+    taskPrefilled = !!(prefill && prefill.task);
     reviewLaunch = !!(prefill && prefill.review);
     if (wasReview && !prefill) { document.getElementById('ui-new-prompt').value = ''; }
     pendingPrefill = prefill || null;
@@ -1171,6 +1218,7 @@
     if (first) { browse(prefill && prefill.workdir ? prefill.workdir : ''); loadProfiles(); }
     onAgentChange();
     if (prefill && prefill.prompt) { document.getElementById('ui-new-prompt').value = prefill.prompt; }
+    if (prefill && prefill.task) { taskEl.value = prefill.task; }
     if (prefill && prefill.workdir && !first) { browse(prefill.workdir); }
     showReviewResult();
     if (reviewLaunch) { checkReviewStatus(); }
@@ -1193,7 +1241,8 @@
     var q;
     try { q = JSON.parse(raw); } catch (e2) { return null; }
     if (!q || typeof q !== 'object') { return null; }
-    return { agent: String(q.agent || ''), profile: String(q.profile || ''), model: String(q.model || ''), workdir: String(q.workdir || ''), prompt: String(q.prompt || '') };
+    var task = /^[1-9][0-9]{0,9}$/.test(String(q.task || '')) ? String(q.task) : '';
+    return { agent: String(q.agent || ''), profile: String(q.profile || ''), model: String(q.model || ''), workdir: String(q.workdir || ''), prompt: String(q.prompt || ''), task: task };
   }
   agentSel.addEventListener('change', onAgentChange);
 
@@ -1213,6 +1262,10 @@
     if (!promptEl.disabled && promptEl.value.trim()) { p.prompt = promptEl.value.trim(); }
     var tools = document.getElementById('ui-new-tasktools');
     if (!tools.disabled && tools.checked) { p.enable_task_tools = '1'; }
+    var taskEl = document.getElementById('ui-new-task');
+    if (!taskEl.disabled && taskEl.value.trim()) { p.task_id = taskEl.value.trim(); }
+    var noTaskEl = document.getElementById('ui-new-no-task');
+    if (!noTaskEl.disabled && noTaskEl.value.trim()) { p.no_task_reason = noTaskEl.value.trim(); }
     submitBtn.disabled = true;
     if (reviewLaunch) {
       reviewPending = true;
@@ -1277,7 +1330,7 @@
     toast: toast,
     refresh: function () { lastHtml = ''; poll(); },
     summaryEnabled: function () { return app.getAttribute('data-summary-enabled') !== '0'; },
-    needsNames: function () { return needsCards().map(function (c) { return c.getAttribute('data-session'); }); }
+    needsNames: function () { return promptCards().map(function (c) { return c.getAttribute('data-session'); }); }
   });
 
   UiCanned.attach({ csrf: csrf, toast: toast });

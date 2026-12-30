@@ -1,4 +1,4 @@
-<?php $this->layout('ui/layout', ['title' => 'Sessioneer']) ?>
+<?php $this->layout('ui/layout', ['title' => 'Sessioneer', 'attentionLink' => false]) ?>
 <?php /* Inside the wide layout's iframe (a session page sent the pane to /, after archive or kill) the dashboard must not nest: ask the shell to close the pane. The server cannot tell: the service worker's fetch hides Sec-Fetch-Dest. */ ?>
 <script>if (window.parent !== window) { try { window.parent.postMessage({ sessioneer: 'close' }, window.location.origin); } catch (e) {} }</script>
 <div id="ui-app" data-csrf="<?= $this->e($csrfToken) ?>" data-interactive-limit="<?= (int)$inboxConfig['interactive_limit'] ?>" data-summary-enabled="<?= $inboxConfig['summary_enabled'] ? 1 : 0 ?>"<?= $inboxConfig['task_url_template'] !== null ? ' data-task-url="' . $this->e($inboxConfig['task_url_template']) . '"' : '' ?> data-counts="<?= $this->e(json_encode($counts)) ?>">
@@ -78,6 +78,7 @@
       <div id="ui-lanes" class="ui-lanes" hidden></div>
       <div id="ui-pool" hidden></div>
     </div>
+    <div id="ui-dropped-slot"><?= $droppedHtml ?></div>
     <p id="ui-filter-empty" class="ui-muted ui-center" hidden>Nothing matches this filter.</p>
     <div id="ui-bare"><?= $bareHtml ?></div>
     <div id="ui-select-bar" class="ui-select-bar" role="toolbar" aria-label="Selected sessions" hidden>
@@ -110,11 +111,18 @@
       <select id="ui-archived-profile-filter" aria-label="Filter archived by profile"><option value="">All profiles</option></select>
     </div>
     </details>
+    <a class="ui-btn ui-btn-quiet ui-block" href="/history-search">Search history</a>
+    <a class="ui-btn ui-btn-quiet ui-block" href="/loose-ends">Loose ends</a>
     <div id="ui-archived" class="ui-stack"><p class="ui-muted ui-center">Loading&hellip;</p></div>
     <button type="button" class="ui-btn ui-btn-quiet ui-block" id="ui-archived-more" hidden>Show more</button>
   </section>
 
   <section class="ui-panel" id="ui-panel-status" data-panel="status" hidden>
+    <a class="ui-card ui-card-flat ui-col" id="ui-project-status-link" href="/project-status">
+      <h2 class="ui-section-title">Project status</h2>
+      <span class="ui-muted ui-small">Per project: counts, bugs, requests, git state, dropped work and stale items.</span>
+    </a>
+
     <details class="ui-card ui-card-flat ui-col ui-fold" open>
       <summary class="ui-section-title">Usage</summary>
       <div id="ui-quota" class="ui-quota"><span class="ui-muted ui-small">Loading&hellip;</span></div>
@@ -151,6 +159,7 @@
 <?php endif ?>
 
 <nav class="ui-tabbar" aria-label="Main">
+  <?php if (($_GET['embed'] ?? '') !== '1'): ?><?php $this->insert('ui/attention-link', ['tab' => true]) ?><?php endif ?>
   <button type="button" class="ui-tab is-on" data-tab="sessions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Sessions</span><b id="ui-tab-badge" class="ui-badge" hidden></b></button>
   <button type="button" class="ui-tab" data-tab="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/></svg><span>Search</span></button>
   <button type="button" class="ui-tab" data-tab="archived"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10h14V9M10 13h4"/></svg><span>Archived</span></button>
@@ -199,6 +208,12 @@
       </select>
     </label>
     <label class="ui-check" data-agent-field><input type="checkbox" id="ui-new-tasktools"> Enable task tracking tools</label>
+    <label class="ui-field" data-agent-field>Dibs task
+      <input type="text" id="ui-new-task" name="task_id" inputmode="numeric" autocomplete="off" placeholder="Dibs id (optional)">
+    </label>
+    <label class="ui-field" data-agent-field>No task reason
+      <input type="text" id="ui-new-no-task" name="no_task_reason" maxlength="200" autocomplete="off" placeholder="Why there is no task (optional)">
+    </label>
 
     <label class="ui-field" id="ui-new-prompt-wrap">First message (optional)
       <label>Tags <input type="text" name="tags" placeholder="Comma separated"></label>
@@ -250,6 +265,8 @@
   <p class="ui-detail-empty ui-muted" id="ui-detail-empty">Select a session.</p>
   <iframe id="ui-detail-frame" class="ui-detail-frame" title="Session" hidden></iframe>
 </section>
+<?php /* Wide layout only (display:none below 1100px): the drag handle between sidebar and pane; ui-shell.js stores the width. */ ?>
+<div class="ui-resizer" id="ui-resizer" role="separator" aria-orientation="vertical" aria-label="Resize the sidebar" tabindex="0"></div>
 
 <script src="<?= \App\Assets::versioned_url('/js/ui-sheets.js') ?>"></script>
 <script src="<?= \App\Assets::versioned_url('/js/ui-quota.js') ?>"></script>

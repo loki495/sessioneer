@@ -148,11 +148,11 @@ class UiView extends View
     }
 
     /** Bucket names that count as interactive (Contract 4): sessions Andres has to keep in mind. */
-    private const INTERACTIVE_BUCKETS = ['needs_you', 'running', 'your_move', 'problem'];
+    private const INTERACTIVE_BUCKETS = ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'running', 'your_move', 'problem'];
 
     /**
-     * `blocked`, `working` and `idle` keep their old status meaning (the List view's filters); `needs_you` and
-     * `interactive` come from the host's inbox classification, so a host that does not annotate rows keeps the
+     * `blocked`, `working` and `idle` keep their old status meaning (the List view's filters); `needs_you` (all four
+     * needs_* buckets) and `interactive` come from the host's inbox classification, so a host that does not annotate rows keeps the
      * old four keys.
      *
      * @param array<int, array<string, mixed>> $sessions
@@ -167,7 +167,7 @@ class UiView extends View
             $counts[$status]++;
             $bucket = self::bucket_of($s);
 
-            if ($bucket === 'needs_you') {
+            if (self::is_needs_bucket($bucket)) {
                 $counts['needs_you']++;
             }
 
@@ -193,7 +193,7 @@ class UiView extends View
         $bucket = $s['inbox']['bucket'] ?? null;
 
         return is_string($bucket) && $bucket !== '' ? $bucket : match (self::status_of($s)) {
-            'blocked' => 'needs_you',
+            'blocked' => 'needs_prompt',
             'working' => 'running',
             default => 'idle',
         };
@@ -389,6 +389,175 @@ class UiView extends View
         return self::render('ui/wake-list', ['rowsHtml' => $rows, 'truncated' => $truncated]);
     }
 
+    private const STALE_KINDS = [
+        'dropped_task' => 'Dropped task',
+        'untouched_task' => 'Untouched task',
+        'uncommitted' => 'Uncommitted changes',
+        'unpushed' => 'Unpushed commits',
+        'unmerged_branch' => 'Unmerged branch',
+        'idle_worktree' => 'Idle worktree',
+    ];
+
+    private const COUNT_LABELS = ['done' => 'Done', 'in_progress' => 'In progress', 'planned' => 'Planned', 'bugs' => 'Bugs', 'requests' => 'Requests'];
+
+    /** @param array<string, mixed> $data */
+    public static function history_retention_page(array $data): string
+    {
+        return self::render('ui/history-retention', [
+            'result' => is_array($data['result'] ?? null) ? $data['result'] : [],
+            'banner' => is_array($data['banner'] ?? null) ? $data['banner'] : null,
+            'csrfToken' => (string)($data['csrfToken'] ?? ''), 'embed' => !empty($data['embed']),
+        ]);
+    }
+
+    /** @param array<string, mixed> $data form (the submitted fields), result (the host agent's history_search reply or null), error and embed */
+    public static function history_search_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : null;
+
+        return self::render('ui/history-search', [
+            'form' => is_array($data['form'] ?? null) ? $data['form'] : [],
+            'embed' => !empty($data['embed']),
+            'error' => is_string($data['error'] ?? null) ? $data['error'] : null,
+            'result' => $result,
+        ]);
+    }
+
+    /** @param array<string, mixed> $data */
+    public static function attention_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : [];
+        $plans = array_values(array_filter(is_array($result['plans'] ?? null) ? $result['plans'] : [], 'is_array'));
+
+        return self::render('ui/attention', [
+            'result' => $result,
+            'needs' => array_values(array_filter($plans, static fn (array $plan): bool => !empty($plan['needs_action']))),
+            'other' => array_values(array_filter($plans, static fn (array $plan): bool => empty($plan['needs_action']))),
+            'loose' => array_values(array_filter(is_array($result['loose_ends'] ?? null) ? $result['loose_ends'] : [], 'is_array')),
+            'all' => !empty($data['all']),
+            'embed' => !empty($data['embed']),
+            'csrfToken' => (string)($data['csrfToken'] ?? ''),
+            'projectsHtml' => is_array($data['projects'] ?? null) ? self::project_status_html($data['projects']) : '',
+        ]);
+    }
+
+    public const LOOSE_END_GROUPS = [
+        'unfinished_on_open_plan' => 'Unfinished on an open plan',
+        'no_task' => 'No task or plan',
+        'waiting_without_wake' => 'Waiting with nothing to wake it',
+        'handoff_not_started' => 'Handoff not picked up',
+        'continue_without_launch' => 'Continue elsewhere, never launched',
+    ];
+
+    /** @param array<string, mixed> $data days (the submitted field), result (the host agent's loose_ends reply or null), error and embed */
+    public static function loose_ends_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : null;
+        $groups = array_fill_keys(array_keys(self::LOOSE_END_GROUPS), []);
+        foreach (($result['ok'] ?? false) === true && is_array($result['items'] ?? null) ? $result['items'] : [] as $item) {
+            if (is_array($item) && isset($groups[$item['case'] ?? ''])) {
+                $groups[$item['case']][] = $item;
+            }
+        }
+
+        return self::render('ui/loose-ends', [
+            'days' => is_string($data['days'] ?? null) ? $data['days'] : '',
+            'embed' => !empty($data['embed']),
+            'error' => is_string($data['error'] ?? null) ? $data['error'] : null,
+            'result' => $result,
+            'groups' => $groups,
+            'labels' => self::LOOSE_END_GROUPS,
+        ]);
+    }
+
+    /** @param array<string, mixed> $data result (the host agent's project_status reply) and embed */
+    public static function project_status_page(array $data): string
+    {
+        $result = is_array($data['result'] ?? null) ? $data['result'] : [];
+
+        return self::render('ui/project-status', [
+            'embed' => !empty($data['embed']),
+            'stale' => ($result['cache']['stale'] ?? false) === true,
+            'bodyHtml' => self::project_status_html($result),
+        ]);
+    }
+
+    /**
+     * The page body: a failure banner, or the stale list above one card per project. A failed page carries no counts,
+     * and a count the host could not read stays an unknown dash, never a zero.
+     *
+     * @param array<string, mixed> $result the host agent's project_status reply
+     */
+    public static function project_status_html(array $result): string
+    {
+        if (($result['ok'] ?? false) !== true) {
+            return self::render('ui/project-status-body', [
+                'failed' => true,
+                'message' => (string)($result['message'] ?? 'The host agent did not answer'),
+                'cardsHtml' => '',
+                'staleItems' => [],
+                'updated' => null,
+                'stale' => false,
+            ]);
+        }
+
+        $projects = array_values(array_filter(is_array($result['projects'] ?? null) ? $result['projects'] : [], 'is_array'));
+        $labels = [];
+        $cardsHtml = '';
+
+        foreach ($projects as $card) {
+            $labels[(string)($card['key'] ?? '')] = (string)($card['label'] ?? $card['key'] ?? '');
+            $cardsHtml .= self::render('ui/project-card', [
+                'card' => $card,
+                'anchor' => self::project_anchor((string)($card['key'] ?? '')),
+                'countLabels' => self::COUNT_LABELS,
+            ]);
+        }
+
+        $staleItems = [];
+
+        foreach (is_array($result['stale_items'] ?? null) ? $result['stale_items'] : [] as $item) {
+            if (is_array($item)) {
+                $key = (string)($item['project'] ?? '');
+                $staleItems[] = $item + ['kind_label' => self::STALE_KINDS[(string)($item['kind'] ?? '')] ?? 'Stale', 'project_label' => $labels[$key] ?? $key, 'anchor' => self::project_anchor($key)];
+            }
+        }
+
+        $at = is_string($result['generated_at'] ?? null) ? strtotime($result['generated_at']) : false;
+
+        return self::render('ui/project-status-body', [
+            'failed' => false,
+            'message' => '',
+            'cardsHtml' => $cardsHtml,
+            'staleItems' => $staleItems,
+            'updated' => $at === false ? null : self::relative_time($at),
+            'stale' => ($result['cache']['stale'] ?? false) === true,
+        ]);
+    }
+
+    /**
+     * One project's timeline, newest day first, each source named in `degraded` explained instead of shown as an empty day.
+     *
+     * @param array<string, mixed> $result the host agent's project_timeline reply
+     */
+    public static function project_timeline_html(array $result): string
+    {
+        $days = array_reverse(array_values(array_filter(is_array($result['days'] ?? null) ? $result['days'] : [], 'is_array')));
+        $degraded = [];
+
+        foreach (is_array($result['degraded'] ?? null) ? $result['degraded'] : [] as $source => $message) {
+            $degraded[(string)$source] = (string)$message;
+        }
+
+        return self::render('ui/project-timeline', ['days' => $days, 'degraded' => $degraded]);
+    }
+
+    /** An element id for a project key; the key is operator config but still reaches an attribute, so it is reduced to id-safe characters. */
+    private static function project_anchor(string $key): string
+    {
+        return 'ps-' . preg_replace('/[^A-Za-z0-9_-]/', '-', $key);
+    }
+
     /**
      * The health checks, grouped by their section, for the dashboard's Health
      * fold. Rendered on demand by GET /status.php so a ~0.5 s agent check does
@@ -434,6 +603,51 @@ class UiView extends View
     }
 
     /**
+     * The dashboard's "Dropped work" group: a Dibs task that was started and left, one row each. Empty unless the host
+     * sent an ok list with at least one valid row; the host list is already compact, but every field is still escaped
+     * and a row without an integer task_id is skipped.
+     *
+     * @param array<string, mixed> $listResult the host `list` reply
+     */
+    public static function dropped_html(array $listResult): string
+    {
+        $work = $listResult['dropped_work'] ?? null;
+
+        if (!is_array($work) || ($work['ok'] ?? null) !== true || !is_array($work['items'] ?? null)) {
+            return '';
+        }
+
+        $rows = [];
+
+        foreach ($work['items'] as $item) {
+            if (!is_array($item) || !is_int($item['task_id'] ?? null)) {
+                continue;
+            }
+
+            $workdir = is_string($item['workdir'] ?? null) ? rtrim($item['workdir'], '/') : '';
+            $git = is_array($item['git'] ?? null) ? $item['git'] : null;
+            $parts = [];
+
+            if ($git !== null) {
+                is_string($git['branch'] ?? null) && $git['branch'] !== '' && $parts[] = $git['branch'];
+                is_int($git['dirty'] ?? null) && $git['dirty'] > 0 && $parts[] = $git['dirty'] . ' dirty';
+                is_int($git['unpushed'] ?? null) && $git['unpushed'] > 0 && $parts[] = $git['unpushed'] . ' unpushed';
+            }
+
+            $rows[] = [
+                'id' => $item['task_id'],
+                'title' => is_string($item['title'] ?? null) ? $item['title'] : '',
+                'how' => is_string($item['how'] ?? null) ? $item['how'] : '',
+                'dir' => $workdir === '' ? '' : basename($workdir),
+                'git' => implode(' · ', $parts),
+                'can_resume' => ($item['can_resume'] ?? false) === true,
+            ];
+        }
+
+        return $rows === [] ? '' : self::render('ui/dropped', ['rows' => $rows]);
+    }
+
+    /**
      * @param array<string, mixed> $s
      * @param array<string, mixed> $resets
      */
@@ -453,6 +667,7 @@ class UiView extends View
             'agentPill' => self::agent_pill($s),
             'profile' => $agentId === 'claude' ? self::profile_label($s['profile'] ?? null) : null,
             'runtime' => (string)($s['runtime'] ?? 'tmux'),
+            'permissionMode' => is_string($s['current_mode'] ?? null) && $s['current_mode'] !== '' ? $s['current_mode'] : null,
             'writable' => ($s['runtime'] ?? null) === 'headless' && ($s['writable'] ?? null) !== false,
             'kind' => (string)($s['kind'] ?? 'user'),
             'conversationId' => $s['agent_session_id'] ?? null,
@@ -526,16 +741,46 @@ class UiView extends View
             'color' => crc32($key) % 8,
             'unread' => !empty($inbox['unread']),
             'changes' => $changes,
-            'stateLine' => $now !== '' ? $now : ($state !== '' ? $state : null),
+            'stateLine' => $now !== '' ? $now : ($state !== '' && self::status_of($s) !== 'working' ? $state : null),
             'task' => $task,
             'dibs' => $dibs,
             'taskHref' => $task !== null && $taskUrl !== null ? str_replace('{id}', (string)$task, $taskUrl) : null,
             'commitSha' => $commit !== null && is_string($commit['sha'] ?? null) ? substr($commit['sha'], 0, 7) : null,
             'commitSubject' => $commit !== null && is_string($commit['subject'] ?? null) ? $commit['subject'] : '',
             'testOk' => $test !== null ? !empty($test['ok']) : null,
-            'waiting' => $bucket === 'needs_you' && $since !== null ? self::duration(time() - $since) : null,
+            'needsYou' => self::is_needs_bucket($bucket),
+            'otherKinds' => self::other_kind_chips($inbox),
+            'waiting' => self::is_needs_bucket($bucket) && $since !== null ? self::duration(time() - $since) : null,
             'blocks' => (int)($inbox['blocks'] ?? 0),
         ];
+    }
+
+    private static function is_needs_bucket(string $bucket): bool
+    {
+        return in_array($bucket, ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide'], true);
+    }
+
+    /**
+     * "Run (2)" for each kind of wait still open besides the one the card is grouped under. A kind known only
+     * from the Status line has no item of its own and counts as one.
+     *
+     * @param array<string, mixed> $inbox
+     * @return list<string>
+     */
+    private static function other_kind_chips(array $inbox): array
+    {
+        $waits = is_array($inbox['waits'] ?? null) ? $inbox['waits'] : [];
+        $others = is_array($inbox['other_kinds'] ?? null) ? $inbox['other_kinds'] : [];
+        $chips = [];
+
+        foreach (['run' => 'Run', 'review' => 'Review', 'decide' => 'Decide'] as $kind => $label) {
+            if (in_array($kind, $others, true)) {
+                $count = count(array_filter($waits, static fn (mixed $wait): bool => is_array($wait) && ($wait['kind'] ?? null) === $kind));
+                $chips[] = $label . ' (' . max(1, $count) . ')';
+            }
+        }
+
+        return $chips;
     }
 
     /** "5 min", "2 h", "3 d": coarse on purpose, the card is polled and re-rendered anyway. */

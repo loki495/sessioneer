@@ -21,7 +21,7 @@ require __DIR__ . '/lib/http.php';
 require __DIR__ . '/lib/away.php';
 
 $scratch = sys_get_temp_dir() . '/sessioneer-test-away-web-' . getmypid();
-$rows = [inbox_ui_row('web-a', 'needs_you'), inbox_ui_row('web-b', 'idle')];
+$rows = [inbox_ui_row('web-a', 'needs_prompt'), inbox_ui_row('web-b', 'idle')];
 $stack = inbox_start_stack($scratch, ['rows' => $rows]);
 $down = inbox_start_stack($scratch . '-down', [], false);
 $base = $stack['base'];
@@ -113,7 +113,7 @@ inbox_group('away_set: a bad until or note never leaves the web layer wrong', st
 });
 
 inbox_group('away_clear and digest: thin forwarders', static function () use ($post, $sent, $clean, $logPath, $set): void {
-    $digest = away_digest(['needs_you' => [away_item('web-a', ['headline' => 'Title web-a'])]], ['idle_count' => 1]);
+    $digest = away_digest(['needs_prompt' => [away_item('web-a', ['headline' => 'Title web-a'])]], ['idle_count' => 1]);
     $set(['digest' => $digest]);
     $post(['action' => 'away_set', 'until' => (string)(time() + 3600), 'note' => 'back soon']);
     @unlink($logPath);
@@ -121,14 +121,14 @@ inbox_group('away_clear and digest: thin forwarders', static function () use ($p
     assert_equal([200, true], [$status, $body['ok'] ?? null], 'away_clear: ok');
     assert_equal(['action' => 'away_clear'], $clean($sent('away_clear')[0] ?? []), 'away_clear: the host gets only {action}');
     assert_equal('back soon', $body['away']['note'] ?? null, 'away_clear: the host\'s away record comes back');
-    assert_equal('web-a', $body['digest']['groups']['needs_you'][0]['name'] ?? null, 'away_clear: and the digest');
+    assert_equal('web-a', $body['digest']['groups']['needs_prompt'][0]['name'] ?? null, 'away_clear: and the digest');
     [, $body] = $post(['action' => 'away_clear']);
     assert_equal(['ok' => false, 'message' => 'Not away'], $body, 'away_clear while not away: the host refusal comes back unchanged');
     @unlink($logPath);
     [$status, $body] = $post(['action' => 'digest']);
     assert_equal([200, true], [$status, $body['ok'] ?? null], 'digest: ok');
     assert_equal(['action' => 'digest'], $clean($sent('digest')[0] ?? []), 'digest: the host gets only {action}');
-    assert_equal('web-a', $body['digest']['groups']['needs_you'][0]['name'] ?? null, 'digest: the host digest comes back');
+    assert_equal('web-a', $body['digest']['groups']['needs_prompt'][0]['name'] ?? null, 'digest: the host digest comes back');
     assert_equal(1, $body['digest']['idle_count'] ?? null, 'with its idle count');
     @unlink($logPath);
     $post(['action' => 'digest', 'since' => '5', 'session' => 'web-a']);

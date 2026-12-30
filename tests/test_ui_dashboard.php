@@ -165,8 +165,8 @@ try {
     // --- the flow band on a card, from the stored overlay; the full contract is in test_flow_band.php ---
     require_once dirname(__DIR__) . '/vendor/autoload.php';
     $flowRow = ['name' => 'c1', 'agent' => 'claude', 'runtime' => 'headless', 'status' => 'idle', 'activity' => time() - 7200, 'flow' => ['state' => 'ROTATE', 'why' => 'cache is cold', 'trigger' => 'cold_cache', 'close_call' => false, 'receiver' => null, 'reset_at' => null, 'needs_approval' => false, 'warnings' => []]];
-    assert_contains('data-flow-host', \App\Views\UiView::card_html($flowRow, 'x'), 'card: a ROTATE overlay renders the flow band');
-    assert_true(!str_contains(\App\Views\UiView::card_html(array_diff_key($flowRow, ['flow' => 1]), 'x'), 'data-flow-host'), 'card: no overlay, no band (the card never decides by itself)');
+    assert_contains('data-flow-chip', \App\Views\UiView::card_html($flowRow, 'x'), 'card: a ROTATE overlay renders the rotate chip');
+    assert_true(!str_contains(\App\Views\UiView::card_html(array_diff_key($flowRow, ['flow' => 1]), 'x'), 'data-flow-chip'), 'card: no overlay, no band (the card never decides by itself)');
     assert_true(!str_contains($body, 'data-advise'), 'GET /: no advice markup any more');
     assert_contains('ui-flow.js', $body, 'GET /: loads the flow script');
     assert_true(!str_contains($body, 'ui-advise.js'), 'GET /: the advice script is not loaded');
@@ -311,6 +311,21 @@ function ui_preview_of(string $html): ?string
 {
     return preg_match('#<p class="ui-preview"><span class="ui-muted">[^<]*</span>\s*(.*?)</p>#s', $html, $m) === 1 ? $m[1] : null;
 }
+
+function ui_state_card(bool $working): string
+{
+    $message = ['role' => 'assistant', 'timestamp' => '2026-01-01T12:00:00Z', 'blocks' => [['kind' => 'text', 'text' => 'Now editing the importer']]];
+    $record = ['state' => ['value' => 'Waiting on other work: the implementer is running tests.', 'at' => 1]];
+    $inbox = ['bucket' => $working ? 'working' : 'idle', 'project' => ['key' => 'x', 'label' => 'x']];
+
+    return \App\Views\UiView::sessions_html([['name' => 'state-one', 'title' => 'State', 'agent' => 'claude', 'agent_label' => 'Claude Code', 'runtime' => 'headless', 'working' => $working, 'activity' => time() - 60, 'workdir' => '/tmp/x', 'last_message' => $message, 'record' => $record, 'inbox' => $inbox]], 'tok');
+}
+
+$idleCard = ui_state_card(false);
+$workingCard = ui_state_card(true);
+assert_true(str_contains($idleCard, 'Waiting on other work: the implementer'), 'state line: an idle card shows the closing status line');
+assert_true(!str_contains($workingCard, 'Waiting on other work'), 'state line: a working card hides the previous turn\'s status line');
+assert_true(str_contains($workingCard, 'Now editing the importer'), 'state line: a working card shows the newest agent text');
 
 $markdown = "  **Report**   ready\n\nwith `code`\tand more  ";
 assert_equal('Report ready with code and more', ui_preview_of(ui_preview_card('agent_message', $markdown, ['summary' => 'zzsummary'])), 'preview: an agent message shows its text, whitespace collapsed and markdown markers stripped');

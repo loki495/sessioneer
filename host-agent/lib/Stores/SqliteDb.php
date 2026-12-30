@@ -116,6 +116,16 @@ class SqliteDb
     public static function sessions_schema(): string
     {
         return <<<'SQL'
+            CREATE TABLE IF NOT EXISTS quota_snapshots (
+                account TEXT NOT NULL,
+                captured_at INTEGER NOT NULL,
+                session_pct INTEGER,
+                week_pct INTEGER,
+                session_resets_at INTEGER,
+                week_resets_at INTEGER,
+                PRIMARY KEY (account, captured_at)
+            );
+            CREATE INDEX IF NOT EXISTS quota_snapshots_capture_idx ON quota_snapshots(captured_at);
             CREATE TABLE IF NOT EXISTS sidecars (
                 session_name TEXT PRIMARY KEY,
                 workdir TEXT,
@@ -158,6 +168,22 @@ class SqliteDb
                 dismissed_at INTEGER,
                 launched_at INTEGER
             );
+            CREATE TABLE IF NOT EXISTS flow_auto_wakes (
+                agent_session_id TEXT PRIMARY KEY,
+                session_name TEXT NOT NULL,
+                job INTEGER NOT NULL,
+                at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS flow_cutoff_wakes (
+                agent_session_id TEXT PRIMARY KEY,
+                session_name TEXT,
+                cutoff_key TEXT,
+                outcome TEXT,
+                job INTEGER,
+                at INTEGER,
+                decided_at INTEGER
+            );
             CREATE TABLE IF NOT EXISTS session_seen (
                 conversation_id TEXT PRIMARY KEY,
                 seen_at INTEGER NOT NULL,
@@ -191,6 +217,162 @@ class SqliteDb
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS project_status_cache (
+                cache_key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL,
+                fetched_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS webhook_state (
+                session_name TEXT PRIMARY KEY,
+                transition_key TEXT NOT NULL,
+                observed_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS webhook_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                delivery_id TEXT NOT NULL UNIQUE,
+                session_name TEXT NOT NULL,
+                event TEXT NOT NULL,
+                body TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_at INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS webhook_seed (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                fingerprint TEXT NOT NULL,
+                at INTEGER NOT NULL
+            );
+            SQL;
+    }
+
+    /**
+     * The launch ledger: one row per agent and conversation, kept forever.
+     * Persistent on purpose (host-agent/state/, not the tmpfs sessions db),
+     * so an archived, reaped or rebooted-away session keeps its record.
+     */
+    /**
+     * Imported transcript history. source_key is the transcript line's own
+     * uuid when it has one, so a rewritten file with the same lines imports
+     * no duplicates; the FTS5 index lives in HistoryStore because it is
+     * optional.
+     */
+    public static function history_schema(): string
+    {
+        return <<<'SQL'
+            CREATE TABLE IF NOT EXISTS history_entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                source_key TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                position INTEGER NOT NULL,
+                generation INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                tool_name TEXT,
+                tool_use_id TEXT,
+                at INTEGER,
+                text TEXT NOT NULL,
+                full_chars INTEGER NOT NULL,
+                trimmed INTEGER NOT NULL,
+                imported_at INTEGER NOT NULL,
+                UNIQUE (agent, conversation_id, source_key, seq)
+            );
+            CREATE INDEX IF NOT EXISTS history_entries_conversation ON history_entries (agent, conversation_id, id);
+            CREATE TABLE IF NOT EXISTS history_cursors (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                profile TEXT,
+                inode INTEGER NOT NULL,
+                offset INTEGER NOT NULL,
+                line INTEGER NOT NULL,
+                generation INTEGER NOT NULL,
+                size INTEGER NOT NULL,
+                mtime INTEGER NOT NULL,
+                tail_hash TEXT NOT NULL DEFAULT '',
+                updated_at INTEGER NOT NULL,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            SQL;
+    }
+
+    public static function ledger_schema(): string
+    {
+        return <<<'SQL'
+            CREATE TABLE IF NOT EXISTS launch_ledger (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                session_name TEXT,
+                workdir TEXT,
+                runtime TEXT,
+                model TEXT,
+                effort TEXT,
+                profile TEXT,
+                task_id INTEGER,
+                launcher TEXT,
+                launcher_id TEXT,
+                parent TEXT,
+                title TEXT,
+                tags TEXT,
+                previous_conversation_id TEXT,
+                transcript_path TEXT,
+                first_seen_at INTEGER NOT NULL,
+                last_seen_at INTEGER NOT NULL,
+                archived_at INTEGER,
+                end_reason TEXT,
+                end_state TEXT,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            CREATE TABLE IF NOT EXISTS plan_stalls (
+                plan_id INTEGER PRIMARY KEY,
+                reason TEXT NOT NULL,
+                marked_by TEXT,
+                marked_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS lifecycle_stall_checks (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                session_name TEXT,
+                task_id INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                queued_at INTEGER NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            CREATE TABLE IF NOT EXISTS retention_approvals (
+                agent TEXT NOT NULL, conversation_id TEXT NOT NULL, approved_at INTEGER NOT NULL,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            CREATE TABLE IF NOT EXISTS retention_cleanups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, agent TEXT NOT NULL, conversation_id TEXT NOT NULL,
+                reason TEXT NOT NULL, entries_removed INTEGER NOT NULL, snapshots_removed INTEGER NOT NULL, cleaned_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS retention_cleanups_conversation ON retention_cleanups (agent, conversation_id);
+            CREATE TABLE IF NOT EXISTS ledger_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                value TEXT NOT NULL,
+                at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ledger_results (
+                agent TEXT NOT NULL,
+                conversation_id TEXT NOT NULL,
+                final_message TEXT,
+                commits TEXT NOT NULL,
+                prs TEXT NOT NULL,
+                tests TEXT NOT NULL,
+                dibs TEXT NOT NULL,
+                source_entries INTEGER NOT NULL,
+                extracted_at INTEGER NOT NULL,
+                PRIMARY KEY (agent, conversation_id)
+            );
+            CREATE INDEX IF NOT EXISTS ledger_events_conversation ON ledger_events (agent, conversation_id, id);
+            CREATE INDEX IF NOT EXISTS launch_ledger_last_seen ON launch_ledger (last_seen_at);
+            CREATE INDEX IF NOT EXISTS launch_ledger_task ON launch_ledger (task_id);
+            CREATE INDEX IF NOT EXISTS launch_ledger_conversation ON launch_ledger (conversation_id);
             SQL;
     }
 

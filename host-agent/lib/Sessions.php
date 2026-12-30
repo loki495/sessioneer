@@ -79,9 +79,16 @@ function dispatch_action(array $request): array
         } catch (\InvalidArgumentException $e) {
             return ['ok' => false, 'error' => $e->getMessage(), 'message' => $e->getMessage()];
         }
+        // 'quick prompt' exempts a session from the archive guard; QuickPromptService sets it through SidecarStore.
+        if (in_array($request['launcher'] ?? null, ['mcp', 'quick prompt'], true)) {
+            unset($request['launcher'], $request['launcher_id']);
+        }
         $result = sessioneer_dispatch_action($request);
         if (($result['ok'] ?? false) && is_string($result['name'] ?? null)) {
             $name = $result['name'];
+            if ($action === 'create') {
+                sessioneer_record_dashboard_launch($name);
+            }
             try {
                 $result['tags'] = $tags === []
                     ? (SidecarStore::read_sidecar($name)['tags'] ?? [])
@@ -120,11 +127,15 @@ function dispatch_action(array $request): array
 
     $result = sessioneer_dispatch_action($request);
 
+    if ($action === 'resume' && ($result['ok'] ?? false) === true && is_string($result['name'] ?? null)) {
+        sessioneer_record_dashboard_launch($result['name']);
+    }
+
     if (in_array($action, ['list', 'launch_list', 'launch_peers', 'launch_spawned'], true)) {
         $key = $action === 'launch_peers' ? 'peers' : 'sessions';
         $result = sessioneer_with_tags($result, $key, is_array($request['tag_filter'] ?? null) ? $request['tag_filter'] : []);
     }
-    if ($action === 'session_detail' || $action === 'launch_show') {
+    if ($action === 'session_detail' || ($action === 'launch_show' && !isset($result['ledger']))) {
         $name = $action === 'session_detail' ? (string)($request['session'] ?? '') : (string)($result['name'] ?? '');
         $result['tags'] = SidecarStore::read_sidecar($name)['tags'] ?? [];
         $result['task_id'] = SidecarStore::read_sidecar($name)['task_id'] ?? null;
@@ -203,6 +214,11 @@ function sessioneer_with_inbox(array $result, bool $observe): array
     $result['sessions'] = $dibs['sessions'];
     $result['dibs_cards'] = $dibs['cards'];
     $result['inbox_config'] = InboxService::config();
+    $dropped = \HostAgent\Launch\DroppedDashboardService::snapshot();
+
+    if ($dropped !== null) {
+        $result['dropped_work'] = $dropped;
+    }
 
     return $result;
 }
@@ -477,6 +493,19 @@ function sessioneer_with_custom_titles(array $result, string $detailSession = ''
     return $result;
 }
 
+/** Stamps a session the dashboard created or resumed; a ledger failure never fails the launch. */
+function sessioneer_record_dashboard_launch(string $name): void
+{
+    try {
+        SidecarStore::set_launcher($name, 'dashboard', null);
+    } catch (\Throwable $e) {
+        error_log('Sessioneer could not record the launcher: ' . $e->getMessage());
+        if (Config::debug()) {
+            throw $e;
+        }
+    }
+}
+
 /**
  * @param array<string, mixed> $request
  * @return array<string, mixed>
@@ -492,6 +521,14 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'quick_prompt_dispose':
             return (new \HostAgent\Services\QuickPromptService())->dispose($request);
+
+        case 'project_status':
+            return (new \HostAgent\Services\ProjectStatus\ProjectStatusService())->status();
+
+        case 'project_timeline':
+            return is_string($request['project'] ?? null)
+                ? (new \HostAgent\Services\ProjectStatus\ProjectStatusService())->timeline($request['project'])
+                : ['ok' => false, 'message' => 'Unknown project'];
 
         case 'away_set':
             return \HostAgent\Services\AwayActionService::away_set($request);
@@ -712,6 +749,12 @@ function sessioneer_dispatch_action(array $request): array
                     return ['ok' => false, 'message' => "Headless runtime unavailable for {$agentId}"];
                 }
 
+                $invalid = LaunchService::task_error($request, $agentId) ?? LaunchService::no_task_reason_error($request);
+
+                if ($invalid !== null) {
+                    return ['ok' => false, 'message' => $invalid];
+                }
+
                 $result = $headless->create(['workdir' => $workdir, 'model' => $modelId]);
                 $createdId = ($result['ok'] === true) && is_string($result['id'] ?? null) ? $result['id'] : null;
 
@@ -735,6 +778,8 @@ function sessioneer_dispatch_action(array $request): array
                         'runtime' => RuntimeType::HEADLESS,
                         'title' => is_string($createdSession['title'] ?? null) && $createdSession['title'] !== '' ? $createdSession['title'] : null,
                     ]);
+
+                    LaunchService::record_no_task_reason($createdId, $request);
 
                     // Apply model selection if specified - the serve creates
                     // sessions with no model by default; set_model POSTs to
@@ -775,18 +820,31 @@ function sessioneer_dispatch_action(array $request): array
                     return ['ok' => false, 'message' => 'Headless runtime unavailable for claude'];
                 }
 
+                $invalid = LaunchService::task_error($request, 'claude') ?? LaunchService::no_task_reason_error($request);
+
+                if ($invalid !== null) {
+                    return ['ok' => false, 'message' => $invalid];
+                }
+
                 $result = $headless->create([
                     'workdir' => $workdir,
                     'model' => $modelId,
                     'starting_mode' => is_string($startingMode) && $startingMode !== '' ? $startingMode : null,
                     'enable_task_tools' => (bool)($request['enable_task_tools'] ?? false),
                     'profile' => $profile,
+                    'task_id' => isset($request['task_id']) ? (int)$request['task_id'] : null,
                 ]);
 
                 // Same create_agent_session() shape callers expect: a `name`
                 // for the redirect to session.php?session=name.
                 if ($result['ok'] === true && is_string($result['name'] ?? null)) {
                     $result['session'] = $result['name'];
+                    LaunchService::record_no_task_reason($result['name'], $request);
+                    $warning = LaunchService::task_warning('claude', $request);
+
+                    if ($warning !== null) {
+                        $result['warning'] = $warning;
+                    }
                 }
 
                 return $result;
@@ -812,8 +870,14 @@ function sessioneer_dispatch_action(array $request): array
         case 'launch_reap':
             return LaunchService::reap($request);
 
+        case 'lifecycle_finish':
+            return \HostAgent\Lifecycle\ArchiveLifecycle::finish($request);
+
         case 'launch_dropped':
             return \HostAgent\Launch\DroppedService::list($request);
+
+        case 'dropped_resume':
+            return \HostAgent\Launch\DroppedResumeService::resume($request);
 
         case 'launch_resume_packet':
             return \HostAgent\Launch\ResumePacketService::packet($request);
@@ -828,6 +892,8 @@ function sessioneer_dispatch_action(array $request): array
             return LaunchService::list_sessions($request);
 
         case 'launch_send':
+            // launch_send never names an external sender; the connector's stamp comes only from mcp_write.
+            unset($request['external_sender']);
             $r = LaunchService::send($request);
             ParentNotifyService::note_send($request, $r);
 
@@ -841,6 +907,38 @@ function sessioneer_dispatch_action(array $request): array
 
         case 'launch_show':
             return SessionControl::show($request);
+
+        case 'ledger_list':
+            return \HostAgent\Launch\LedgerService::list($request);
+
+        case 'retention_list':
+            return \HostAgent\History\RetentionService::list();
+
+        case 'retention_approve':
+        case 'retention_revoke':
+        case 'retention_pin':
+            return \HostAgent\History\RetentionService::mutate((string)$request['action'], $request);
+
+        case 'loose_ends':
+            return \HostAgent\Ledger\LooseEndsService::list($request);
+
+        case 'attention':
+            return (new \HostAgent\Attention\AttentionService())->status();
+
+        case 'attention_count':
+            return (new \HostAgent\Attention\AttentionService())->count();
+
+        case 'attention_continue':
+            return \HostAgent\Attention\AttentionContinueService::continue($request);
+
+        case 'attention_prefill':
+            return \HostAgent\Attention\AttentionPrefillService::prefill($request);
+
+        case 'history_search':
+            return \HostAgent\History\HistorySearchService::search($request);
+
+        case 'ledger_show':
+            return \HostAgent\Launch\LedgerService::show($request);
 
         case 'launch_answer':
             return SessionControl::answer($request);
@@ -896,6 +994,15 @@ function sessioneer_dispatch_action(array $request): array
         case 'flow_resets':
             return \HostAgent\SessionFlow\ResetSchedule::resets();
 
+        case 'mcp_read':
+            return \HostAgent\Mcp\McpReadService::handle($request);
+
+        case 'mcp_write':
+            return \HostAgent\Mcp\McpWriteService::handle($request);
+
+        case 'flow_auto_wake':
+            return \HostAgent\SessionFlow\AutoWake::ensure(is_string($request['session'] ?? null) ? $request['session'] : '');
+
         case 'flow_schedule':
             return \HostAgent\SessionFlow\ResetSchedule::schedule($request);
 
@@ -943,6 +1050,7 @@ function sessioneer_dispatch_action(array $request): array
                 'agent_session_id' => $resumeId,
                 'workdir' => $resumeWorkdir,
                 'profile' => $resumeProfile,
+                'launcher' => 'dashboard',
             ], static fn ($v): bool => $v !== null && $v !== ''));
 
         case 'switch_runtime':
@@ -1437,7 +1545,7 @@ function sessioneer_headless_sync(): void
             continue;
         }
         if (!isset($liveIds[$row['session_name']])) {
-            SidecarStore::delete_sidecar($row['session_name']);
+            SidecarStore::delete_sidecar($row['session_name'], 'session gone');
             SessionStatusStore::delete_status($row['session_name']);
         }
     }
@@ -1580,7 +1688,7 @@ function sessioneer_codex_sync(): void
     foreach (SidecarStore::list_runtime_sidecars(RuntimeType::HEADLESS) as $row) {
         if (($row['agent'] ?? null) !== 'codex') continue;
         if (sessioneer_codex_sidecar_is_stale($row, $live, $now)) {
-            SidecarStore::delete_sidecar($row['session_name']);
+            SidecarStore::delete_sidecar($row['session_name'], 'session gone');
             SessionStatusStore::delete_status($row['session_name']);
         }
     }

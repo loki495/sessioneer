@@ -198,7 +198,7 @@ class OpenCodeTranscriptService
      * render path - unchanged for both generations. Legacy rows win when a
      * session somehow has both.
      *
-     * @return array<int, array{message:array<string, mixed>, parts:array<int, array<string, mixed>>}>
+     * @return array<int, array{storage:string, id:string, time_created:int, message:array<string, mixed>, parts:array<int, array<string, mixed>>}>
      */
     private static function load_message_records(\PDO $pdo, string $sessionId): array
     {
@@ -236,6 +236,9 @@ class OpenCodeTranscriptService
                 continue;
             }
             $records[] = [
+                'storage' => 'legacy',
+                'id' => (string)$msgRow['id'],
+                'time_created' => (int)($msgRow['time_created'] ?? 0),
                 'message' => $messageData,
                 'parts' => $partsByMessage[$msgRow['id']] ?? [],
             ];
@@ -245,11 +248,45 @@ class OpenCodeTranscriptService
     }
 
     /**
+     * Every message of a session with its row id and creation time, for the
+     * history importer, whichever storage generation holds it. Null when no
+     * such session exists; throws when opencode.db cannot be opened, so an
+     * unavailable database is never taken for an empty one.
+     *
+     * @return array{records: array<int, array{storage:string, id:string, time_created:int, message:array<string, mixed>, parts:array<int, array<string, mixed>>}>, last_activity: ?int}|null
+     */
+    public static function history_source(string $sessionId): ?array
+    {
+        if (!self::is_opencode_id($sessionId)) {
+            return null;
+        }
+
+        $pdo = self::open_db_readonly();
+
+        if ($pdo === null) {
+            throw new \RuntimeException('Cannot read the OpenCode database');
+        }
+
+        if (!self::session_row_exists($pdo, $sessionId)) {
+            return null;
+        }
+
+        $updated = self::session_column($pdo, $sessionId, 'time_updated');
+        $created = self::session_column($pdo, $sessionId, 'time_created');
+        $millis = is_numeric($updated) && (int)$updated > 0 ? (int)$updated : (is_numeric($created) ? (int)$created : 0);
+
+        return [
+            'records' => self::load_message_records($pdo, $sessionId),
+            'last_activity' => $millis > 0 ? intdiv($millis, 1000) : null,
+        ];
+    }
+
+    /**
      * The 2.x counterpart to load_message_records()'s legacy query. Every
      * non-message row type in `session_message` (idle, model-switched,
      * system, ...) is bookkeeping rather than chat content and is skipped.
      *
-     * @return array<int, array{message:array<string, mixed>, parts:array<int, array<string, mixed>>}>
+     * @return array<int, array{storage:string, id:string, time_created:int, message:array<string, mixed>, parts:array<int, array<string, mixed>>}>
      */
     private static function load_v2_message_records(\PDO $pdo, string $sessionId): array
     {
@@ -257,7 +294,7 @@ class OpenCodeTranscriptService
             return [];
         }
 
-        $stmt = $pdo->prepare('SELECT type, data, time_created FROM session_message WHERE session_id = ? ORDER BY seq ASC');
+        $stmt = $pdo->prepare('SELECT id, type, data, time_created FROM session_message WHERE session_id = ? ORDER BY seq ASC');
         $stmt->execute([$sessionId]);
         $rows = $stmt->fetchAll(\PDO::FETCH_ASSOC) ?: [];
 
@@ -276,7 +313,7 @@ class OpenCodeTranscriptService
             );
 
             if ($record !== null) {
-                $records[] = $record;
+                $records[] = ['storage' => 'v2', 'id' => (string)($row['id'] ?? ''), 'time_created' => (int)($row['time_created'] ?? 0)] + $record;
             }
         }
 
@@ -639,7 +676,7 @@ class OpenCodeTranscriptService
      *
      * @param array<string, mixed> $state
      */
-    private static function tool_state_output(array $state): ?string
+    public static function tool_state_output(array $state): ?string
     {
         $output = $state['output'] ?? null;
 

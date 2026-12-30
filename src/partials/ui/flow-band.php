@@ -2,8 +2,7 @@
 // The session-flow band for one row: the stored decision (or the live offer's own), its one-tap
 // actions, and nothing else. It never decides by itself: a GO or UNKNOWN state draws no band.
 $state = (string)($decision['state'] ?? '');
-// Keep rotation controls available on dashboard cards, but don't crowd the
-// session page and details sheet with duplicate continuation actions.
+// A rotation decision draws no buttons anywhere; on a dashboard card it is one chip with the reason.
 if ($state === 'ROTATE' && $where !== 'card') {
     return;
 }
@@ -23,33 +22,15 @@ if ($handoff === '' && $plan === '') {
 $prompt = is_string($offer['prompt'] ?? null) ? $offer['prompt'] : '';
 $receiver = is_array($decision['receiver'] ?? null) ? $decision['receiver'] : [];
 $session = (string)($row['name'] ?? '');
-// The host refuses a judge outside a close quota call with a known reset, and can only run a Claude
-// or Codex receiver, so the band offers it only there.
-$judge = $state === 'ROTATE' && !empty($decision['close_call']) && ($decision['trigger'] ?? '') === 'quota'
-    && ($decision['reset_at'] ?? null) !== null && in_array($receiver['agent'] ?? null, ['claude', 'codex'], true);
-$labels = [
-    'start' => 'Start receiver',
-    'handoff' => 'Hand off and start',
-    'takeover' => 'Take over from transcript',
-    'continue' => 'Continue here',
-    'wait' => 'Wait for reset',
-    'judge' => 'Ask a small model',
-    'edit' => 'Edit in form',
-];
+$labels = ['wait' => 'Wait for reset'];
 $acts = [];
-if ($state === 'ROTATE') {
-    $acts[] = $handoff !== '' ? 'start' : 'handoff';
-    $acts[] = 'takeover';
-    $acts[] = 'continue';
-    if ($judge) {
-        $acts[] = 'judge';
-    }
-    $acts[] = 'edit';
-} elseif ($state === 'PARK' || $state === 'WAIT') {
+if ($state === 'PARK' || $state === 'WAIT') {
     $acts[] = 'wait';
 }
 ?>
-<?php if ($state === 'WARM_TIGHT'): ?>
+<?php if ($state === 'ROTATE'): ?>
+<span class="ui-chip ui-flow-chip" data-flow-chip data-flow-state="ROTATE"><?= $this->e($why !== '' ? 'Rotate: ' . $why : 'Rotate this session') ?></span>
+<?php elseif ($state === 'WARM_TIGHT'): ?>
 <span class="ui-chip ui-flow-chip" data-flow-chip><?= $this->e($why !== '' ? $why : 'Context is warm') ?></span>
 <?php elseif ($acts !== []): ?>
 <div class="ui-flow" data-flow-host

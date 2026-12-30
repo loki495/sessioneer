@@ -12,13 +12,14 @@ namespace HostAgent\Services;
  */
 final class DigestService
 {
-    public const GROUPS = ['needs_you', 'done', 'running', 'problems', 'waiting'];
-    public const LABELS = ['needs_you' => 'Waiting on you', 'done' => 'Done', 'running' => 'Still running', 'problems' => 'Failed or ended', 'waiting' => 'Waiting on other work'];
+    public const GROUPS = ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'done', 'running', 'problems', 'waiting'];
+    public const LABELS = ['needs_prompt' => 'Needs permission', 'needs_run' => 'Waiting on you to run', 'needs_review' => 'Waiting on you to review', 'needs_decide' => 'Waiting on you to decide', 'done' => 'Done', 'running' => 'Still running', 'problems' => 'Failed or ended', 'waiting' => 'Waiting on other work'];
     private const GROUP_LIMIT = 50;
     private const QUESTION_LIMIT = 300;
     private const OPTION_LIMIT = 80;
     private const OPTION_COUNT = 8;
-    private const BUCKET_GROUP = ['needs_you' => 'needs_you', 'running' => 'running', 'problem' => 'problems', 'waiting' => 'waiting'];
+    private const NEEDS_GROUPS = ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide'];
+    private const BUCKET_GROUP = ['needs_prompt' => 'needs_prompt', 'needs_run' => 'needs_run', 'needs_review' => 'needs_review', 'needs_decide' => 'needs_decide', 'running' => 'running', 'problem' => 'problems', 'waiting' => 'waiting'];
 
     /**
      * The request's since, else the current away's, else the last away's, else 24 hours ago.
@@ -60,7 +61,12 @@ final class DigestService
             if ($group === null) {
                 $idle++;
             } else {
-                $groups[$group][] = self::listed_item($row, $record, $since, $group === 'needs_you');
+                $item = self::listed_item($row, $record, $since, in_array($group, self::NEEDS_GROUPS, true));
+                $lines = in_array($group, [...self::NEEDS_GROUPS, 'waiting'], true) ? self::value($record, 'waiting_items') : null;
+
+                foreach (is_array($lines) && $lines !== [] ? $lines : [null] as $line) {
+                    $groups[$group][] = array_merge($item, ['waiting_item' => $line]);
+                }
             }
         }
 
@@ -81,7 +87,7 @@ final class DigestService
         $truncated = [];
 
         foreach ($groups as $key => $items) {
-            usort($items, $key === 'needs_you'
+            usort($items, in_array($key, self::NEEDS_GROUPS, true)
                 ? static fn (array $a, array $b): int => ($a['waiting_since'] ?? PHP_INT_MAX) <=> ($b['waiting_since'] ?? PHP_INT_MAX)
                 : static fn (array $a, array $b): int => ($b['sort_at'] ?? 0) <=> ($a['sort_at'] ?? 0));
 
@@ -198,6 +204,7 @@ final class DigestService
             'question' => $question,
             'options' => $options,
             'url' => self::url($id, $name),
+            'waiting_item' => null,
             'sort_at' => $record['state']['at'] ?? (is_int($row['activity'] ?? null) ? $row['activity'] : 0),
         ];
     }
@@ -237,6 +244,7 @@ final class DigestService
             'question' => null,
             'options' => [],
             'url' => self::url($id, $name),
+            'waiting_item' => null,
             'sort_at' => $record === [] ? 0 : max(array_column($record, 'at')),
         ];
     }
@@ -311,7 +319,7 @@ final class DigestService
 
         if ($text === '') {
             $state = $record['state']['value'] ?? '';
-            $text = is_string($state) && StatusLine::is_waiting_on_andres($state) ? trim(substr($state, strlen(StatusLine::WAITING_ANDRES))) : '';
+            $text = is_string($state) ? StatusLine::wait_text($state) : '';
         }
 
         $options = array_map(static fn (mixed $l): string => self::cut((string)$l, self::OPTION_LIMIT), array_slice(array_values(array_filter($labels, 'is_string')), 0, self::OPTION_COUNT));
@@ -351,9 +359,9 @@ final class DigestService
     {
         $project = is_array($item['project'] ?? null) ? ' [' . $item['project']['label'] . ']' : '';
         $state = is_array($item['state'] ?? null) ? (string)$item['state']['value'] : '';
-        $head = $item['headline'] . $project;
+        $head = $item['headline'] . $project . (is_string($item['waiting_item'] ?? null) ? ': ' . $item['waiting_item'] : '');
 
-        if ($group === 'needs_you') {
+        if (in_array($group, self::NEEDS_GROUPS, true)) {
             $waiting = is_int($item['waiting_since'] ?? null) ? ' waiting ' . self::duration($now - $item['waiting_since']) : '';
             $question = is_string($item['question'] ?? null) ? ': ' . $item['question'] : '';
             $options = ($item['options'] ?? []) === [] ? '' : ' Options: ' . implode(' / ', $item['options']);

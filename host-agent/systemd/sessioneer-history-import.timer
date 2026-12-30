@@ -1,0 +1,11 @@
+[Unit]
+Description=Import new transcript lines of ledger conversations into history every minute
+
+[Timer]
+# OnUnitActiveSec (not OnCalendar) so a slow run can't pile up overlapping runs.
+OnBootSec=120s
+OnUnitActiveSec=60s
+Unit=sessioneer-history-import.service
+
+[Install]
+WantedBy=timers.target

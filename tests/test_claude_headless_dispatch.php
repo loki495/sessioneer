@@ -19,6 +19,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../vendor/autoload.php';
 require_once __DIR__ . '/lib/assert.php';
 require_once __DIR__ . '/lib/claude_headless.php';
+require_once __DIR__ . '/lib/archive_guard.php';
 
 $root = sys_get_temp_dir() . '/sessioneer-test-claude-headless-dispatch-' . getmypid();
 @mkdir($root . '/home/.claude/projects', 0700, true);
@@ -162,6 +163,7 @@ foreach (['no runtime given' => [], 'an empty runtime' => ['runtime' => '']] as 
     $made[] = $defaultName;
     assert_true(str_starts_with($defaultName, 'claude-headless-'), "with {$label} a Claude session is headless (named claude-headless-*)");
     assert_equal('headless', SidecarStore::read_sidecar($defaultName)['runtime'] ?? null, "and its sidecar says headless ({$label})");
+    archive_guard_mark_finished($defaultName);
     act(['action' => 'kill', 'session' => $defaultName]);
 }
 
@@ -178,6 +180,7 @@ assert_true(str_starts_with($tmuxName, 'cc-'), 'named cc-*');
 assert_contains($tmuxName, (string)($asTmux['message'] ?? ''), 'and the reply names it');
 assert_true(in_array($tmuxName, array_column(HostAgent\Services\TmuxService::list_tracked_tmux_sessions(), 'name'), true), 'and it really is a tracked tmux session');
 assert_true((SidecarStore::read_sidecar($tmuxName)['runtime'] ?? 'tmux') !== 'headless', 'whose sidecar is not headless');
+archive_guard_mark_finished($tmuxName);
 assert_true((act(['action' => 'kill', 'session' => $tmuxName])['ok'] ?? false) === true, 'and it can be killed like any tmux session');
 
 $before = count(SidecarStore::list_runtime_sidecars('headless'));
@@ -288,6 +291,7 @@ assert_contains('choose one of the model families', (string)(act(['action' => 's
 echo "Kill\n";
 $pid = (int)(call_manager($m, $name)['pid'] ?? 0);
 assert_true($pid > 0 && pid_alive($pid), 'the session has a live process');
+archive_guard_mark_finished($name);
 assert_true((act(['action' => 'kill', 'session' => $name])['ok'] ?? false) === true, 'kill succeeds');
 assert_true(!pid_alive($pid), 'the process is gone when kill returns');
 assert_equal(null, SidecarStore::read_sidecar($name), 'the sidecar is removed');
@@ -336,6 +340,7 @@ $fresh = act(['action' => 'create', 'agent' => 'claude', 'runtime' => 'headless'
 $freshName = (string)($fresh['name'] ?? '');
 $made[] = $freshName;
 assert_contains('nothing to carry over', (string)(act(['action' => 'switch_runtime', 'session' => $freshName, 'runtime' => 'tmux'])['message'] ?? ''), 'a session with no messages yet has no conversation to carry over');
+archive_guard_mark_finished($freshName);
 act(['action' => 'kill', 'session' => $freshName]);
 
 act(['action' => 'send_message', 'session' => $resumedName, 'text' => 'SLOW work']);
@@ -363,6 +368,7 @@ $made[] = $backName;
 assert_true(str_starts_with($backName, 'claude-headless-'), 'into a headless session');
 assert_equal(null, SidecarStore::read_sidecar($tmuxName), 'with the pane session gone');
 assert_equal($agentSessionId, SidecarStore::read_sidecar($backName)['agent_session_id'], 'and the same conversation');
+archive_guard_mark_finished($backName);
 act(['action' => 'kill', 'session' => $backName]);
 
 // ============================================================ manager down
@@ -376,6 +382,7 @@ wait_until(static fn (): bool => !proc_get_status($m['proc'])['running'], 12.0);
 $sent = act(['action' => 'send_message', 'session' => $name2, 'text' => 'hello?']);
 assert_true(($sent['ok'] ?? true) === false, 'sending with the manager down fails');
 assert_contains('Cannot reach Claude headless manager', (string)$sent['message'], 'with a named, handled error');
+archive_guard_mark_finished($name2);
 $killed = act(['action' => 'kill', 'session' => $name2]);
 assert_true(($killed['ok'] ?? false) === true, 'kill still succeeds - no process can outlive the manager');
 assert_equal(null, SidecarStore::read_sidecar($name2), 'and removes the session');
@@ -391,6 +398,7 @@ $tmuxDown = act(['action' => 'create', 'agent' => 'claude', 'runtime' => 'tmux',
 assert_true(($tmuxDown['ok'] ?? false) === true, 'while runtime=tmux still works with the manager down');
 foreach (array_diff(array_column(HostAgent\Services\TmuxService::list_tracked_tmux_sessions(), 'name'), $tmuxBeforeDown) as $leftover) {
     $made[] = $leftover;
+    archive_guard_mark_finished($leftover);
     act(['action' => 'kill', 'session' => $leftover]);
 }
 assert_equal(0, count(array_filter(SidecarStore::list_runtime_sidecars('headless'), static fn (array $r): bool => ($r['agent'] ?? null) === 'claude' && ($r['workdir'] ?? null) === $workdir)), 'and leaves no half-created Claude session behind');

@@ -1,0 +1,13 @@
+{"timestamp": "2026-12-01T10:00:00.000Z", "type": "session_meta", "payload": {"id": "00000000-0000-7000-8000-000000000002", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": "/home/user/proj", "originator": "codex_cli_rs", "cli_version": "0.0.0"}}
+{"timestamp": "2026-12-01T10:00:01.000Z", "type": "response_item", "payload": {"type": "message", "id": "m1", "role": "user", "content": [{"type": "input_text", "text": "Ship it"}]}}
+{"timestamp": "2026-12-01T10:00:02.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": "{\"cmd\": \"git commit -m 'Codex subject'\"}", "call_id": "c1"}}
+{"timestamp": "2026-12-01T10:00:03.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1", "output": "Exit code: 0\n[main def5678] Codex subject\n 1 file changed"}}
+{"timestamp": "2026-12-01T10:00:04.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": "{\"cmd\": \"composer phpstan\"}", "call_id": "c2"}}
+{"timestamp": "2026-12-01T10:00:05.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c2", "output": "{\"exit_code\": 2, \"stdout\": \"errors found\"}"}}
+{"timestamp": "2026-12-01T10:00:06.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "exec_command", "arguments": "{\"cmd\": \"vendor/bin/pest\"}", "call_id": "c3"}}
+{"timestamp": "2026-12-01T10:00:07.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c3", "output": "no exit marker in this output"}}
+{"timestamp": "2026-12-01T10:00:08.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "dibs_todo_complete", "arguments": "{\"issueId\": 77}", "call_id": "c4"}}
+{"timestamp": "2026-12-01T10:00:09.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c4", "output": "{\"ok\":true}"}}
+{"timestamp": "2026-12-01T10:00:10.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "shell", "arguments": "ls -la", "call_id": "c5"}}
+{"timestamp": "2026-12-01T10:00:11.000Z", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "c5", "output": "total 0"}}
+{"timestamp": "2026-12-01T10:00:12.000Z", "type": "response_item", "payload": {"type": "message", "id": "m2", "role": "assistant", "content": [{"type": "output_text", "text": "Codex done."}]}}

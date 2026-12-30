@@ -6,6 +6,7 @@ namespace HostAgent\Services;
 
 use HostAgent\Stores\AwayStore;
 use HostAgent\Stores\InboxWaitStore;
+use HostAgent\Stores\ProjectStatusCacheStore;
 use HostAgent\Stores\SessionSeenStore;
 use HostAgent\Stores\SessionStateStore;
 use HostAgent\Stores\SidecarStore;
@@ -17,16 +18,16 @@ use HostAgent\Stores\SidecarStore;
  */
 final class InboxService
 {
-    private const INTERACTIVE_BUCKETS = ['needs_you', 'running', 'your_move', 'problem'];
+    private const INTERACTIVE_BUCKETS = ['needs_prompt', 'needs_run', 'needs_review', 'needs_decide', 'running', 'your_move', 'problem'];
     private const CHANGE_FIELDS = ['goal', 'state', 'now', 'decided', 'last_commit', 'last_test', 'asks'];
 
     /**
      * @param array<string, mixed> $row a `list` row
      * @param array<string, array{value: mixed, at: int}> $record
      * @param array{at: int, line: ?int}|null $seen
-     * @return array{bucket: string, since: ?int, blocks: int, project: array{key: string, label: string}, unread: bool, changes: list<string>}
+     * @return array{bucket: string, since: ?int, blocks: int, project: array{key: string, label: string}, unread: bool, changes: list<string>, waits: list<array{kind: string, text: string}>, other_kinds: list<string>}
      */
-    public static function classify(array $row, array $record, ?array $seen, ?int $waitSince, int $blocks): array
+    public static function classify(array $row, array $record, ?array $seen, ?int $waitSince, int $blocks, bool $planReview = false): array
     {
         $state = is_string($record['state']['value'] ?? null) ? $record['state']['value'] : '';
         $activity = is_int($row['activity'] ?? null) ? $row['activity'] : null;
@@ -38,13 +39,34 @@ final class InboxService
 
         $asks = self::open_asks($record);
 
-        if ($pending || $asks !== [] || (!$working && StatusLine::is_waiting_on_andres($state))) {
-            $bucket = 'needs_you';
+        $items = is_array($record['waiting_items']['value'] ?? null) ? array_values(array_filter($record['waiting_items']['value'], 'is_string')) : [];
+        $waits = StatusLine::is_waiting_on_andres($state) ? StatusLine::waiting_kinds($items) : [];
+        $open = [];
+
+        if (StatusLine::is_waiting_on_andres($state)) {
+            $open[] = StatusLine::wait_kind($state);
+        }
+
+        foreach ($waits as $wait) {
+            $open[] = $wait['kind'];
+        }
+
+        if ($planReview) {
+            $open[] = 'review';
+        }
+
+        $kinds = array_values(array_filter(['run', 'review', 'decide'], static fn (string $k): bool => in_array($k, $open, true)));
+        $statusWait = !$working && StatusLine::is_waiting_on_andres($state);
+        $otherKinds = [];
+
+        if ($pending || $asks !== [] || $statusWait || ($planReview && !$working)) {
+            $bucket = ($pending || $asks !== []) ? 'needs_prompt' : 'needs_' . $kinds[0];
+            $otherKinds = array_values(array_filter($kinds, static fn (string $k): bool => 'needs_' . $k !== $bucket));
 
             if ($pending) {
                 $since = $waitSince ?? $activity;
             } else {
-                $since = $asks !== [] ? $asks[0]['asked_at'] : ($record['state']['at'] ?? $activity);
+                $since = $asks !== [] ? $asks[0]['asked_at'] : ($statusWait ? ($record['state']['at'] ?? $activity) : $activity);
             }
         } elseif ($working) {
             $bucket = 'running';
@@ -65,6 +87,8 @@ final class InboxService
             'project' => self::project_of($row),
             'unread' => self::is_unread($row, $seen, $activity),
             'changes' => self::changes($record, $seen),
+            'waits' => $waits,
+            'other_kinds' => $otherKinds,
         ];
     }
 
@@ -107,8 +131,8 @@ final class InboxService
      * Adds `record`, `seen` and `inbox` to every row, reading each table once. $observe false leaves the stored
      * wait times alone (a narrowed listing must not delete the other sessions' entries).
      *
-     * A failed record, seen or wait-time read degrades to "nothing stored" and sets $degraded: the rows are then
-     * incomplete (a status-line wait has no record), which a caller that acts on absence (the push alert pass,
+     * A failed record, seen, wait-time or Attention cache read degrades to "nothing stored" and sets $degraded:
+     * the rows are then incomplete, which a caller that acts on absence (the push alert pass,
      * which clears the alerts of rows that left needs_you) must not trust. The rows themselves are unchanged.
      *
      * @param list<array<string, mixed>> $rows
@@ -129,6 +153,9 @@ final class InboxService
         $records = self::guarded(static fn (): array => SessionStateStore::read_many($ids), $degraded);
         $seen = self::guarded(static fn (): array => SessionSeenStore::read_many($ids), $degraded);
         $waits = self::guarded(static fn (): array => $observe ? InboxWaitStore::observe($rows, $now) : InboxWaitStore::peek_many($rows), $degraded);
+        // Read the assembled snapshot directly: AttentionService::status() can schedule a refresh.
+        $attention = self::guarded(static fn (): array => ProjectStatusCacheStore::read('attention')['value'] ?? [], $degraded);
+        $plans = ($attention['ok'] ?? false) === true && is_array($attention['plans'] ?? null) ? $attention['plans'] : [];
         $blocks = [];
 
         foreach ($rows as $row) {
@@ -144,10 +171,33 @@ final class InboxService
             $name = is_string($row['name'] ?? null) ? $row['name'] : '';
             $row['record'] = $records[$id] ?? [];
             $row['seen'] = $seen[$id] ?? null;
-            $row['inbox'] = self::classify($row, $row['record'], $row['seen'], $waits[$name] ?? null, $blocks[$name] ?? 0);
+            $row['inbox'] = self::classify($row, $row['record'], $row['seen'], $waits[$name] ?? null, $blocks[$name] ?? 0, self::has_plan_review($plans, $row, $row['record']));
         }
 
         return $rows;
+    }
+
+    /** @param array<mixed> $plans
+     * @param array<string, mixed> $row
+     * @param array<string, array{value: mixed, at: int}> $record
+     */
+    private static function has_plan_review(array $plans, array $row, array $record): bool
+    {
+        $task = $record['task']['value'] ?? null;
+        foreach ($plans as $plan) {
+            if (!is_array($plan) || ($plan['state'] ?? null) !== 'ready_to_merge' || !is_int($plan['plan_id'] ?? null) || $plan['plan_id'] <= 0) {
+                continue;
+            }
+            $owner = is_array($plan['owner'] ?? null) ? $plan['owner'] : [];
+            $id = $row['agent_session_id'] ?? null;
+            $name = $row['name'] ?? null;
+            if ((is_numeric($task) && (int)$task === $plan['plan_id'])
+                || (($owner['kind'] ?? null) === 'session' && ((is_string($id) && $id !== '' && $id === ($owner['conversation_id'] ?? null))
+                    || (is_string($name) && $name !== '' && $name === ($owner['session_name'] ?? null))))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

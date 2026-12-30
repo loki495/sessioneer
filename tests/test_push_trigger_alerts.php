@@ -84,7 +84,7 @@ for ($i = 0; $i < 40; $i++) {
     }
 }
 
-$subscriptionKeys = ['p256dh' => $b64url("\x04" . $ec['ec']['x'] . $ec['ec']['y']), 'auth' => $b64url(random_bytes(16))];
+$subscriptionKeys = ['p256dh' => $b64url("\x04" . str_pad($ec['ec']['x'], 32, "\0", STR_PAD_LEFT) . str_pad($ec['ec']['y'], 32, "\0", STR_PAD_LEFT)), 'auth' => $b64url(random_bytes(16))];
 $okEndpoint = "http://127.0.0.1:{$port}/ok";
 PushSubscriptionStore::add_push_subscription(['endpoint' => $okEndpoint, 'keys' => $subscriptionKeys]);
 

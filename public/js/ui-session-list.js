@@ -156,7 +156,8 @@
       var html = current.map(function (x) { return rowHtml(x, 0, ''); }).join('');
       if (current.length && rows.length) { html += '<p class="sess-srow-divider">Other sessions</p>'; }
       var buckets = [
-        ['needs_you', 'Needs you'], ['running', 'Running'], ['problem', 'Problems'],
+        ['running', 'Running'], ['problem', 'Problems'], ['needs_prompt', 'Blocked on a prompt'],
+        ['needs_run', 'Waiting on you to run something'], ['needs_review', 'Waiting for your review'], ['needs_decide', 'Waiting on your decision or input'],
         ['waiting', 'Waiting'], ['your_move', 'Ready for you'], ['idle', 'Idle']
       ];
       if (rows.length) {

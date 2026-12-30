@@ -38,6 +38,20 @@ assert_equal('PARK', $result['state'] ?? null, 'configured threshold parks witho
 assert_equal(null, $result['receiver'] ?? null, 'unavailable receiver is excluded');
 assert_equal(null, ($deps['quota'])('claude/not-configured'), 'missing quota remains unknown');
 
+echo "live tiers dependency\n";
+$routing = $dir . '/model-routing.md';
+file_put_contents($routing, "### Model routing by work type\n\n**advanced**: x\n1. claude `claude-opus-5-5`, high\n");
+putenv('MODEL_ROUTING_FILE=' . $routing);
+$liveTiers = FlowService::live();
+assert_true(is_callable($liveTiers['tiers'] ?? null), 'live assembles the tiers dependency');
+$read = is_callable($liveTiers['tiers'] ?? null) ? ($liveTiers['tiers'])() : [];
+assert_equal([['name' => 'advanced', 'entries' => [['agent' => 'claude', 'model' => 'claude-opus-5-5', 'effort' => 'high']]]], $read['tiers'] ?? null, 'live tiers read MODEL_ROUTING_FILE');
+assert_equal([], $read['warnings'] ?? null, 'live tiers: a readable file has no warnings');
+putenv('MODEL_ROUTING_FILE=' . $dir . '/no-such-routing.md');
+$missingTiers = is_callable($liveTiers['tiers'] ?? null) ? ($liveTiers['tiers'])() : [];
+assert_equal([[], 1], [$missingTiers['tiers'] ?? null, count($missingTiers['warnings'] ?? [])], 'live tiers: a missing file gives no tiers and one warning, no exception');
+putenv('MODEL_ROUTING_FILE');
+
 $script = $dir . '/claims';
 file_put_contents($script, "#!/bin/sh\nprintf '%s\\n' \"\$#\" \"\$1\" > " . escapeshellarg($dir . '/args') . "\nprintf '[]'\n");
 chmod($script, 0700);

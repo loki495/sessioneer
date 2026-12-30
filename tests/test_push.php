@@ -53,11 +53,25 @@ putenv('PUSH_SQLITE_FILE=' . $fixtureDir . '/push.sqlite');
 // Contract 3 (Phase 4): the needs-you pass reads the away state, which lives with the sessions data.
 $realSessionsSqliteFile = \HostAgent\Services\Config::sessions_sqlite_path();
 putenv('SESSIONS_SQLITE_FILE=' . $fixtureDir . '/sessions.sqlite');
-// PushTimerService::set_push_timer_interval() runs real `systemctl --user is-active`/
-// `restart` commands against this unit NAME - a fake one systemd has
-// never heard of is what keeps `restart` from ever firing for real
-// during a test run (is-active reliably reports "inactive" for it).
+// A fake unit name and executable isolate both daemon-reload and unit actions.
 putenv('PUSH_TIMER_UNIT_NAME=sessioneer-test-fake-push-timer-' . bin2hex(random_bytes(4)) . '.timer');
+$originalPath = getenv('PATH');
+$systemctlLog = $fixtureDir . '/systemctl.log';
+$fakeSystemctl = <<<'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "$PUSH_TEST_SYSTEMCTL_LOG"
+case "$2" in
+  daemon-reload) if [ "$PUSH_TEST_SYSTEMCTL_MODE" = reload-fail ]; then echo 'fixture reload failure' >&2; exit 1; fi ;;
+  is-active) if [ "$PUSH_TEST_SYSTEMCTL_MODE" = active ]; then echo active; else echo inactive; exit 3; fi ;;
+  restart) exit 0 ;;
+  *) exit 1 ;;
+esac
+SH;
+file_put_contents($fixtureDir . '/systemctl', $fakeSystemctl);
+chmod($fixtureDir . '/systemctl', 0700);
+putenv('PUSH_TEST_SYSTEMCTL_LOG=' . $systemctlLog);
+putenv('PUSH_TEST_SYSTEMCTL_MODE=inactive');
+putenv('PATH=' . $fixtureDir . PATH_SEPARATOR . ($originalPath === false ? '/usr/bin:/bin' : $originalPath));
 
 class FakeCodexBridgeClient extends CodexBridgeClient
 {
@@ -166,7 +180,7 @@ try {
     // needs-you rule (present for the grace, or away), not by a "new blocked prompt" transition in check_and_send_pushes(),
     // which keeps only the finish push. Rows are annotated `list` rows; `now` is injected; `notified` is a count.
     $tp = 1_900_000_000;
-    $asks = static fn (string $name, int $since, string $request = 'req-1'): array => inbox_ui_row($name, 'needs_you', ['since' => $since, 'prompt_request_id' => $request, 'blocked_reason' => 'Proceed?']);
+    $asks = static fn (string $name, int $since, string $request = 'req-1'): array => inbox_ui_row($name, 'needs_prompt', ['since' => $since, 'prompt_request_id' => $request, 'blocked_reason' => 'Proceed?']);
     $idle = static fn (string $name): array => inbox_ui_row($name, 'idle');
     $alerts = static fn (array $rows, int $now): array => push_alerts_pass($rows, $now);
 
@@ -436,7 +450,7 @@ try {
     putenv('PUSH_LEVEL_FINISHED=now');
     PushDeliveryService::check_and_send_pushes([inbox_ui_row('cc-mixed', 'running')], $t0);
     $mixedRows = [
-        inbox_ui_row('cc-mixed', 'needs_you', ['since' => $t0 + 90 - 200, 'blocked_reason' => 'A follow-up question']),
+        inbox_ui_row('cc-mixed', 'needs_prompt', ['since' => $t0 + 90 - 200, 'blocked_reason' => 'A follow-up question']),
         inbox_ui_row('cc-other', 'running'),
     ];
     $mixedFinish = PushDeliveryService::check_and_send_pushes($mixedRows, $t0 + 90);
@@ -468,7 +482,7 @@ try {
     $ecKeyResource = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
     $ecDetails = openssl_pkey_get_details($ecKeyResource);
     $b64url = fn(string $d): string => rtrim(strtr(base64_encode($d), '+/', '-_'), '=');
-    $fakeP256dh = $b64url("\x04" . $ecDetails['ec']['x'] . $ecDetails['ec']['y']);
+    $fakeP256dh = $b64url("\x04" . str_pad($ecDetails['ec']['x'], 32, "\0", STR_PAD_LEFT) . str_pad($ecDetails['ec']['y'], 32, "\0", STR_PAD_LEFT));
     $fakeAuth = $b64url(random_bytes(16));
 
     $unreachableSubscription = ['endpoint' => 'http://127.0.0.1:1/nothing-listens-here', 'keys' => ['p256dh' => $fakeP256dh, 'auth' => $fakeAuth]];
@@ -528,7 +542,7 @@ try {
 
     PushSubscriptionStore::add_push_subscription($unreachableSubscription);
     PushSessionStateStore::clear_all();
-    $withRealSubscriber = push_alerts_pass([inbox_ui_row('cc-real-send', 'needs_you', ['since' => time() - 500, 'blocked_reason' => 'Proceed?'])]);
+    $withRealSubscriber = push_alerts_pass([inbox_ui_row('cc-real-send', 'needs_prompt', ['since' => time() - 500, 'blocked_reason' => 'Proceed?'])]);
     assert_equal(1, $withRealSubscriber['notified'] ?? null, 'check_and_send_alerts: still counts the wait as notified even though the actual send to the one subscriber failed');
 
     // --- PushDeliveryService::record_push_check_result()/PushHealthService::push_delivery_check(): the failed
@@ -714,9 +728,7 @@ try {
 
     // --- PushTimerService get/set_push_timer_interval(): reads/writes the INSTALLED unit
     // file (isolated to a fixture path above, never the real one), and
-    // PushTimerService::set_push_timer_interval()'s systemctl calls target a fake unit name
-    // (also isolated above) so a test run can never touch the real
-    // production sessioneer-push-check.timer ---
+    // Calls to systemctl use the fake executable and unit name above. ---
 
     assert_equal(
         false,
@@ -748,6 +760,7 @@ try {
     $tooHigh = PushTimerService::set_push_timer_interval(9999);
     assert_equal(false, $tooHigh['ok'], 'set_push_timer_interval: rejects a value above the maximum');
 
+    file_put_contents($systemctlLog, '');
     $setResult = PushTimerService::set_push_timer_interval(30);
     assert_equal(true, $setResult['ok'], 'set_push_timer_interval: accepts a value within bounds');
     assert_equal(30, $setResult['interval_seconds'], 'set_push_timer_interval: echoes back the new interval');
@@ -758,6 +771,21 @@ try {
     assert_equal(true, str_contains($rewritten, 'Unit=sessioneer-push-check.service'), 'set_push_timer_interval: leaves the rest of the unit file untouched');
 
     assert_equal(30, PushTimerService::get_push_timer_interval()['interval_seconds'], 'get_push_timer_interval: reflects the just-written value on the next read');
+
+    $unitName = PushTimerService::push_timer_unit_name();
+    assert_equal(['--user daemon-reload', '--user is-active ' . $unitName], file($systemctlLog, FILE_IGNORE_NEW_LINES), 'inactive timer checks fake unit without restart');
+    file_put_contents($systemctlLog, '');
+    putenv('PUSH_TEST_SYSTEMCTL_MODE=reload-fail');
+    $reloadFailure = PushTimerService::set_push_timer_interval(31);
+    assert_equal(false, $reloadFailure['ok'], 'reload failure is reported');
+    assert_contains('fixture reload failure', $reloadFailure['message'], 'reload failure includes diagnostic');
+    assert_equal(['--user daemon-reload'], file($systemctlLog, FILE_IGNORE_NEW_LINES), 'failed reload stops before checking or restarting');
+    file_put_contents($systemctlLog, '');
+    putenv('PUSH_TEST_SYSTEMCTL_MODE=active');
+    $activeResult = PushTimerService::set_push_timer_interval(32);
+    assert_equal(true, $activeResult['ok'], 'active timer update succeeds');
+    assert_equal(['--user daemon-reload', '--user is-active ' . $unitName, '--user restart ' . $unitName], file($systemctlLog, FILE_IGNORE_NEW_LINES), 'active fake unit is restarted after reload');
+
 
     @unlink(PushTimerService::push_timer_unit_path());
 
@@ -789,6 +817,9 @@ try {
     putenv('VAPID_PRIVATE_KEY');
     putenv('PUSH_TIMER_UNIT_PATH');
     putenv('PUSH_TIMER_UNIT_NAME');
+    $originalPath === false ? putenv('PATH') : putenv('PATH=' . $originalPath);
+    putenv('PUSH_TEST_SYSTEMCTL_LOG');
+    putenv('PUSH_TEST_SYSTEMCTL_MODE');
     array_map('unlink', glob("{$fixtureDir}/*") ?: []);
     @rmdir($fixtureDir);
 }

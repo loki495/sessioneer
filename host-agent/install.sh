@@ -63,6 +63,11 @@ OLLAMA_BIN="$(command -v ollama || true)"
 OLLAMA_HOST="$(grep -E '^QUICK_PROMPT_ROUTER_URL=\S' "$SCRIPT_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2- || true)"
 OLLAMA_HOST="${OLLAMA_HOST#*://}"
 OLLAMA_HOST="${OLLAMA_HOST%%/*}"
+# The chat server `--agent ollama` talks to (OLLAMA_URL, default 127.0.0.1:11434).
+OLLAMA_CHAT_HOST="$(grep -E '^OLLAMA_URL=\S' "$SCRIPT_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2- || true)"
+OLLAMA_CHAT_HOST="${OLLAMA_CHAT_HOST:-127.0.0.1:11434}"
+OLLAMA_CHAT_HOST="${OLLAMA_CHAT_HOST#*://}"
+OLLAMA_CHAT_HOST="${OLLAMA_CHAT_HOST%%/*}"
 CODEX_BIN="$(grep -E '^CODEX_BIN=\S' "$SCRIPT_DIR/.env" 2>/dev/null | head -1 | cut -d= -f2- || true)"
 if [ -z "$CODEX_BIN" ]; then
     CODEX_BIN="$(command -v codex || true)"
@@ -77,6 +82,7 @@ render_unit() {
         -e "s|@CODEX_BIN@|$CODEX_BIN|g" \
         -e "s|@OLLAMA_BIN@|$OLLAMA_BIN|g" \
         -e "s|@OLLAMA_HOST@|$OLLAMA_HOST|g" \
+        -e "s|@OLLAMA_CHAT_HOST@|$OLLAMA_CHAT_HOST|g" \
         -e "s|@HOME@|$HOME|g" \
         "$SCRIPT_DIR/systemd/$1" > "$UNIT_DIR/$1"
 }
@@ -139,6 +145,39 @@ else
     echo "  systemctl --user enable --now sessioneer-flow-reap.timer"
 fi
 
+# History import: imports the ledger's conversations into history.sqlite once a minute.
+# Installed but never enabled here: turning it on is a deliberate step (docs/state.md).
+render_unit sessioneer-history-import.service
+cp "$SCRIPT_DIR/systemd/sessioneer-history-import.timer" "$UNIT_DIR/sessioneer-history-import.timer"
+systemctl --user daemon-reload
+
+echo
+echo "History import timer units installed but NOT enabled - to start importing"
+echo "transcripts into history.sqlite, run:"
+echo "  systemctl --user enable --now sessioneer-history-import.timer"
+
+# History snapshots: copies Claude transcripts nearing cleanupPeriodDays once a day.
+# Installed but never enabled here, same as the import timer (docs/state.md).
+render_unit sessioneer-history-retention.service
+cp "$SCRIPT_DIR/systemd/sessioneer-history-retention.timer" "$UNIT_DIR/sessioneer-history-retention.timer"
+echo "History retention timer installed but NOT enabled. After reviewing eligibility:"
+echo "  systemctl --user enable --now sessioneer-history-retention.timer"
+
+render_unit sessioneer-history-snapshot.service
+cp "$SCRIPT_DIR/systemd/sessioneer-history-snapshot.timer" "$UNIT_DIR/sessioneer-history-snapshot.timer"
+systemctl --user daemon-reload
+
+echo
+echo "History snapshot timer units installed but NOT enabled - to copy Claude"
+echo "transcripts before cleanupPeriodDays deletes them, run:"
+echo "  systemctl --user enable --now sessioneer-history-snapshot.timer"
+
+# History lifecycle hook unit: the Stop, SessionEnd and PreCompact hooks start one instance per
+# conversation (sessioneer-history-hook@<conversation id>.service). Installed here, never
+# started or enabled: until both this unit and the hooks are installed the hooks do nothing.
+render_unit sessioneer-history-hook@.service
+systemctl --user daemon-reload
+
 # OpenCode headless server: unlike the two timers above, this one IS
 # enabled/started here - it's a live long-running daemon with no
 # un-configured no-op state (a missing OPENCODE_BIN either fails the
@@ -184,6 +223,24 @@ case "$OLLAMA_HOST" in
     *)
         echo
         echo "QUICK_PROMPT_ROUTER_URL is not a loopback address: sessioneer-ollama.service NOT installed (run your own Ollama there)."
+        ;;
+esac
+
+# Chat sessions (`--agent ollama`) get their own loopback server so a turn
+# never evicts the router's model. Same loopback-only rule as above.
+case "$OLLAMA_CHAT_HOST" in
+    127.0.0.1:*|localhost:*|'[::1]:'*)
+        if [ -n "$OLLAMA_BIN" ] && [ "$OLLAMA_CHAT_HOST" != "$OLLAMA_HOST" ]; then
+            render_unit sessioneer-ollama-chat.service
+            systemctl --user daemon-reload
+            systemctl --user enable --now sessioneer-ollama-chat.service
+            echo
+            echo "sessioneer-ollama-chat.service installed and enabled on $OLLAMA_CHAT_HOST (pull a chat model: ollama pull qwen3:4b)."
+        fi
+        ;;
+    *)
+        echo
+        echo "OLLAMA_URL is not a loopback address: sessioneer-ollama-chat.service NOT installed (run your own Ollama there)."
         ;;
 esac
 

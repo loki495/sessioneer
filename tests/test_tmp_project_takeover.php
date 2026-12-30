@@ -73,7 +73,7 @@ $start = static function (string $cwd, array $args = []) use (&$procs, &$pipesHe
     return $pid;
 };
 
-$poolRow = ['pid' => 200, 'cwd' => '/tmp/cc-daemon-1000/abc/spare', 'resolved_agent_session_id' => 'sess-a'];
+$poolRow = ['pid' => 200, 'cwd' => sys_get_temp_dir() . '/cc-daemon-1000/abc/spare', 'resolved_agent_session_id' => 'sess-a'];
 $projectRow = ['pid' => 201, 'cwd' => $root . '/project', 'resolved_agent_session_id' => 'sess-a'];
 $independentRows = [
     ['pid' => 202, 'cwd' => $root . '/other-project', 'resolved_agent_session_id' => 'sess-b'],

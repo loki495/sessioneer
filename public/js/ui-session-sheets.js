@@ -544,6 +544,16 @@
   function action(params, fallback) {
     api.post('/action', params).then(function (res) {
       if (res.ok && (res.redirect || fallback)) { window.location.href = res.redirect || fallback; return; }
+      // The host refuses to archive an unfinished session; confirming resends with a reason kept on the ledger.
+      if (!res.ok && res.needs_archive_confirm && !params.force_archive) {
+        var reason = window.prompt(res.message + '\n\nArchive anyway? Reason (kept on the ledger):', '');
+        if (reason === null) { return; }
+        var again = {};
+        Object.keys(params).forEach(function (k) { again[k] = params[k]; });
+        again.force_archive = reason.trim() === '' ? 'Confirmed on the dashboard' : reason.trim();
+        action(again, fallback);
+        return;
+      }
       api.toast(res.message || (res.ok ? 'Done' : 'Failed'), !res.ok);
     }).catch(function () { api.toast('Network error', true); });
   }

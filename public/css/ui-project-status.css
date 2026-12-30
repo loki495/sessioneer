@@ -1,0 +1,82 @@
+/* The Project status page (/project-status). Uses the tokens and shared pieces of ui.css; every rule is scoped to
+   .ps so the page's own layout cannot leak. One column on a phone, a card grid from 760px. */
+.ps { min-height: 100dvh; }
+.ps-bar {
+  position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 6px;
+  padding: calc(8px + var(--safe-top)) 10px 8px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--accent-line);
+}
+.ps-title { flex: 1; min-width: 0; font-size: 1.1rem; }
+.ps-bar .ui-btn { min-height: 36px; padding: 0 12px; }
+.ui-embed .ps-back { display: none; }
+.ui-embed .ps-bar { padding-top: 8px; }
+.ps-main { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 78rem; margin: 0 auto; padding: 14px 14px calc(24px + var(--safe-bottom)); }
+.ps-main > * { min-width: 0; }
+.ps-updated { margin: 0; }
+
+.ps-stale, .ps-card { padding: 14px; background: var(--surface); border: 1px solid var(--accent-line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.ps-stale { display: flex; flex-direction: column; gap: 10px; }
+.ps-stale-list { gap: 10px; }
+.ps-stale-item { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.ps-stale-item:last-child { border-bottom: 0; padding-bottom: 0; }
+.ps-stale-what { font-weight: 600; }
+
+.ps-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (min-width: 760px) { .ps-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1500px) { .ps-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ps-card { display: flex; flex-direction: column; gap: 12px; }
+.ps-card.is-degraded { border-color: color-mix(in srgb, var(--blocked) 45%, var(--border)); }
+.ps-card:target { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ps-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.ps-card-title { flex: 1; min-width: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.ps-card .ui-banner { margin-bottom: 0; }
+.ps-degraded span { overflow-wrap: anywhere; }
+
+.ps-counts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 0; }
+.ps-count { padding: 6px 4px; text-align: center; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
+.ps-count dt { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-muted); overflow-wrap: anywhere; }
+.ps-count dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.ps-count.is-unknown dd, .ps-count.is-zero dd { color: var(--text-muted); }
+.ps-count-bugs:not(.is-unknown):not(.is-zero) dd { color: var(--danger); }
+.ps-count-in_progress:not(.is-unknown):not(.is-zero) dd { color: var(--working); }
+@media (max-width: 420px) { .ps-count dt { font-size: 0.6rem; letter-spacing: 0; } }
+
+.ps-label { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent); margin-right: 6px; }
+.ps-plan { display: flex; flex-direction: column; gap: 4px; }
+.ps-plan-line { display: flex; justify-content: space-between; gap: 8px; }
+.ps-bar-track { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); overflow: hidden; }
+.ps-bar-track span { display: block; height: 100%; background: var(--working); }
+.ps-next { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+.ps-next-title, .ps-handoff { overflow-wrap: anywhere; }
+.ps-section { display: flex; flex-direction: column; gap: 6px; }
+
+.ps-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 0.88rem; }
+.ps-list li { min-width: 0; overflow-wrap: anywhere; }
+.ps-task { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.ps-task-title { flex: 1 1 12rem; min-width: 0; }
+.ps-task.is-dropped { padding: 4px 6px; border-radius: var(--radius-sm); background: var(--blocked-bg); }
+.ps-none { margin: 4px 0 0; }
+
+.ps-fold { border-top: 1px solid var(--border); padding-top: 6px; }
+.ps-fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; cursor: pointer; font-weight: 650; list-style: none; }
+.ps-fold > summary::-webkit-details-marker { display: none; }
+.ps-fold > summary::after { content: "\25BE"; color: var(--text-muted); margin-left: 4px; }
+.ps-fold:not([open]) > summary::after { content: "\25B8"; }
+.ps-fold > summary > span:first-child { flex: 1; }
+.ps-fold[open] > summary { margin-bottom: 4px; }
+
+.ps-repo { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+.ps-repo:last-child { border-bottom: 0; }
+.ps-repo-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.ps-repo-name { overflow-wrap: anywhere; }
+.ps-chip-row, .ps-unmerged, .ps-worktrees { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.ps-unmerged .ui-chip, .ps-worktrees .ui-chip { white-space: normal; overflow-wrap: anywhere; }
+.ps-sha { font-size: 0.78rem; color: var(--accent); }
+.ps-path { font-size: 0.74rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.ps-commits li, .ps-completions li, .ps-sessions li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+
+.ps-days { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.ps-day { padding-left: 10px; border-left: 3px solid var(--accent-line); display: flex; flex-direction: column; gap: 4px; }
+.ps-day-head { font-size: 0.85rem; }
+.ps-timeline-body { padding-top: 4px; }

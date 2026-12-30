@@ -56,7 +56,7 @@ $NOW = 2_000_000;
 $UUID = '11111111-1111-4111-8111-111111111111';
 $src = ['agent' => 'claude', 'profile' => 'work', 'status' => 'idle'];
 $facts = [
-    'src-rot' => ['context_tokens' => 20000, 'idle_seconds' => 60, 'source' => ['profile' => 'q'] + $src],
+    'src-rot' => ['context_tokens' => 20000, 'idle_seconds' => 60, 'source' => ['profile' => 'q', 'model' => 'opus', 'effort' => 'high'] + $src],
     'src-go' => ['context_tokens' => 20000, 'idle_seconds' => 60, 'source' => $src],
     'src-warm' => ['context_tokens' => 160000, 'idle_seconds' => 60, 'source' => $src],
     'src-ctx' => ['context_tokens' => 260000, 'idle_seconds' => 60, 'source' => $src],
@@ -94,6 +94,7 @@ $make = static function (?array $plan = null, ?callable $launch = null, array $r
         'facts' => static fn (string $s, array $row): ?array => $facts[$s] ?? null,
         'quota' => static fn (string $k): ?array => $quotas[$k] ?? null,
         'receivers' => $receivers,
+        'tiers' => static fn (): array => ['tiers' => [['name' => 'advanced', 'entries' => [['agent' => 'claude', 'model' => 'claude-opus-5-5', 'effort' => 'high'], ['agent' => 'codex', 'model' => 'gpt-6.1-sol', 'effort' => 'high']]]], 'warnings' => []],
         'thresholds' => Thresholds::fromFile($dir . '/none.conf'),
         'sessions' => static fn (): array => ['src-rot'],
         'launch' => static function (array $req) use ($log, &$n, $launch): array {
@@ -132,6 +133,7 @@ assert_equal('recv-1', $r['session'] ?? null, 'happy: session is the receiver na
 assert_equal(1, count($log->launch), 'happy: exactly one launch');
 assert_equal(['claude', 'work'], [$log->launch[0]['agent'] ?? null, $log->launch[0]['profile'] ?? null], 'happy: the launch uses the decision receiver agent and profile');
 assert_true(str_contains((string) ($log->launch[0]['prompt'] ?? ''), '1766'), 'happy: the receiver prompt is the plan prompt for plan 1766');
+assert_equal(['claude-opus-5-5', 'high'], [$log->launch[0]['model'] ?? null, $log->launch[0]['effort'] ?? null], 'happy: the launch carries the same-tier model and effort');
 assert_equal(null, SessionOfferStore::get('src-rot', $NOW), 'happy: no offer is posted');
 assert_equal('recv-1', SidecarStore::read_sidecar('src-rot')['rotated_to'] ?? null, 'happy: the rotation is recorded on the source (rotate() ran)');
 $planCalls = array_values(array_filter($log->runner, static fn (array $c): bool => $c[0] === 'fake-plan-show'));

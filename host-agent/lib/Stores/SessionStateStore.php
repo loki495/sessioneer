@@ -105,6 +105,45 @@ class SessionStateStore
         return $found;
     }
 
+    private const LEDGER_FIELDS = ['goal', 'task', 'state', 'now'];
+
+    /**
+     * Copies changed goal, task, state and now values into the persistent
+     * ledger as events, and a changed state into the row's end_state. Runs
+     * after the state transaction has committed, so a ledger failure is logged
+     * (rethrown in debug) and never undoes the state write.
+     *
+     * @param array<string, mixed> $changed
+     */
+    private static function feed_ledger(string $conversationId, array $changed, int $at): void
+    {
+        $changed = array_intersect_key($changed, array_flip(self::LEDGER_FIELDS));
+        if ($changed === []) {
+            return;
+        }
+
+        try {
+            foreach (LaunchLedgerStore::find($conversationId) as $row) {
+                foreach ($changed as $field => $value) {
+                    $text = is_scalar($value) ? (string)$value : '';
+                    if ($text === '') {
+                        continue;
+                    }
+                    LaunchLedgerStore::record_event((string)$row['agent'], $conversationId, $field, $text, $at);
+                    $endState = $field === 'state' ? LaunchLedgerStore::end_state_for($text) : null;
+                    if ($endState !== null) {
+                        LaunchLedgerStore::set_end_state((string)$row['agent'], $conversationId, $endState);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Sessioneer could not record state in the launch ledger: ' . $e->getMessage());
+            if (Config::debug()) {
+                throw $e;
+            }
+        }
+    }
+
     /**
      * A null value removes the field; an unchanged value keeps its old `at`.
      *
@@ -129,15 +168,22 @@ class SessionStateStore
                  WHERE session_state.value_json <> excluded.value_json'
             );
 
+            $stamp = $at ?? time();
+            $changed = [];
+
             foreach ($fields as $field => $value) {
                 if ($value === null) {
                     $delete->execute([$conversationId, $field]);
                 } else {
-                    $upsert->execute([$conversationId, $field, json_encode($value, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $at ?? time()]);
+                    $upsert->execute([$conversationId, $field, json_encode($value, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $stamp]);
+                    if ($upsert->rowCount() > 0) {
+                        $changed[(string)$field] = $value;
+                    }
                 }
             }
             $db->exec('COMMIT');
             $started = false;
+            self::feed_ledger($conversationId, $changed, $stamp);
         } catch (\Throwable $e) {
             if ($started) {
                 try {
@@ -174,18 +220,26 @@ class SessionStateStore
             $stored = $stmt->fetchColumn();
             $value = $fn($stored === false ? null : json_decode((string)$stored, true));
 
+            $stamp = $at ?? time();
+            $changed = [];
+
             if ($value === null) {
                 $db->prepare('DELETE FROM session_state WHERE conversation_id = ? AND field = ?')->execute([$conversationId, $field]);
             } else {
-                $db->prepare(
+                $upsert = $db->prepare(
                     'INSERT INTO session_state (conversation_id, field, value_json, at) VALUES (?, ?, ?, ?)
                      ON CONFLICT (conversation_id, field) DO UPDATE SET value_json = excluded.value_json, at = excluded.at
                      WHERE session_state.value_json <> excluded.value_json'
-                )->execute([$conversationId, $field, json_encode($value, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $at ?? time()]);
+                );
+                $upsert->execute([$conversationId, $field, json_encode($value, JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), $stamp]);
+                if ($upsert->rowCount() > 0) {
+                    $changed[$field] = $value;
+                }
             }
 
             $db->exec('COMMIT');
             $started = false;
+            self::feed_ledger($conversationId, $changed, $stamp);
 
             return $value;
         } catch (\Throwable $e) {

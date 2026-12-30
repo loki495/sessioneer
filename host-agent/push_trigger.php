@@ -12,7 +12,8 @@ declare(strict_types=1);
  * in PushAlertService), and account-wide quota checked for a bucket crossing near/over a
  * threshold or its window resetting (PushDeliveryService::
  * check_and_send_quota_pushes()). See those methods for the actual logic;
- * this script is just the timer's entry point.
+ * this script is just the timer's entry point. Before them, independent of push, the end-state webhook pass
+ * (WebhookService::tick()) posts a signed event for each session that newly needs Andres, errors or finishes.
  *
  * The quota
  * pass used to feed check_and_send_quota_pushes() only
@@ -48,9 +49,12 @@ require __DIR__ . '/lib/Sessions.php';
 
 use HostAgent\Services\Config;
 use HostAgent\Services\InboxService;
+use HostAgent\Lifecycle\ArchiveLifecycle;
 use HostAgent\Services\ParentNotifyService;
 use HostAgent\Services\PushDeliveryService;
 use HostAgent\Services\QuotaService;
+use HostAgent\Services\WebhookService;
+use HostAgent\SessionFlow\CutoffWake;
 
 $sessions = null;
 $annotated = false;
@@ -94,6 +98,50 @@ if (!$listingOk) {
         ParentNotifyService::tick($sessions, ParentNotifyService::live());
     } catch (\Throwable $e) {
         error_log('sessioneer-push-check: parent notice pass crashed - ' . $e->getMessage());
+    }
+}
+
+// Independent of push: a cutoff wake is queued for the session, not sent to a phone. A failed listing skips it for the
+// same reason as the parent notices.
+if (!$listingOk) {
+    error_log('sessioneer-push-check: cutoff wake pass skipped - the tmux listing failed');
+} elseif (CutoffWake::enabled()) {
+    try {
+        $sessions ??= sessioneer_sessions_for_push();
+
+        CutoffWake::tick($sessions, CutoffWake::live());
+    } catch (\Throwable $e) {
+        $crashed('cutoff wake', $e);
+    }
+}
+
+// Independent of push: archives the sessions that finished (`sessioneer --finish`) once idle, and marks an open plan
+// stalled when an archived session leaves it with no next owner. It reads sidecars and Dibs, not the listing.
+if (ArchiveLifecycle::enabled()) {
+    try {
+        ArchiveLifecycle::tick();
+    } catch (\Throwable $e) {
+        $crashed('archive lifecycle', $e);
+    }
+}
+
+$webhook = WebhookService::config();
+
+if ($webhook['ok']) {
+    try {
+        WebhookService::tick($sessions ?? [], $annotated && !$degraded && $listingOk);
+    } catch (\Throwable $e) {
+        $crashed('webhook', $e);
+    }
+} else {
+    try {
+        WebhookService::reset_if_seeded();
+    } catch (\Throwable $e) {
+        $crashed('webhook', $e);
+    }
+
+    if ($webhook['reason'] !== 'unconfigured') {
+        error_log('sessioneer-push-check: webhook disabled - ' . $webhook['reason']);
     }
 }
 

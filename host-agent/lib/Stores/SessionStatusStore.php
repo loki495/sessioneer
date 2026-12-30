@@ -148,6 +148,7 @@ class SessionStatusStore
         // OR IGNORE is enough, it only ever adds an all-NULL row when one
         // doesn't already exist yet.
         $db = self::db();
+        $turnStarts = ($fields['status'] ?? null) === 'working' && self::is_turn_start(self::stored_status($db, $sessionName));
         $db->prepare('INSERT OR IGNORE INTO session_status (session_name) VALUES (?)')->execute([$sessionName]);
 
         $sets = [];
@@ -183,7 +184,42 @@ class SessionStatusStore
             // Check in the write itself: an SSE event can arrive after a poll's read.
             $sql .= " AND COALESCE(json_extract(blocked_json, '$.source'), '') <> 'opencode_sse'";
         }
-        $db->prepare($sql)->execute($params);
+        $stmt = $db->prepare($sql);
+        $stmt->execute($params);
+        if ($turnStarts && $stmt->rowCount() > 0) {
+            self::withdraw_finish($sessionName);
+        }
+    }
+
+    private static function stored_status(\PDO $db, string $sessionName): ?string
+    {
+        $stmt = $db->prepare('SELECT status FROM session_status WHERE session_name = ?');
+        $stmt->execute([$sessionName]);
+        $status = $stmt->fetchColumn();
+
+        return is_string($status) ? $status : null;
+    }
+
+    /**
+     * Working after idle (or after no status at all) is a new turn. Blocked to working is the same turn resuming after
+     * an answered prompt, and working to working is a tool call inside it: a finish made earlier in that turn holds.
+     */
+    private static function is_turn_start(?string $stored): bool
+    {
+        return $stored === null || $stored === 'idle';
+    }
+
+    /** A new turn is new work: a `sessioneer --finish` request or keep made before it no longer holds. */
+    private static function withdraw_finish(string $sessionName): void
+    {
+        try {
+            SidecarStore::withdraw_finish($sessionName);
+        } catch (\Throwable $e) {
+            error_log('Sessioneer could not withdraw a finish request: ' . $e->getMessage());
+            if (Config::debug()) {
+                throw $e;
+            }
+        }
     }
 
     public static function resolve_opencode_question(string $sessionName, string $requestId): bool
@@ -205,7 +241,9 @@ class SessionStatusStore
 
     public static function write_status(string $sessionName, array $data): void
     {
-        $stmt = self::db()->prepare(
+        $db = self::db();
+        $turnStarts = ($data['status'] ?? null) === 'working' && self::is_turn_start(self::stored_status($db, $sessionName));
+        $stmt = $db->prepare(
             'INSERT INTO session_status (session_name, status, blocked_json, mode, last_message, updated_at)
              VALUES (:session_name, :status, :blocked_json, :mode, :last_message, :updated_at)
              ON CONFLICT(session_name) DO UPDATE SET
@@ -224,6 +262,9 @@ class SessionStatusStore
             ':last_message' => $data['last_message'] ?? null,
             ':updated_at' => $data['updated_at'] ?? time(),
         ]);
+        if ($turnStarts) {
+            self::withdraw_finish($sessionName);
+        }
     }
 
     public static function delete_status(string $sessionName): void
