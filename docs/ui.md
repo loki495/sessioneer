@@ -280,7 +280,7 @@ priority (the section order above), then sort as in the Inbox. The lane header s
 project is the text after `project ` in the session's first tag that starts with it (the tag `project breach check`
 gives `breach check`), otherwise the last segment of the working directory, otherwise `other`.
 A folder inside a git repository, or one of its worktrees, counts as the main checkout's folder name. `-`, `_` and
-spaces are one and the same when projects are grouped.
+spaces in a repository's name are one and the same when its sessions are grouped with a tag.
 
 The session page header shows the same project pill, in the card's colour; an archived session's pill comes from its
 folder. To change it, open the details sheet and use **Change** on the **Project** row, which sets the `project <name>`
