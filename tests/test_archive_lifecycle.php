@@ -288,6 +288,18 @@ al_group('C3 dibs_unreadable', static function (): void {
     assert_equal(null, al_flag('cc-fin'), 'slow read: not flagged');
 });
 
+al_group('C3 a comment Dibs has not synced yet has no date and counts as written now', static function (): void {
+    $unsynced = ['author' => null, 'createdAt' => null] + al_comment(1, "Handoff:\nNEXT: Andres | start 903", 0);
+    world(['task_state' => 'OPEN', 'task_comments' => [$unsynced]]);
+    succeeded(fin(['from' => 'cc-fin', 'keep' => false]), 'an unsynced Handoff on the open task');
+    world(['docs' => [900 => al_doc(900, 'OPEN', null, [902 => 'CLOSED', 903 => 'OPEN'], [$unsynced], 'Plan 900')]]);
+    $reply = fin(['from' => 'cc-fin', 'keep' => false]);
+    succeeded($reply, 'an unsynced Handoff on the plan');
+    assert_equal(false, $reply['stalled'] ?? null, 'its NEXT line owns the plan');
+    world(['task_state' => 'OPEN', 'task_comments' => [['createdAt' => 'not a date'] + $unsynced]]);
+    refused(fin(['from' => 'cc-fin', 'keep' => false]), 'dibs_unreadable', 'a malformed date is still unreadable');
+});
+
 al_group('C3 step_open', static function (): void {
     $now = time();
     $first = $now - 3600;

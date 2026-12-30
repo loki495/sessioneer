@@ -109,6 +109,10 @@ final class LooseEndsDibsReader
         $items = $doc['comments']['items'] ?? [];
         foreach (is_array($items) ? $items : [] as $comment) {
             $at = is_array($comment) && is_string($comment['createdAt'] ?? null) ? strtotime($comment['createdAt']) : false;
+            // Dibs gives a comment its date once it reaches GitHub; until then it was only now written.
+            if (is_array($comment) && array_key_exists('createdAt', $comment) && $comment['createdAt'] === null) {
+                $at = time();
+            }
             if (!is_array($comment) || !is_int($comment['id'] ?? null) || !is_string($comment['body'] ?? null) || $at === false) {
                 return null;
             }
