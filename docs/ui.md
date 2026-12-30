@@ -417,7 +417,7 @@ drawn.
    servers and no API key. The result is plain text of at most five lines. It is cached per conversation, transcript
    length and prompt version, so a repeat tap on an unchanged transcript costs nothing. A failure shows the host's
    reason (disabled, busy, unavailable, timeout, failed) and caches nothing. `INBOX_SUMMARY_ENABLED=0` hides the button.
-3. **Ask the session**, only for a session that needs you with no pending prompt, in a writable headless session. It sends one message
+3. **Ask the session**, only for a session waiting on a `Waiting on Andres ...` status line with no pending prompt, in a writable headless session. It sends one message
    asking the session to explain its question in at most five lines and take no other action; the session spends a
    turn of its own model. The host re-checks on a fresh listing that the session is idle with no pending prompt, and
    sends nothing otherwise. It is not offered for a pending prompt, because typed text could select an option in a

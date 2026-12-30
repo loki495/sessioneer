@@ -196,6 +196,11 @@ inbox_group('plan: a status-line wait', static function (): void {
     assert_equal(['s3'], pa_names(pa_plan([inbox_ui_row('s3', 'needs_decide', ['since' => PA_NOW - 60])], true)), 'and pushes at once while away');
 });
 
+inbox_group('plan: a card waiting only on a plan review says so, not its unrelated status line', static function (): void {
+    $row = inbox_ui_row('pr', 'needs_review', ['since' => PA_NOW - 300, 'record' => ['state' => ['value' => 'Safe to archive this session.', 'at' => PA_NOW - 300]]]);
+    assert_equal('Its plan is ready for your review', pa_one(pa_plan([$row]), 'pr')['body'] ?? null, 'the body names the plan review');
+});
+
 inbox_group('plan: every needs bucket is a needs-you alert, its text names the kind, its key carries the bucket', static function (): void {
     $kinds = ['needs_prompt' => 'permission|input', 'needs_run' => 'run', 'needs_review' => 'review', 'needs_decide' => 'decide'];
     $keys = [];

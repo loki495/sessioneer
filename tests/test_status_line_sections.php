@@ -122,6 +122,7 @@ inbox_group('inventory: This session, Plan and Now lines above the phrase', stat
 
     $none = ['session' => null, 'plans' => [], 'now' => null];
     assert_equal($none, StatusLine::inventory(sl_reply(SL_PHRASES[0])), 'no lines: nothing');
+    assert_equal($want, StatusLine::inventory("Done.\n" . $lines . SL_PHRASES[0] . "\nThanks."), 'a phrase followed by a last word still has its lines');
     assert_equal($none, StatusLine::inventory(''), 'empty text: nothing');
     assert_equal($none, StatusLine::inventory("This session: nothing left\nPlan 4: closed\nThat was the format.\n" . SL_PHRASES[0]), 'lines not directly above the phrase are prose');
     assert_equal($none, StatusLine::inventory("## Result\nThis session: x\nPlan 4: closed\n\n## Status\n" . SL_PHRASES[0]), 'nor are the same words in another section');
@@ -131,7 +132,7 @@ inbox_group('inventory: This session, Plan and Now lines above the phrase', stat
 });
 
 inbox_group('inventory: a leftover needs an owner', static function (): void {
-    foreach (['nothing left', 'docs (owner: 3141)', 'docs (owner: 3141); push (owner: Andres)'] as $ok) {
+    foreach (['nothing left', 'nothing left.', 'docs (owner: Andres).', 'docs (owner: Andres (push))', 'docs (owner: 3141)', 'docs (owner: 3141); push (owner: Andres)'] as $ok) {
         assert_equal(true, StatusLine::leftovers_owned($ok), "owned: {$ok}");
     }
 
