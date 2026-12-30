@@ -10,13 +10,13 @@ use HostAgent\Services\ProcessRunner;
 use HostAgent\Stores\SidecarStore;
 
 /**
- * `sessioneer --resume-packet ID [--launch]`: the one prompt that picks up a dropped Dibs step. It joins the
- * step's contract and latest checkpoint (read through SESSIONEER_STEP_CMD) with live git facts and, as a
+ * `sessioneer --resume-packet ID [--launch]`: the one prompt that picks up a dropped Dibs task. It joins the
+ * step's contract (the task body for a task that is not a plan step) and latest checkpoint (read through SESSIONEER_STEP_CMD) with live git facts and, as a
  * best effort, the session that left it. Read-only unless the request says `launch` === true, which starts
  * a headless Claude session bound to the step with the packet as its first prompt.
  *
- * It fails closed: an unset or failing step command, output of the wrong shape, a step that is not open or
- * a bad step id returns ok:false with no packet.
+ * It fails closed: an unset or failing step command, output of the wrong shape, a task that is not open or
+ * a bad id returns ok:false with no packet.
  */
 class ResumePacketService
 {
@@ -81,7 +81,7 @@ class ResumePacketService
     }
 
     /**
-     * @return array{title: string, doneWhen: string, evidence: string, filesLikely: list<string>, comments: list<array<string, mixed>>}|string the open step, or why it cannot be read
+     * @return array{title: string, contract: string, comments: list<array<string, mixed>>}|string the open task, or why it cannot be read
      */
     private static function read_step(string $stepId, ?int $readTimeoutSeconds = null): array|string
     {
@@ -94,7 +94,9 @@ class ResumePacketService
         $doc = self::read_document((int)$stepId, $readTimeoutSeconds);
         $failed = 'The step command (SESSIONEER_STEP_CMD) failed or printed output that is not the step document';
 
-        if ($doc === null || !is_array($doc['step'] ?? null) || !is_string($doc['title'] ?? null)) {
+        $plain = $doc !== null && !array_key_exists('step', $doc) && is_string($doc['body'] ?? null);
+
+        if ($doc === null || (!$plain && !is_array($doc['step'] ?? null)) || !is_string($doc['title'] ?? null)) {
             return $failed;
         }
 
@@ -102,17 +104,31 @@ class ResumePacketService
             return "Dibs task {$stepId} is not open, so there is nothing to resume";
         }
 
-        $step = $doc['step'];
-        $files = is_array($step['filesLikely'] ?? null) ? array_filter($step['filesLikely'], 'is_string') : [];
         $items = is_array($doc['comments']['items'] ?? null) ? $doc['comments']['items'] : [];
 
         return [
             'title' => self::oneline($doc['title']),
-            'doneWhen' => self::clean((string)($step['doneWhen'] ?? '')),
-            'evidence' => self::clean((string)($step['evidence'] ?? '')),
-            'filesLikely' => array_map([self::class, 'oneline'], array_values($files)),
+            'contract' => $plain ? self::body_contract($doc) : self::step_contract($doc['step']),
             'comments' => array_values(array_filter($items, 'is_array')),
         ];
+    }
+
+    /** @param array<string, mixed> $step */
+    private static function step_contract(array $step): string
+    {
+        $files = is_array($step['filesLikely'] ?? null) ? array_filter($step['filesLikely'], 'is_string') : [];
+
+        return "Step contract:\nDone when: " . self::clean((string)($step['doneWhen'] ?? ''))
+            . "\nEvidence: " . self::clean((string)($step['evidence'] ?? ''))
+            . "\nFiles likely: " . implode(', ', array_map([self::class, 'oneline'], $files));
+    }
+
+    /** @param array<string, mixed> $doc */
+    private static function body_contract(array $doc): string
+    {
+        $body = self::clean($doc['body']);
+
+        return "Task body:\n" . ($doc['bodyTruncated'] ?? false ? $body . self::CUT_MARKER : $body);
     }
 
     /** Drops control characters (C0, DEL, C1) other than newline and tab, and invalid UTF-8. */
@@ -175,12 +191,12 @@ class ResumePacketService
     }
 
     /**
-     * @param array{title: string, doneWhen: string, evidence: string, filesLikely: list<string>, comments: list<array<string, mixed>>} $step
+     * @param array{title: string, contract: string, comments: list<array<string, mixed>>} $step
      */
     private static function build(string $stepId, array $step, ?string $state, ?string $workdir): string
     {
         $opening = "Continue from the handoff in Dibs task {$stepId}. " . self::cut($step['title'], self::MAX_TITLE_BYTES);
-        $contract = trim(self::cut("Step contract:\nDone when: {$step['doneWhen']}\nEvidence: {$step['evidence']}\nFiles likely: " . implode(', ', $step['filesLikely']), self::MAX_CONTRACT_BYTES));
+        $contract = trim(self::cut($step['contract'], self::MAX_CONTRACT_BYTES));
         $tail = implode("\n\n", array_filter([self::git_line($workdir), self::previous_session($stepId)])) . "\n\n"
             . "Instructions: verify your model and effort suit this step, then claim it with --task {$stepId} and re-verify the state above before you continue.";
 
