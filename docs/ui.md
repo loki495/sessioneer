@@ -316,7 +316,7 @@ worker refreshes, so a page load never waits on the Dibs command. The group is h
 is unset, when the list is empty, and whenever the list could not be read (cold cache, command failure, wrong output
 shape, failing claims check): it fails closed and never shows a stale or partial list.
 
-**Resume in new worker** starts a headless Claude session on that step, with the same resume packet as
+**Resume in new worker** starts a headless Claude session on that task, with the same resume packet as
 `sessioneer --resume-packet ID --launch` ([cli.md](cli.md#resume-packet)). Only a tap starts a worker; nothing runs
 automatically. The browser sends only the task id; the host reads the work directory from a fresh list, never from
 the request. The button is disabled when no work directory is known. The host refuses, with the reason as a toast,

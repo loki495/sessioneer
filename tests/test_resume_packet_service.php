@@ -325,7 +325,7 @@ foreach (['' => 'empty output', 'not json at all' => 'non-JSON', '"text"' => 'a 
 foreach ([
     'another id' => step_doc(['id' => 9999]),
     'no id' => array_diff_key(step_doc(), ['id' => 1]),
-    'no step object' => array_diff_key(step_doc(), ['step' => 1]),
+    'no step object and no body' => array_diff_key(step_doc(), ['step' => 1]),
     'a null step' => step_doc(['step' => null]),
     'a string step' => step_doc(['step' => 'x']),
     'a closed task' => step_doc(['state' => 'CLOSED']),
@@ -337,6 +337,15 @@ foreach ([
 }
 set_step(step_doc());
 assert_equal(true, call_packet()['ok'] ?? null, 'sanity: the good document works again');
+
+echo "A task that is not a plan step\n";
+$plain = array_diff_key(step_doc(['body' => "PLAIN-BODY-TEXT fix the thing\x07"]), ['step' => 1]);
+set_step($plain);
+$packet = packet_of(call_packet());
+assert_true(str_contains($packet, "Task body:\nPLAIN-BODY-TEXT fix the thing\n\n"), 'the cleaned body stands in for the step contract');
+assert_true(!str_contains($packet, 'Step contract:'), 'with no empty contract');
+set_step(['bodyTruncated' => true] + $plain);
+assert_true(str_contains(packet_of(call_packet()), '[cut: too long]'), 'a body Dibs truncated is marked as cut');
 
 echo "Fail closed: a bad step id never reaches the command\n";
 @unlink((string)getenv('STEP_STUB_LOG'));
