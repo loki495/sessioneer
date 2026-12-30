@@ -23,7 +23,7 @@ final class StatusLine
     public const READY_EXACT = ['All planned work is done.', 'Safe to archive this session.'];
     /** The lines "## Status" may hold above its phrase. */
     private const INVENTORY = '/^(?:Now:|This session:|Plan \d+:)/';
-    private const OWNED = '/\S.*\(owner: [^)\s].*\)\.?$/';
+    private const OWNED = '/\S.*\(owner: [^()\s](?:[^()]|\([^()]*\))*\)\.?$/';
     /** Line starts. */
     public const READY_PREFIXES = ['Continue in this session:', 'Continue in a different session:'];
 
