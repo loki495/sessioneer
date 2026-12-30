@@ -10,7 +10,8 @@ declare(strict_types=1);
  *
  * State keys: attention, count, project_status, loose_ends (the whole reply of that action; a missing key answers
  * {"ok": false, "message": "No scenario"}, except loose_ends, which answers an empty good reply), continue_replies (the Nth
- * attention_continue gets entry N, the last one repeats), delay_ms.attention_continue (sleep before answering), log.
+ * attention_continue gets entry N, the last one repeats), delay_ms.attention_continue (sleep before answering), prefill_reply
+ * (the attention_prefill reply; default a continue prefill bound to step 101), log.
  */
 
 $input = (string)stream_get_contents(STDIN);
@@ -19,7 +20,7 @@ $action = is_array($request) ? (string)($request['action'] ?? '') : '';
 $statePath = (string)getenv('ATTN_UI_STATE');
 $state = is_file($statePath) ? (json_decode((string)file_get_contents($statePath), true) ?: []) : [];
 
-if (in_array($action, ['attention', 'attention_count', 'attention_continue', 'project_status', 'loose_ends'], true)) {
+if (in_array($action, ['attention', 'attention_count', 'attention_continue', 'attention_prefill', 'project_status', 'loose_ends'], true)) {
     if (is_string($state['log'] ?? null)) {
         file_put_contents($state['log'], json_encode(['t' => microtime(true), 'request' => $request]) . "\n", FILE_APPEND | LOCK_EX);
     }
@@ -44,6 +45,11 @@ if (in_array($action, ['attention', 'attention_count', 'attention_continue', 'pr
             ? array_values($state['continue_replies'])
             : [['ok' => true, 'name' => 'claude-headless-9990', 'step_id' => 101]];
         echo json_encode($replies[min($n, count($replies) - 1)]);
+        exit(0);
+    }
+
+    if ($action === 'attention_prefill') {
+        echo json_encode($state['prefill_reply'] ?? ['ok' => true, 'mode' => 'continue', 'prompt' => 'PREFILL PROMPT', 'task_id' => 101, 'workdir' => null, 'note' => null]);
         exit(0);
     }
 

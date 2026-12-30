@@ -25,7 +25,8 @@ declare(strict_types=1);
  *   dispatch_action: attention -> status(), attention_count -> count(), attention_continue -> AttentionContinueService::continue().
  *
  * Groups: stall store; plan line shape; state rules a-h, one by one and in precedence order; owner, can_continue, reason;
- * sorting, count and dedupe; loose-end attachment; failed sources; cache (status, count, refresh, forget); host actions.
+ * launch hints (task 3169); sorting, count and dedupe; loose-end attachment; failed sources; cache (status, count, refresh,
+ * forget); host actions, including attention_prefill's request checks.
  */
 
 require __DIR__ . '/lib/session_state.php';
@@ -251,7 +252,7 @@ group('build: reply and plan line shape', static function (): void {
     $line = line($reply, 100);
     $lineKeys = array_keys($line);
     sort($lineKeys);
-    assert_equal(['can_continue', 'handoff', 'loose_ends', 'needs_action', 'next_line', 'next_step', 'owner', 'plan_id', 'progress', 'project', 'reason', 'stall_mark', 'state', 'title'], $lineKeys, 'a plan line has exactly the contract keys');
+    assert_equal(['can_continue', 'handoff', 'launch', 'loose_ends', 'needs_action', 'next_line', 'next_step', 'owner', 'plan_id', 'progress', 'project', 'reason', 'stall_mark', 'state', 'title'], $lineKeys, 'a plan line has exactly the contract keys');
     assert_equal('Plan 100', $line['title'] ?? null, 'title');
     assert_equal(['key' => 'alpha', 'label' => 'Alpha'], $line['project'] ?? null, 'project is {key,label}');
     assert_equal(['total' => 3, 'open' => 2, 'closed' => 1], $line['progress'] ?? null, 'progress');
@@ -386,6 +387,42 @@ group('rule g: the newest bound ledger row ended waiting on Andres', static func
     assert_equal('stalled', state_of(['ledger' => [$arch('old', 'waiting on andres', 102, NOW - 500), $arch('new', 'done', 103, NOW - 50)]]), 'only the newest bound row counts: a newer row that ended done leaves the plan stalled');
     assert_equal('waiting_on_andres', state_of(['ledger' => [$arch('old', 'done', 102, NOW - 500), $arch('new', 'waiting on andres', 103, NOW - 50)]]), 'and a newer waiting row wins over an older done one');
     assert_equal('stalled', state_of(['ledger' => [$arch('c1', 'waiting on andres', 999, NOW - 50)]]), 'a row bound to another task does not count');
+});
+
+group('launch hints: the newest bound ledger row, else the project repo', static function (): void {
+    fresh();
+    $tmp = sys_get_temp_dir() . '/sessioneer-attn-hints-' . getmypid();
+    foreach (['repo', 'second', 'new', 'old', 'other'] as $d) {
+        @mkdir("{$tmp}/{$d}", 0700, true);
+    }
+    $none = ['workdir' => null, 'agent' => null, 'profile' => null, 'model' => null];
+    assert_equal($none, line(build(), 100)['launch'] ?? 'missing', 'no ledger row and no repos: every hint is null');
+
+    $repoCard = card('alpha', [pe(100)]) + ['repos' => [['ok' => false, 'path' => ''], ['path' => "{$tmp}/gone"], ['ok' => true, 'path' => "{$tmp}/repo"], ['path' => "{$tmp}/second"]]];
+    assert_equal(['workdir' => "{$tmp}/repo"] + $none, line(build(['projects' => page([$repoCard])]), 100)['launch'] ?? null,
+        'no bound row: the first repo whose folder exists');
+
+    $rows = [
+        lrow('other', ['task_id' => 999, 'last_seen_at' => NOW - 1, 'workdir' => "{$tmp}/other", 'profile' => 'x']),
+        lrow('new', ['task_id' => 102, 'last_seen_at' => NOW - 5, 'workdir' => "{$tmp}/new", 'profile' => 'work', 'model' => 'opus', 'archived_at' => NOW - 2]),
+        lrow('old', ['task_id' => 101, 'last_seen_at' => NOW - 500, 'workdir' => "{$tmp}/old", 'profile' => 'personal']),
+    ];
+    assert_equal(['workdir' => "{$tmp}/new", 'agent' => 'claude', 'profile' => 'work', 'model' => 'opus'],
+        line(build(['projects' => page([$repoCard]), 'ledger' => $rows]), 100)['launch'] ?? null,
+        'the newest row bound to the plan or a step wins over older rows, repos and rows on other tasks; archived rows count');
+
+    $gone = [lrow('g', ['task_id' => 100, 'workdir' => "{$tmp}/removed-worktree", 'profile' => 'work'])];
+    assert_equal(['workdir' => "{$tmp}/repo", 'agent' => 'claude', 'profile' => 'work', 'model' => null],
+        line(build(['projects' => page([$repoCard]), 'ledger' => $gone]), 100)['launch'] ?? null,
+        'a bound row whose folder is gone keeps its account but takes the repo folder');
+
+    $blank = [lrow('b', ['task_id' => 100, 'agent' => 'codex', 'workdir' => '  ', 'profile' => ''])];
+    assert_equal(['workdir' => null, 'agent' => 'codex', 'profile' => null, 'model' => null], line(build(['ledger' => $blank]), 100)['launch'] ?? null,
+        'blank values are null');
+    foreach (['repo', 'second', 'new', 'old', 'other'] as $d) {
+        @rmdir("{$tmp}/{$d}");
+    }
+    @rmdir($tmp);
 });
 
 group('rule h: stalled, its reason and can_continue', static function (): void {
@@ -669,6 +706,13 @@ group('host actions: attention, attention_count, attention_continue', static fun
     assert_equal([false, 'plan_id must be a Dibs id, digits only'], [$bad['ok'] ?? null, $bad['message'] ?? null], 'attention_continue is routed to the continue service (its first refusal)');
     $off = dispatch_action(['action' => 'attention_continue', 'plan_id' => '123']);
     assert_equal([false, 'Continue is off: SESSIONEER_STEP_CMD is not set'], [$off['ok'] ?? null, $off['message'] ?? null], 'and with no step command it is off');
+});
+
+group('host action attention_prefill: request checks before any read', static function (): void {
+    $bad = dispatch_action(['action' => 'attention_prefill', 'plan_id' => 'x', 'mode' => 'continue']);
+    assert_equal([false, 'plan_id must be a Dibs id, digits only'], [$bad['ok'] ?? null, $bad['message'] ?? null], 'a bad id is refused');
+    $mode = dispatch_action(['action' => 'attention_prefill', 'plan_id' => '123', 'mode' => 'launch']);
+    assert_equal([false, 'mode must be continue or manager'], [$mode['ok'] ?? null, $mode['message'] ?? null], 'an unknown mode is refused');
 });
 
 test_exit();

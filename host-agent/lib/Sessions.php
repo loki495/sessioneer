@@ -931,6 +931,9 @@ function sessioneer_dispatch_action(array $request): array
         case 'attention_continue':
             return \HostAgent\Attention\AttentionContinueService::continue($request);
 
+        case 'attention_prefill':
+            return \HostAgent\Attention\AttentionPrefillService::prefill($request);
+
         case 'history_search':
             return \HostAgent\History\HistorySearchService::search($request);
 

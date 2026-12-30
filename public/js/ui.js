@@ -1189,6 +1189,8 @@
   // Values a session page's "Take over in new session" link prefilled (see readNewPrefill); each is applied
   // once its option list has loaded, then dropped.
   var pendingPrefill = null;
+  // A Dibs task the Attention page prefilled must not bind a later, unrelated launch from the same page.
+  var taskPrefilled = false;
 
   function applyPrefillSelect(select, value) {
     if (!value) { return; }
@@ -1200,6 +1202,12 @@
 
   function openNewDialog(prefill) {
     var wasReview = reviewLaunch;
+    var taskEl = /** @type {HTMLInputElement} */ (document.getElementById('ui-new-task'));
+    if (taskPrefilled && !(prefill && prefill.task)) {
+      taskEl.value = '';
+      if (!(prefill && prefill.prompt)) { /** @type {HTMLTextAreaElement} */ (document.getElementById('ui-new-prompt')).value = ''; }
+    }
+    taskPrefilled = !!(prefill && prefill.task);
     reviewLaunch = !!(prefill && prefill.review);
     if (wasReview && !prefill) { document.getElementById('ui-new-prompt').value = ''; }
     pendingPrefill = prefill || null;
@@ -1210,6 +1218,7 @@
     if (first) { browse(prefill && prefill.workdir ? prefill.workdir : ''); loadProfiles(); }
     onAgentChange();
     if (prefill && prefill.prompt) { document.getElementById('ui-new-prompt').value = prefill.prompt; }
+    if (prefill && prefill.task) { taskEl.value = prefill.task; }
     if (prefill && prefill.workdir && !first) { browse(prefill.workdir); }
     showReviewResult();
     if (reviewLaunch) { checkReviewStatus(); }
@@ -1232,7 +1241,8 @@
     var q;
     try { q = JSON.parse(raw); } catch (e2) { return null; }
     if (!q || typeof q !== 'object') { return null; }
-    return { agent: String(q.agent || ''), profile: String(q.profile || ''), model: String(q.model || ''), workdir: String(q.workdir || ''), prompt: String(q.prompt || '') };
+    var task = /^[1-9][0-9]{0,9}$/.test(String(q.task || '')) ? String(q.task) : '';
+    return { agent: String(q.agent || ''), profile: String(q.profile || ''), model: String(q.model || ''), workdir: String(q.workdir || ''), prompt: String(q.prompt || ''), task: task };
   }
   agentSel.addEventListener('change', onAgentChange);
 

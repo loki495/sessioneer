@@ -137,7 +137,8 @@ final class AttentionService
                     'reason' => $why ?? $reason, 'next_step' => $next === null ? null : ['id' => $next['id'], 'title' => $next['title']],
                     'owner' => $owner, 'progress' => !$p['read'] ? null : ['total' => $p['total'], 'open' => $p['open'], 'closed' => $p['closed']],
                     'next_line' => $p['next_line'] ?? null, 'handoff' => $next['handoff'] ?? null, 'stall_mark' => $mark,
-                    'loose_ends' => $attached, 'can_continue' => $state === 'stalled' && $next !== null];
+                    'loose_ends' => $attached, 'can_continue' => $state === 'stalled' && $next !== null,
+                    'launch' => self::launch_hint($rows, $events, $ids, $card['repos'] ?? null)];
             }
         }
         $unattached = array_values(array_filter($looseOk ? ($data['loose_ends']['items'] ?? []) : [], static function (array $i) use ($scope): bool {
@@ -212,6 +213,39 @@ final class AttentionService
                 $events[$row['agent'] . "\0" . $row['conversation_id']]['state'] ?? 'Waiting on Andres'];
         }
         return ['stalled', $none, null];
+    }
+
+    /**
+     * Where a new session for the plan most likely belongs, for the New Session form: the newest ledger row bound to
+     * the plan or one of its steps (its agent, profile and model, and its workdir when that still exists), with the
+     * project's first existing repository as the workdir otherwise. Each value is null when unknown; the form keeps its
+     * own default for those.
+     *
+     * @param list<array<string, mixed>> $rows newest first
+     * @param array<string, mixed> $events
+     * @param list<int> $ids
+     * @param mixed $repos
+     * @return array{workdir: ?string, agent: ?string, profile: ?string, model: ?string}
+     */
+    private static function launch_hint(array $rows, array $events, array $ids, mixed $repos): array
+    {
+        $text = static fn (mixed $v): ?string => is_string($v) && trim($v) !== '' ? trim($v) : null;
+        // A folder that no longer exists (a removed worktree) would leave the form with no folder and Start disabled.
+        $dir = static fn (mixed $v): ?string => ($v = $text($v)) !== null && $v[0] === '/' && is_dir($v) ? $v : null;
+        $hint = ['workdir' => null, 'agent' => null, 'profile' => null, 'model' => null];
+        foreach ($rows as $row) {
+            if (in_array(self::task($row, $events), $ids, true)) {
+                $hint = ['workdir' => $dir($row['workdir'] ?? null), 'agent' => $text($row['agent'] ?? null),
+                    'profile' => $text($row['profile'] ?? null), 'model' => $text($row['model'] ?? null)];
+                break;
+            }
+        }
+        foreach ($hint['workdir'] === null && is_array($repos) ? $repos : [] as $repo) {
+            if (is_array($repo) && ($hint['workdir'] = $dir($repo['path'] ?? null)) !== null) {
+                break;
+            }
+        }
+        return $hint;
     }
 
     /** @param array<string, mixed> $row

@@ -11,6 +11,9 @@ declare(strict_types=1);
  *    disables the button while the request is in flight, then swaps it for a "Started" link to /session?session=<name>;
  *  - refusal: a host refusal puts its message in [data-attn-msg] of that plan's line, re-enables the button, and a second tap
  *    sends a second request that can succeed.
+ *  - form (task 3169): a tap on button[data-act=attention-form] posts attention_prefill {plan_id, mode} once, stores the prompt,
+ *    task, the reply's workdir (else the button's) and the button's agent/profile in sessionStorage, and the dashboard opens the
+ *    New Session form filled with them; a refusal shows its message and re-enables the button.
  * Assumed (listed in the report): the badge text is the count; the Started link and the message live inside details[data-plan].
  */
 
@@ -241,6 +244,53 @@ JS;
         $after = wait_for($line, static fn (?array $v): bool => $v !== null && $started($v) !== [], 4.0);
         assert_equal([['text' => 'Started', 'href' => '/session?session=claude-headless-9992']], $started($after), 'the retry starts the step');
         assert_equal(2, count(($stack['requests'])('attention_continue')), 'two requests in all, one per tap');
+    });
+    $group('form: Continue in form opens the New Session form prefilled', static function () use ($stack, $base, &$page): void {
+        $dir = sys_get_temp_dir() . '/sessioneer-attn-form-' . getmypid();
+        @mkdir($dir, 0700, true);
+        $attention = attn_populated();
+        $attention['plans'][0]['launch'] = ['workdir' => '/not/used', 'agent' => 'claude', 'profile' => 'work', 'model' => null];
+        ($stack['state'])(['attention' => $attention, 'count' => ['ok' => true, 'count' => 2, 'stale' => false],
+            'prefill_reply' => ['ok' => true, 'mode' => 'continue', 'prompt' => "RESUME PACKET\nline two", 'task_id' => 101, 'workdir' => $dir, 'note' => null]]);
+        assert_true(ibb_open($page, $base, '/attention', [], true, 0), 'the page loads');
+        $click = '(function () { var b = document.querySelector("details[data-plan=\"100\"] button[data-act=\"attention-form\"][data-mode=\"continue\"]"); if (!b) { return false; } b.click(); b.click(); return true; }())';
+        $spy = '(function () { var set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (this === window.sessionStorage && k === "ui-new-prefill") { localStorage.setItem("probe-prefill", v); } return set.call(this, k, v); }; return true; }())';
+        assert_true(ibb($page, $spy) === true, 'the storage spy is installed');
+        assert_true(ibb($page, $click) === true, 'the tap lands');
+        $form = wait_for(static fn () => ibb($page, '(function () { var d = document.getElementById("ui-new-dialog"); return d ? { open: d.open, prompt: document.getElementById("ui-new-prompt").value, task: document.getElementById("ui-new-task").value, url: location.pathname } : { url: location.pathname }; }())'),
+            static fn ($v): bool => is_array($v) && ($v['open'] ?? false) === true && ($v['prompt'] ?? '') !== '', 6.0);
+        assert_equal(['/', true, "RESUME PACKET\nline two", '101'], [$form['url'] ?? null, $form['open'] ?? null, $form['prompt'] ?? null, $form['task'] ?? null],
+            'the dashboard opens the form with the prompt and the Dibs task');
+        $sent = ($stack['requests'])('attention_prefill');
+        assert_equal([['attention_prefill', '100', 'continue']], array_map(static fn (array $r): array => [$r['action'] ?? null, (string)($r['plan_id'] ?? ''), $r['mode'] ?? null], $sent),
+            'one request for a tap and a second click while pending');
+        $stored = json_decode((string)ibb($page, 'localStorage.getItem("probe-prefill")'), true);
+        assert_equal(['agent' => 'claude', 'prompt' => "RESUME PACKET\nline two", 'workdir' => $dir, 'profile' => 'work', 'task' => '101'], $stored,
+            'the stored prefill: the reply workdir over the card hint, the card profile, no model when the card has none');
+        @rmdir($dir);
+    });
+
+    $group('form: New manager is a Claude session with no model hint', static function () use ($stack, $base, &$page): void {
+        $attention = attn_populated();
+        $attention['plans'][0]['launch'] = ['workdir' => null, 'agent' => 'ollama', 'profile' => 'work', 'model' => 'tiny'];
+        ($stack['state'])(['attention' => $attention, 'count' => ['ok' => true, 'count' => 2, 'stale' => false],
+            'prefill_reply' => ['ok' => true, 'mode' => 'manager', 'prompt' => 'MANAGER', 'task_id' => 100, 'workdir' => null, 'note' => null]]);
+        assert_true(ibb_open($page, $base, '/attention', [], true, 0), 'the page loads');
+        $spy = '(function () { var set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (this === window.sessionStorage && k === "ui-new-prefill") { localStorage.setItem("probe-prefill", v); } return set.call(this, k, v); }; return true; }())';
+        assert_true(ibb($page, $spy) === true, 'the storage spy is installed');
+        assert_true(ibb($page, '(function () { document.querySelector("details[data-plan=\"100\"] button[data-act=\"attention-form\"][data-mode=\"manager\"]").click(); return true; }())') === true, 'the tap lands');
+        $stored = wait_for(static fn () => json_decode((string)ibb($page, 'localStorage.getItem("probe-prefill")'), true), static fn ($v): bool => is_array($v), 4.0);
+        assert_equal(['agent' => 'claude', 'prompt' => 'MANAGER', 'profile' => 'work', 'task' => '100'], $stored, 'claude, the account kept, no model and no folder');
+    });
+
+    $group('form: a refusal shows its message and re-enables the button', static function () use ($stack, $base, &$page): void {
+        ($stack['state'])(['attention' => attn_populated(), 'count' => ['ok' => true, 'count' => 2, 'stale' => false], 'prefill_reply' => ['ok' => false, 'message' => 'Plan 100 is not open']]);
+        assert_true(ibb_open($page, $base, '/attention', [], true, 0), 'the page loads');
+        $probe = static fn () => ibb($page, '(function () { var d = document.querySelector("details[data-plan=\"100\"]"); var b = d.querySelector("button[data-act=\"attention-form\"][data-mode=\"manager\"]"); return { msg: window.__ib.norm(d.querySelector("[data-attn-msg]").textContent), disabled: b.disabled, url: location.pathname }; }())');
+        assert_true(ibb($page, '(function () { document.querySelector("details[data-plan=\"100\"] button[data-act=\"attention-form\"][data-mode=\"manager\"]").click(); return true; }())') === true, 'the tap lands');
+        $after = wait_for($probe, static fn ($v): bool => is_array($v) && str_contains((string)($v['msg'] ?? ''), 'not open') && ($v['disabled'] ?? true) === false, 4.0);
+        assert_equal(['Plan 100 is not open', false, '/attention'], [$after['msg'] ?? null, $after['disabled'] ?? null, $after['url'] ?? null], 'the message shows, the button is enabled again and the page stays');
+        assert_equal(null, ibb($page, 'sessionStorage.getItem("ui-new-prefill")'), 'nothing is stored for the form');
     });
 } finally {
     cdp_shutdown($browser);
