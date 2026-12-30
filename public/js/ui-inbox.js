@@ -126,7 +126,8 @@
   function drawAsk(part, d) {
     part.ask.textContent = '';
     part.ask.hidden = true;
-    if (!(needsYou(d) && !d.blocked_reason && writable(d))) { return; }
+    var state = field(d, 'state');
+    if (!(needsYou(d) && state && /^Waiting on Andres/.test(state.value) && !d.blocked_reason && writable(d))) { return; }
     part.ask.hidden = false;
     part.ask.appendChild(make('h3', 'ui-section-title', 'Ask the session'));
     part.ask.appendChild(make('p', 'ui-small ui-muted', 'Sends one message; the session spends a turn of its own model.'));

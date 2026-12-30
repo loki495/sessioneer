@@ -407,6 +407,7 @@ try {
         $cases = [
             'ask-status' => [iur_ask_row('ask-status', ['since' => $now - 100]), true],
             'ask-prompt' => [inbox_ui_row('ask-prompt', 'needs_prompt', ['since' => $now - 100]), false],
+            'ask-plan-review' => [iur_ask_row('ask-plan-review', ['since' => $now - 100, 'record' => ['state' => ['value' => 'Safe to archive this session.', 'at' => $now - 100]]]), false],
             'ask-tmux' => [iur_ask_row('ask-tmux', ['since' => $now - 100, 'runtime' => 'tmux', 'writable' => true]), false],
             'ask-readonly' => [iur_ask_row('ask-readonly', ['since' => $now - 100, 'runtime' => 'headless', 'writable' => false]), false],
         ];

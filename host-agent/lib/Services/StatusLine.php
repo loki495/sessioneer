@@ -23,7 +23,7 @@ final class StatusLine
     public const READY_EXACT = ['All planned work is done.', 'Safe to archive this session.'];
     /** The lines "## Status" may hold above its phrase. */
     private const INVENTORY = '/^(?:Now:|This session:|Plan \d+:)/';
-    private const OWNED = '/\S.*\(owner: [^()\s][^()]*\)$/';
+    private const OWNED = '/\S.*\(owner: [^)\s].*\)\.?$/';
     /** Line starts. */
     public const READY_PREFIXES = ['Continue in this session:', 'Continue in a different session:'];
 
@@ -48,15 +48,10 @@ final class StatusLine
             return $extra === [] && self::is_exact_phrase($phrase) ? $phrase : '';
         }
 
-        $status = '';
+        $lines = self::lines($text);
+        $at = self::phrase_index($lines);
 
-        foreach (array_slice(self::lines($text), -3) as $line) {
-            if (preg_match(self::pattern(), $line) === 1) {
-                $status = $line;
-            }
-        }
-
-        return $status;
+        return $at === null ? '' : $lines[$at];
     }
 
     /**
@@ -86,7 +81,7 @@ final class StatusLine
     /** True when a "This session:" value leaves nothing without an owner. */
     public static function leftovers_owned(string $value): bool
     {
-        if ($value === 'nothing left') {
+        if (rtrim($value, '.') === 'nothing left') {
             return true;
         }
 
@@ -116,12 +111,13 @@ final class StatusLine
      */
     private static function trailing_inventory(array $lines): array
     {
-        $lines = self::status_body($lines);
+        $at = self::phrase_index($lines);
 
-        if (preg_match(self::pattern(), (string)array_pop($lines)) !== 1) {
+        if ($at === null) {
             return [];
         }
 
+        $lines = self::status_body(array_slice($lines, 0, $at));
         $out = [];
 
         while ($lines !== [] && preg_match(self::INVENTORY, $lines[count($lines) - 1]) === 1) {
@@ -129,6 +125,22 @@ final class StatusLine
         }
 
         return $out;
+    }
+
+    /**
+     * Where a reply with no sections has its closing phrase: the last match in its last three lines.
+     *
+     * @param list<string> $lines
+     */
+    private static function phrase_index(array $lines): ?int
+    {
+        for ($i = count($lines) - 1; $i >= max(0, count($lines) - 3); $i--) {
+            if (preg_match(self::pattern(), $lines[$i]) === 1) {
+                return $i;
+            }
+        }
+
+        return null;
     }
 
     /** @return list<string> the lines of the "## Waiting on" section */

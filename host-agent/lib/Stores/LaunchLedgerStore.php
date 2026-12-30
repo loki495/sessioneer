@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace HostAgent\Stores;
 
 use HostAgent\Services\Config;
+use HostAgent\Services\StatusLine;
 
 /**
  * The launch ledger: one row per agent and conversation id, recording which
@@ -55,7 +56,7 @@ class LaunchLedgerStore
         return match (true) {
             $statusLine === 'All planned work is done.' => 'done',
             $statusLine === 'Safe to archive this session.' => 'safe to archive',
-            str_starts_with($statusLine, 'Waiting on Andres:') => 'waiting on andres',
+            str_starts_with($statusLine, 'Waiting on Andres:') || StatusLine::is_waiting_on_andres($statusLine) => 'waiting on andres',
             str_starts_with($statusLine, 'Waiting on other work:') => 'waiting on other work',
             str_starts_with($statusLine, 'Continue in this session:') => 'continue here',
             str_starts_with($statusLine, 'Continue in a different session:') => 'continue elsewhere',
