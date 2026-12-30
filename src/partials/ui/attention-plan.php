@@ -3,6 +3,15 @@ $labels = ['stalled' => 'Stalled', 'waiting_on_andres' => 'Waiting on you', 'rea
 $state = (string)($plan['state'] ?? 'unknown');
 $next = is_array($plan['next_step'] ?? null) ? $plan['next_step'] : null;
 $progress = is_array($plan['progress'] ?? null) ? $plan['progress'] : null;
+$formable = $next !== null && $state !== 'finished';
+$ownerKind = (string)($plan['owner']['kind'] ?? 'none');
+$launch = [];
+foreach (['workdir', 'agent', 'profile', 'model'] as $key) {
+    $value = $plan['launch'][$key] ?? null;
+    if (is_string($value) && $value !== '') {
+        $launch[$key] = $value;
+    }
+}
 ?>
 <details class="attn-plan" data-plan="<?= (int)($plan['plan_id'] ?? 0) ?>" data-state="<?= $this->e($state) ?>">
   <summary>
@@ -22,8 +31,20 @@ $progress = is_array($plan['progress'] ?? null) ? $plan['progress'] : null;
 <?php foreach (is_array($plan['loose_ends'] ?? null) ? $plan['loose_ends'] : [] as $item): ?>
     <?php if (is_array($item)): ?><?php $this->insert('ui/attention-loose', ['item' => $item, 'embed' => $embed]) ?><?php endif ?>
 <?php endforeach ?>
+<?php if (!empty($plan['can_continue']) || $formable): ?>
+    <div class="attn-actions">
 <?php if (!empty($plan['can_continue'])): ?>
-    <div><button type="button" class="ui-btn ui-btn-primary" data-act="attention-continue" data-plan="<?= (int)($plan['plan_id'] ?? 0) ?>">Continue</button></div>
+      <button type="button" class="ui-btn ui-btn-primary" data-act="attention-continue" data-plan="<?= (int)($plan['plan_id'] ?? 0) ?>">Continue</button>
+<?php endif ?>
+<?php if ($formable): ?>
+<?php foreach (['continue' => 'Continue in form', 'manager' => 'New manager'] as $mode => $label): ?>
+      <button type="button" class="ui-btn" data-act="attention-form" data-mode="<?= $mode ?>" data-plan="<?= (int)($plan['plan_id'] ?? 0) ?>"<?php foreach ($launch as $key => $value): ?> data-<?= $key ?>="<?= $this->e($value) ?>"<?php endforeach ?>><?= $label ?></button>
+<?php endforeach ?>
+<?php endif ?>
+    </div>
+<?php if ($formable && in_array($ownerKind, ['session', 'claim', 'wake'], true)): ?>
+    <p class="ui-muted ui-small">Owned by <?= $this->e((string)($plan['owner']['label'] ?? '')) ?>: a new session runs beside it.</p>
+<?php endif ?>
     <p class="ui-small" role="status" aria-live="polite" data-attn-msg></p>
 <?php endif ?>
   </div>

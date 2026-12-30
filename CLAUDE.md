@@ -606,7 +606,8 @@ pending prompt and waiting-on sessions at read time. See docs/cli.md,
   `UiView::attention_page()`, `src/partials/ui/attention*.php`, `public/js/ui-attention*.js`)
   joins actionable plans and loose ends, with projects under Show all and an Attention badge
   on every non-embedded page. Continue posts `attention_continue` through `/action` and needs
-  the host's `SESSIONEER_STEP_CMD`. See docs/ui.md, "Attention page";
+  the host's `SESSIONEER_STEP_CMD`; Continue in form and New manager post the read-only `attention_prefill` and open the
+  dashboard's New Session form through the `ui-new-prefill` sessionStorage entry. See docs/ui.md, "Attention page";
   tests are `test_ui_attention.php` and `test_ui_attention_browser.php`.
 - **`public/js/*.js` is plain ES5** (`var`, `function`, no `const`/`let`,
   arrow functions, `Set`, or template literals) — no transpiler in this

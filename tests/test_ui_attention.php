@@ -15,7 +15,10 @@ declare(strict_types=1);
  *   Plan line: details[data-plan=<id>][data-state=<state>]; summary = state label (Stalled, Waiting on you, Ready to merge, Active,
  *   Finished, Unknown), title, "Next: #<id> <title>" or "No open step", "Owner: <owner label>"; body = reason, project label, next_line,
  *   handoff, the stall mark's reason, attached loose end details; button[data-act=attention-continue][data-plan=<id>] "Continue" and
- *   [data-attn-msg] only when can_continue. Banners: "Attention failed: <message>" for a host failure or an unreachable agent; one
+ *   [data-attn-msg] only when can_continue. Task 3169: every line with a next step that is not finished also has
+ *   button[data-act=attention-form][data-mode=continue|manager] "Continue in form" / "New manager" carrying the line's launch hints
+ *   as data-workdir/agent/profile/model (blank ones left out), a [data-attn-msg], and "Owned by <label>" when it has an owner.
+ *   POST /action attention_prefill: plan_id digits and mode continue|manager, or a handled ok false with no host call. Banners: "Attention failed: <message>" for a host failure or an unreachable agent; one
  *   per failed source (text mentions project / loose end / wake / dibs). Every host string is escaped.
  *   GET /attention-count -> JSON {ok, count} from one `attention_count` host call. POST /action attention_continue: plan_id digits or
  *   {ok false, message "A numeric plan id is required"} with no host call; otherwise one host call and the reply passes through.
@@ -23,8 +26,8 @@ declare(strict_types=1);
  *   /loose-ends, /project-status, /history-search; the dashboard has the link in nav.ui-tabbar, the live and archived session pages
  *   in .sess-bar2; none of these anywhere with embed=1. public/js/ui-attention.js and ui-attention-badge.js are plain ES5 and loaded.
  *
- * Groups: page and host calls, sections and plan lines, empty state, escaping, banners, embed, count endpoint, continue action,
- * footer link everywhere, scripts.
+ * Groups: page and host calls, sections and plan lines, form buttons, empty state, escaping, banners, embed, count endpoint,
+ * continue action, prefill action, footer link everywhere, scripts.
  */
 
 require __DIR__ . '/lib/assert.php';
@@ -191,6 +194,35 @@ group('plan lines: summary and body', static function () use ($get, $standard): 
     assert_equal(0, count(attn_in($x, line($x, 200), './/button[@data-act="attention-continue"]')), 'none in a line that cannot be continued');
 });
 
+group('form buttons: Continue in form and New manager', static function () use ($get, $standard): void {
+    $launch = ['workdir' => '/w/"><b class="inj">x', 'agent' => 'claude', 'profile' => 'work', 'model' => null];
+    $page = attn_populated();
+    $page['plans'][0]['launch'] = $launch;
+    $page['plans'][] = attn_line(600, 'waiting_on_andres', ['owner' => ['kind' => 'andres', 'label' => 'Andres', 'conversation_id' => null, 'session_name' => null]]);
+    $standard(['attention' => $page]);
+    [, $x] = $get('/attention?all=1');
+    $plans = static function (string $mode) use ($x): array {
+        $ids = array_map(static fn (DOMElement $b): string => $b->getAttribute('data-plan'), attn_nodes($x, '//button[@data-act="attention-form"][@data-mode="' . $mode . '"]'));
+        sort($ids);
+
+        return $ids;
+    };
+    assert_equal(['100', '300', '600'], $plans('continue'), 'Continue in form on every line with a next step that is not finished (stalled, active, waiting)');
+    assert_equal(['100', '300', '600'], $plans('manager'), 'and New manager on the same lines');
+    assert_equal(0, count(attn_nodes($x, '//b[@class="inj"]')), 'a hint that tries to close the attribute adds no element');
+    $b = attn_in($x, line($x, 100), './/button[@data-act="attention-form"]');
+    assert_equal(['Continue in form', 'New manager'], array_map('attn_node_text', $b), 'labelled Continue in form and New manager');
+    assert_equal(['/w/"><b class="inj">x', 'claude', 'work', false], [$b[0]->getAttribute('data-workdir'), $b[0]->getAttribute('data-agent'), $b[0]->getAttribute('data-profile'), $b[0]->hasAttribute('data-model')],
+        'the launch hints ride on the button, escaped, and a null hint is left out');
+    assert_equal(false, attn_in($x, line($x, 300), './/button[@data-act="attention-form"]')[0]->hasAttribute('data-workdir'), 'a line without hints has no data-workdir');
+    assert_equal(1, count(attn_in($x, line($x, 300), './/*[@data-attn-msg]')), 'a line with only the form buttons still has one [data-attn-msg]');
+    assert_contains('Owned by claude-headless-5: a new session runs beside it.', attn_node_text(line($x, 300)), 'an owned line says the new session runs beside its owner');
+    assert_true(!str_contains(attn_node_text(line($x, 100)), 'Owned by'), 'an unowned line does not');
+    assert_true(!str_contains(attn_node_text(line($x, 600)), 'Owned by'), 'nor a line waiting on Andres (no session runs there)');
+    assert_equal(0, count(attn_in($x, line($x, 400), './/button[@data-act="attention-form"]')), 'a finished line has none');
+    assert_equal(0, count(attn_in($x, line($x, 200), './/button[@data-act="attention-form"]')), 'a line with no next step has none');
+});
+
 group('empty and quiet states', static function () use ($get, $standard): void {
     $standard(['attention' => attn_reply([attn_line(300, 'active'), attn_line(400, 'finished')])]);
     [$r, $x, $text] = $get('/attention');
@@ -346,6 +378,37 @@ group('POST /action attention_continue', static function () use ($stack, $standa
     assert_true($reply['status'] < 500 && is_array($body) && ($body['ok'] ?? null) === false && is_string($body['message'] ?? null) && $body['message'] !== '', 'an unreachable agent is a handled ok false with a message');
     @unlink($jar);
     @unlink($downJar);
+});
+
+group('POST /action attention_prefill', static function () use ($stack, $standard, $base): void {
+    $standard(['prefill_reply' => ['ok' => true, 'mode' => 'manager', 'prompt' => 'MANAGER', 'task_id' => 100, 'workdir' => null, 'note' => 'X']]);
+    $jar = tempnam(sys_get_temp_dir(), 'sessioneer-attn');
+    $page = curl_request('GET', "{$base}/attention", [], $jar);
+    $csrf = (attn_nodes(attn_dom($page['body']), '//*[@id="attn"]')[0] ?? null)?->getAttribute('data-csrf') ?? '';
+    ($stack['clear_log'])();
+    $post = static function (array $fields) use ($base, $csrf, $jar): array {
+        $r = curl_request('POST', "{$base}/action", ['-d', http_build_query($fields + ['csrf_token' => $csrf])], $jar);
+
+        return [$r['status'], json_decode($r['body'], true)];
+    };
+    foreach (['missing id' => ['mode' => 'continue'], 'letters' => ['plan_id' => 'abc', 'mode' => 'continue'], 'array' => ['plan_id' => ['100'], 'mode' => 'continue']] as $label => $fields) {
+        [$status, $body] = $post(['action' => 'attention_prefill'] + $fields);
+        assert_true($status < 500 && is_array($body) && ($body['ok'] ?? null) === false, "{$label}: a handled ok false (status {$status})");
+        assert_equal('A numeric plan id is required', $body['message'] ?? null, "{$label}: the exact message");
+    }
+    foreach (['missing mode' => [], 'other mode' => ['mode' => 'launch'], 'array mode' => ['mode' => ['continue']]] as $label => $fields) {
+        [$status, $body] = $post(['action' => 'attention_prefill', 'plan_id' => '100'] + $fields);
+        assert_true($status < 500 && is_array($body) && ($body['ok'] ?? null) === false, "{$label}: a handled ok false (status {$status})");
+        assert_equal('The mode must be continue or manager', $body['message'] ?? null, "{$label}: the exact message");
+    }
+    assert_equal([], ($stack['requests'])('attention_prefill'), 'no bad request reached the host agent');
+
+    [$status, $body] = $post(['action' => 'attention_prefill', 'plan_id' => '100', 'mode' => 'manager']);
+    assert_equal([200, true, 'MANAGER', 100, 'X'], [$status, $body['ok'] ?? null, $body['prompt'] ?? null, $body['task_id'] ?? null, $body['note'] ?? null], 'the host reply passes through');
+    $sent = ($stack['requests'])('attention_prefill');
+    assert_equal([['attention_prefill', '100', 'manager']], array_map(static fn (array $r): array => [$r['action'] ?? null, (string)($r['plan_id'] ?? ''), $r['mode'] ?? null], $sent),
+        'exactly one host call with the plan id and mode');
+    assert_equal(403, curl_request('POST', "{$base}/action", ['-d', 'action=attention_prefill&plan_id=100&mode=continue'], $jar)['status'], 'without a CSRF token: 403');
 });
 
 group('the footer link and badge', static function () use ($get, $standard): void {

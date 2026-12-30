@@ -584,6 +584,7 @@ class UiController extends Controller
             'mark_all_seen' => AgentClient::agent_call(['action' => 'mark_all_seen']),
             'dropped_resume' => $this->dropped_resume(),
             'attention_continue' => $this->attention_continue(),
+            'attention_prefill' => $this->attention_prefill(),
             'ask_context' => AgentClient::agent_call(['action' => 'ask_context', 'session' => is_string($_POST['session'] ?? null) ? trim($_POST['session']) : '']),
             'bulk_check' => $this->bulk_check(),
             'bulk_send' => $this->bulk_send(),
@@ -633,6 +634,25 @@ class UiController extends Controller
         };
 
         echo json_encode($result);
+    }
+
+    /**
+     * Read-only: the prompt and task the New Session form is prefilled with; the host re-validates both values.
+     *
+     * @return array<string, mixed>
+     */
+    private function attention_prefill(): array
+    {
+        $id = $_POST['plan_id'] ?? null;
+        if (!is_string($id) || preg_match('/\A[1-9][0-9]{0,9}\z/', $id) !== 1) {
+            return ['ok' => false, 'message' => 'A numeric plan id is required'];
+        }
+        $mode = $_POST['mode'] ?? null;
+        if ($mode !== 'continue' && $mode !== 'manager') {
+            return ['ok' => false, 'message' => 'The mode must be continue or manager'];
+        }
+
+        return AgentClient::agent_call(['action' => 'attention_prefill', 'plan_id' => $id, 'mode' => $mode]);
     }
 
     /** @return array<string, mixed> */

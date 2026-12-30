@@ -793,6 +793,7 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 .attn-plan-body { border-top: 1px solid var(--border); padding: 12px; }
 .attn-plan-body p { margin: 0; }
 .attn-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0; }
+.attn-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .attn-plan[data-state="stalled"], .attn-plan[data-state="ready_to_merge"] { border-left: 3px solid var(--accent); }
 @media (max-width: 600px) {
   .attn { padding: 12px; }
