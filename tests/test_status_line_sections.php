@@ -108,6 +108,38 @@ inbox_group('sections: a trailing dibs fence and [complete]/[work] lines are ign
     assert_equal(SL_PHRASES[7], StatusLine::extract(sl_reply(SL_PHRASES[7]) . "\n```dibs\nAll planned work is done.\n```\n"), 'a phrase inside the trailing dibs fence is not the status');
 });
 
+inbox_group('inventory: This session, Plan and Now lines above the phrase', static function (): void {
+    $lines = "Now: idle\nThis session: docs (owner: 3141); push (owner: Andres)\nPlan 3134: 2 open steps: 3140 (owner: me), 3141 (NEXT: Andres | push)\nPlan 9: closed\n";
+
+    foreach (SL_PHRASES as $phrase) {
+        assert_equal($phrase, StatusLine::extract(sl_reply($lines . $phrase)), "the phrase below them is the status: {$phrase}");
+    }
+
+    $want = ['session' => 'docs (owner: 3141); push (owner: Andres)', 'plans' => ['Plan 3134: 2 open steps: 3140 (owner: me), 3141 (NEXT: Andres | push)', 'Plan 9: closed'], 'now' => 'idle'];
+    assert_equal($want, StatusLine::inventory(sl_reply($lines . SL_PHRASES[0]) . "\n```dibs\nThis session: fenced\n```\n[complete 5 | n]\n"), 'each line is read, a fence and [complete] after them are not');
+    assert_equal($want, StatusLine::inventory("Format: plain (short)\nDone.\n" . $lines . SL_PHRASES[0]), 'a reply without sections carries the same lines');
+    assert_equal(SL_PHRASES[0], StatusLine::extract("Format: plain (short)\nDone.\n" . $lines . SL_PHRASES[0]), 'and its status is still read');
+
+    $none = ['session' => null, 'plans' => [], 'now' => null];
+    assert_equal($none, StatusLine::inventory(sl_reply(SL_PHRASES[0])), 'no lines: nothing');
+    assert_equal($none, StatusLine::inventory(''), 'empty text: nothing');
+    assert_equal($none, StatusLine::inventory("This session: nothing left\nPlan 4: closed\nThat was the format.\n" . SL_PHRASES[0]), 'lines not directly above the phrase are prose');
+    assert_equal($none, StatusLine::inventory("## Result\nThis session: x\nPlan 4: closed\n\n## Status\n" . SL_PHRASES[0]), 'nor are the same words in another section');
+    assert_equal('', StatusLine::extract(sl_reply("Some prose.\n" . SL_PHRASES[0])), 'other text above the phrase: no status');
+    assert_equal('', StatusLine::extract(sl_reply(SL_PHRASES[0] . "\nThis session: nothing left")), 'the phrase must be last');
+    assert_equal('', StatusLine::extract(sl_reply('This session: nothing left')), 'the lines alone are no status');
+});
+
+inbox_group('inventory: a leftover needs an owner', static function (): void {
+    foreach (['nothing left', 'docs (owner: 3141)', 'docs (owner: 3141); push (owner: Andres)'] as $ok) {
+        assert_equal(true, StatusLine::leftovers_owned($ok), "owned: {$ok}");
+    }
+
+    foreach (['docs', 'docs (owner: )', 'docs (owner: 3141); push', '(owner: Andres)', 'docs (owner: 1);', 'nothing left, mostly'] as $bad) {
+        assert_equal(false, StatusLine::leftovers_owned($bad), "not owned: {$bad}");
+    }
+});
+
 inbox_group('old format: the status phrase among the last three non-empty lines, as before', static function (): void {
     foreach (SL_PHRASES as $phrase) {
         assert_equal($phrase, StatusLine::extract("Fixed the bug.\n\n" . $phrase . "\n"), "last line: {$phrase}");

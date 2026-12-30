@@ -141,6 +141,9 @@ function seed(string $name, ?string $conv, array $o = []): void
     if (isset($o['end_state'])) {
         LaunchLedgerStore::set_end_state($agent, $conv, $o['end_state']);
     }
+    if (isset($o['session_line'])) {
+        SessionStateStore::merge($conv, ['session_line' => $o['session_line']]);
+    }
     foreach ((array)($o['state'] ?? []) as $line) {
         SessionStateStore::merge($conv, ['state' => $line]);
     }
@@ -311,6 +314,18 @@ foreach (['claude', 'codex', 'opencode'] as $agent) {
     }
 }
 assert_equal([], reads(), 'c: a finished session is allowed without reading Dibs');
+
+// The "This session:" line: a finished session is allowed only when everything it leaves behind has an owner.
+foreach (['nothing left', 'docs (owner: 3141)', 'docs (owner: 3141); push (owner: Andres)'] as $i => $line) {
+    seed("ag-c-line{$i}", "conv-ag-c-line{$i}", ['state' => 'Safe to archive this session.', 'session_line' => $line]);
+    allowed(guard("ag-c-line{$i}"), "c: session line \"{$line}\"");
+}
+seed('ag-c-unowned', 'conv-ag-c-unowned', ['state' => 'Safe to archive this session.', 'session_line' => 'docs (owner: 3141); push']);
+$reply = guard('ag-c-unowned');
+refused($reply, 'ag-c-unowned', 'no_task', 'c: a leftover with no owner');
+assert_contains('has a leftover with no owner', message_of($reply), 'c: unowned: the message says why');
+seed('ag-c-owned-busy', 'conv-ag-c-owned-busy', ['state' => 'Safe to archive this session.', 'session_line' => 'nothing left', 'status' => 'working']);
+assert_contains('it is working', message_of(guard('ag-c-owned-busy')), 'c: nothing left but working is still refused');
 
 // R1: finished is the CURRENT session_state `state`, not the ledger end_state, which only ever moves to a final value.
 seed('ag-c-ledger-only', 'conv-ag-c-ledger-only', ['end_state' => 'done']);
