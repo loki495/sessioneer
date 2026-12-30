@@ -223,6 +223,9 @@
   function buildInfo(d) {
     var body = $('sess-info-body');
     var html = '';
+    var project = d.inbox && d.inbox.project;
+    html += '<div class="sess-kv"><div><small>Project</small><code id="sess-info-project">' + esc(project && project.key !== 'other' ? project.label : 'none') + '</code></div>'
+      + '<button type="button" class="ui-btn" data-info="project">Change</button></div>';
     html += kv('Session name', d.title || d.name, true);
     html += kv('Session', session, true);
     html += kv('Session ID', d.agent_session_id, true);
@@ -295,6 +298,18 @@
       });
     } else if (what === 'markdown') {
       api.shareMarkdown();
+    } else if (what === 'project') {
+      var current = d.inbox && d.inbox.project && d.inbox.project.key !== 'other' ? d.inbox.project.label : '';
+      var name = window.prompt('Project (empty to use the folder):', current);
+      if (name === null) { return; }
+      var kept = (d.tags || []).filter(function (tag) { return tag.indexOf('project ') !== 0; });
+      if (name.trim() !== '') { kept.push('project ' + name.trim()); }
+      api.post('/session_tags.php', { session: session, mode: 'set', tags: kept }).then(function (res) {
+        if (!res.ok) { api.toast(res.error || res.message || 'Could not set the project', true); return; }
+        d.tags = res.tags;
+        if (d.inbox && d.inbox.project && name.trim() !== '') { d.inbox.project.label = name.trim().toLowerCase(); d.inbox.project.key = d.inbox.project.label; }
+        buildInfo(d); api.pollNow();
+      });
     } else if (what === 'tags') {
       var tagText = window.prompt('Tags (comma separated):', (d.tags || []).join(', '));
       if (tagText === null) { return; }
@@ -793,8 +808,10 @@
   var miniQuota = null;
   function renderMini(d) {
     var pct = d.context_used_percentage;
-    if (miniQuota && miniQuota.context && typeof miniQuota.context.pct === 'number' && typeof pct !== 'number') { pct = miniQuota.context.pct; }
+    if (miniQuota && miniQuota.context && typeof miniQuota.context.pct === 'number' && pct === undefined) { pct = miniQuota.context.pct; }
     var html = miniQuota ? window.UiQuota.mini(miniQuota, d.agent || 'claude', d.profile, pct) : '';
+    // Context comes with the detail poll, so it shows before or without a quota reading.
+    if (!miniQuota) { html = window.UiQuota.mini({}, d.agent || 'claude', d.profile, pct); }
     // This is the only way to the usage popup, so with no readout it shows an icon instead.
     var shown = html || '\u23F1';
     if (miniEl.innerHTML !== shown) { miniEl.innerHTML = shown; }

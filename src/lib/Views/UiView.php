@@ -738,7 +738,7 @@ class UiView extends View
             'activity' => (int)($s['activity'] ?? 0),
             'projectKey' => $key,
             'projectLabel' => (string)($project['label'] ?? $key),
-            'color' => crc32($key) % 8,
+            'color' => \HostAgent\Services\InboxService::project_color($key),
             'unread' => !empty($inbox['unread']),
             'changes' => $changes,
             'stateLine' => $now !== '' ? $now : ($state !== '' && self::status_of($s) !== 'working' ? $state : null),

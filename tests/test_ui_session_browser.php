@@ -770,10 +770,13 @@ try {
         assert_true(cdp_navigate($page, "{$base}/session?session=claude-headless-archived-fixture&jump_line=3"), 'links: an older tracking-name URL still loads');
         assert_equal('/archived-session?agent_session_id=' . UIB_ARCHIVED . '&jump_line=3', cdp_evaluate($page, 'location.pathname + location.search'), 'links: the redirect preserves the line jump');
         assert_equal('Work', cdp_evaluate($page, "document.querySelector('#sess-sub .ui-chip-work').textContent"), 'archived: Work account is labelled');
+        assert_true((bool)cdp_evaluate($page, "!!document.querySelector('#sess-sub .sess-project')"), 'archived: the project pill shows');
         assert_equal(null, cdp_evaluate($page, "document.getElementById('sess-archive-ready')"), 'archived: no live archive action');
 
         assert_true(cdp_navigate($page, "{$base}/session?session=" . UIB_SESSION), 'archive offer: reopen the live session');
         assert_equal('Personal', cdp_evaluate($page, "document.querySelector('#sess-sub .ui-chip-profile').textContent"), 'live header: default account is labelled');
+        assert_true(uib_wait($page, "(document.querySelector('#sess-sub .sess-project') || {}).textContent === 'demo-project'"), 'live header: the project pill names the folder');
+        assert_equal(false, str_contains((string)cdp_evaluate($page, "document.getElementById('sess-sub').textContent"), 'ctx'), 'live header: context is not repeated under the title');
 
         // --- quota-finished reply: offer a wake-up at the reset ---
         cdp_evaluate($page, <<<'JS'

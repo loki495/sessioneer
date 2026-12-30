@@ -66,7 +66,7 @@ class ProjectMap
      */
     public static function resolve(array $map, string $key): ?string
     {
-        $key = mb_strtolower(trim($key));
+        $key = InboxService::project_key($key);
 
         if ($key === '') {
             return null;
@@ -76,12 +76,12 @@ class ProjectMap
         $byRepo = [];
 
         foreach ($map['projects'] as $projectKey => $project) {
-            if (mb_strtolower((string)$projectKey) === $key || mb_strtolower($project['label']) === $key || in_array($key, $project['tags'], true)) {
+            if (InboxService::project_key((string)$projectKey) === $key || InboxService::project_key($project['label']) === $key || in_array($key, array_map(InboxService::project_key(...), $project['tags']), true)) {
                 $named[] = (string)$projectKey;
             }
 
             foreach ($project['repos'] as $repo) {
-                if (mb_strtolower(basename($repo)) === $key) {
+                if (InboxService::project_key(basename($repo)) === $key) {
                     $byRepo[(string)$projectKey] = true;
                 }
             }

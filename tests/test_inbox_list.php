@@ -138,6 +138,23 @@ inbox_group('annotate: the waiting time of a pending prompt', static function ()
     assert_equal(24000, $since([$prompt('r2')], 24000), 'a session that was not listed in between starts a new wait');
 });
 
+inbox_group('project_of: the main repository of the folder, unless tagged', static function () use ($root): void {
+    $repo = $root . '/code/shop-front';
+    $tree = $root . '/code/shop-front-wt';
+    mkdir($repo . '/.git/worktrees/wt', 0700, true);
+    mkdir($repo . '/src/lib', 0700, true);
+    mkdir($tree . '/src', 0700, true);
+    file_put_contents($tree . '/.git', "gitdir: {$repo}/.git/worktrees/wt\n");
+    $of = static fn (array $row): array => InboxService::project_of($row);
+
+    foreach ([$repo, $repo . '/src/lib/', $tree, $tree . '/src'] as $dir) {
+        assert_equal(['key' => 'shop front', 'label' => 'shop-front'], $of(['workdir' => $dir]), "{$dir} belongs to the main checkout");
+    }
+
+    assert_equal(['key' => 'gone', 'label' => 'gone'], $of(['workdir' => $root . '/code/gone']), 'a missing folder keeps its own name');
+    assert_equal(['key' => 'shop front', 'label' => 'shop front'], $of(['workdir' => $root, 'tags' => ['project shop front']]), 'a tag wins and shares the folder key');
+});
+
 inbox_group('interactive_count and interactive_limit', static function (): void {
     $r = static fn (string $bucket, string $kind = 'user'): array => ['kind' => $kind, 'inbox' => ['bucket' => $bucket]];
     assert_equal(0, InboxService::interactive_count([]), 'no rows: 0');
