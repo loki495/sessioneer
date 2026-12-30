@@ -136,7 +136,7 @@ inbox_group('inventory: a leftover needs an owner', static function (): void {
         assert_equal(true, StatusLine::leftovers_owned($ok), "owned: {$ok}");
     }
 
-    foreach (['docs', 'docs (owner: )', 'docs (owner: 3141); push', '(owner: Andres)', 'docs (owner: 1);', 'nothing left, mostly'] as $bad) {
+    foreach (['docs', 'docs (owner: )', 'docs (owner: 3141); push', '(owner: Andres)', 'docs (owner: 1);', 'docs (owner: 3141), push (urgent)', 'nothing left, mostly'] as $bad) {
         assert_equal(false, StatusLine::leftovers_owned($bad), "not owned: {$bad}");
     }
 });
