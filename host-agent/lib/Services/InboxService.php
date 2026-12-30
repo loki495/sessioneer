@@ -124,10 +124,12 @@ final class InboxService
         }
 
         $workdir = is_string($row['workdir'] ?? null) ? rtrim($row['workdir'], '/') : '';
-        $label = $workdir === '' ? '' : basename(self::repo_root($workdir));
+        $repo = $workdir === '' ? null : self::repo_root($workdir);
+        $label = basename($repo ?? $workdir);
         $label = $label === '' ? 'other' : $label;
 
-        return ['key' => self::project_key($label), 'label' => $label];
+        // A repository groups with the tag the session-tags hook writes from its name; a plain folder keeps its own.
+        return ['key' => $repo === null ? mb_strtolower($label) : self::project_key($label), 'label' => $label];
     }
 
     /** The colour slot cards and the session header share for a project. */
@@ -143,11 +145,11 @@ final class InboxService
     }
 
     /**
-     * The main checkout for a directory inside a repository or one of its worktrees, else the directory itself.
+     * The main checkout for a directory inside a repository or one of its worktrees, else null.
      * Reads the filesystem only: this runs for every row on every poll. The home directory is never taken as the
      * repository of a folder below it.
      */
-    private static function repo_root(string $workdir): string
+    private static function repo_root(string $workdir): ?string
     {
         $home = rtrim((string)getenv('HOME'), '/');
 
@@ -167,7 +169,7 @@ final class InboxService
             }
         }
 
-        return $workdir;
+        return null;
     }
 
     /**
