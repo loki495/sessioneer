@@ -21,7 +21,7 @@ require __DIR__ . '/lib/http.php';
 require __DIR__ . '/lib/away.php';
 
 $scratch = sys_get_temp_dir() . '/sessioneer-test-away-web-' . getmypid();
-$rows = [inbox_ui_row('web-a', 'needs_you'), inbox_ui_row('web-b', 'idle')];
+$rows = [inbox_ui_row('web-a', 'needs_prompt'), inbox_ui_row('web-b', 'idle')];
 $stack = inbox_start_stack($scratch, ['rows' => $rows]);
 $down = inbox_start_stack($scratch . '-down', [], false);
 $base = $stack['base'];

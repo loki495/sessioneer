@@ -57,10 +57,11 @@
       <?= $flowHtml ?>
     <?php endif ?>
 
-    <?php if ($ib !== null && $ib['bucket'] === 'needs_you'): ?>
+    <?php if ($ib !== null && $ib['needsYou']): ?>
       <div class="ui-meta ui-wait-line">
         <?php if ($ib['waiting'] !== null): ?><span class="ui-warn">waiting <?= $this->e($ib['waiting']) ?></span><?php endif ?>
         <?php if ($ib['blocks'] > 0): ?><span>blocks <?= (int)$ib['blocks'] ?></span><?php endif ?>
+        <?php foreach ($ib['otherKinds'] as $kind): ?><span class="ui-chip ui-chip-warn" data-other-kind><?= $this->e($kind) ?></span><?php endforeach ?>
       </div>
     <?php endif ?>
 
@@ -120,7 +121,7 @@
           <?php if ($ib['testOk'] !== null): ?><span class="ui-chip <?= $ib['testOk'] ? 'ui-chip-ok' : 'ui-chip-warn' ?>">tests <?= $ib['testOk'] ? 'passed' : 'failed' ?></span><?php endif ?>
         </div>
       <?php endif ?>
-      <?php if ($ib['bucket'] === 'needs_you'): ?><div class="ui-card-foot"><button type="button" class="ui-btn ui-btn-quiet" data-act="more-context">More context</button></div><?php endif ?>
+      <?php if ($ib['needsYou']): ?><div class="ui-card-foot"><button type="button" class="ui-btn ui-btn-quiet" data-act="more-context">More context</button></div><?php endif ?>
     <?php endif ?>
   </div>
 </article>

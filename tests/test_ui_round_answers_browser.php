@@ -38,7 +38,7 @@ const URA_ROUND = '#ui-round-dialog';
 /** A pending-prompt row the round can reach. @param array<string, mixed> $over */
 function ura_row(string $name, array $over = [], int $age = 100): array
 {
-    return inbox_ui_row($name, 'needs_you', ['since' => time() - $age, 'activity' => time() - $age] + $over);
+    return inbox_ui_row($name, 'needs_prompt', ['since' => time() - $age, 'activity' => time() - $age] + $over);
 }
 
 /** @return list<array<string, mixed>> */

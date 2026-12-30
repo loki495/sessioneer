@@ -97,8 +97,7 @@ function inbox_listed(): array
  * A complete `list` row for the web and browser tests, shaped as the host's list reply is after Phase 3 (Contract 1):
  * the old keys plus `record`, `seen` and `inbox`. $bucket is one of needs_prompt (a pending permission prompt),
  * needs_run, needs_review, needs_decide (a "Waiting on Andres to run:/to review:/to decide:" status line), running,
- * problem, waiting, your_move, idle. The old needs_you (= needs_prompt) and needs_you_status (= needs_decide through the
- * legacy "Waiting on Andres:" phrase) stay as aliases for the UI tests. $over may hold:
+ * problem, waiting, your_move, idle. $over may hold:
  * project (label, default alpha), since, activity, and any row key (replaced as given; `record` and `inbox` are merged).
  *
  * @param array<string, mixed> $over
@@ -125,13 +124,11 @@ function inbox_ui_row(string $name, string $bucket, array $over = []): array
         'starred' => false, 'writable' => true, 'tags' => [], 'offer' => null,
         'last_message' => ['role' => 'assistant', 'timestamp' => '2026-01-01T12:05:00Z', 'blocks' => [['kind' => 'text', 'text' => "Preview text of {$name}."]], 'line' => 7],
     ];
-    $waitPhrases = ['needs_run' => 'Waiting on Andres to run: pick a name', 'needs_review' => 'Waiting on Andres to review: pick a name', 'needs_decide' => 'Waiting on Andres to decide: pick a name', 'needs_you_status' => 'Waiting on Andres: pick a name'];
-    $bucketKey = ['needs_you' => 'needs_prompt', 'needs_you_status' => 'needs_decide'][$bucket] ?? $bucket;
+    $waitPhrases = ['needs_run' => 'Waiting on Andres to run: pick a name', 'needs_review' => 'Waiting on Andres to review: pick a name', 'needs_decide' => 'Waiting on Andres to decide: pick a name'];
     $isWait = isset($waitPhrases[$bucket]);
     $stateAt = $since ?? $now - 600;
 
     switch ($bucket) {
-        case 'needs_you':
         case 'needs_prompt':
             $row['status'] = 'blocked';
             $row['blocked_reason'] = 'Do you want to proceed?';
@@ -142,7 +139,6 @@ function inbox_ui_row(string $name, string $bucket, array $over = []): array
         case 'needs_run':
         case 'needs_review':
         case 'needs_decide':
-        case 'needs_you_status':
             $record['state'] = $record['state'] ?? ['value' => $waitPhrases[$bucket], 'at' => $stateAt];
             break;
         case 'running':
@@ -164,7 +160,7 @@ function inbox_ui_row(string $name, string $bucket, array $over = []): array
     $row['record'] = $record;
     $row['seen'] = $over['seen'] ?? null;
     $row['inbox'] = $inbox + [
-        'bucket' => $bucketKey, 'since' => $since ?? ($isWait ? ($record['state']['at'] ?? $stateAt) : ($bucketKey === 'needs_prompt' ? $now - 600 : $activity)),
+        'bucket' => $bucket, 'since' => $since ?? ($isWait ? ($record['state']['at'] ?? $stateAt) : ($bucket === 'needs_prompt' ? $now - 600 : $activity)),
         'blocks' => 0, 'project' => ['key' => strtolower($label), 'label' => $label], 'unread' => false, 'changes' => [],
     ];
 

@@ -351,7 +351,10 @@ The digest comes from one unfiltered listing of the dashboard's rows plus the se
 
 | Group (label) | Listed session |
 |---|---|
-| `needs_you` (Waiting on you) | Inbox bucket `needs_you`, whatever its age |
+| `needs_prompt` (Needs permission) | Inbox bucket `needs_prompt`, whatever its age |
+| `needs_run` (Waiting on you to run) | bucket `needs_run`, whatever its age |
+| `needs_review` (Waiting on you to review) | bucket `needs_review`, whatever its age |
+| `needs_decide` (Waiting on you to decide) | bucket `needs_decide`, whatever its age |
 | `running` (Still running) | bucket `running` |
 | `problems` (Failed or ended) | bucket `problem` |
 | `done` (Done) | bucket `your_move` whose recorded status line changed since the digest start |
@@ -359,7 +362,7 @@ The digest comes from one unfiltered listing of the dashboard's rows plus the se
 
 Every other listed session only adds to `idle_count`. A conversation that is no longer listed (archived, killed or ended) and has a recorded field changed since the start is `done` when its status line is `All planned work is done.`, `Safe to archive this session.` or starts `Continue in`; otherwise it is `problems` with `ended: true`. When the digest belongs to an away, a session from the away's snapshot that is not listed now and has no record at all is also `problems` with `ended: true`, unless it was idle at the start. Agents that record no session state (OpenCode, Ollama, Antigravity) appear only while listed.
 
-`--json` gives `{since, now, away: {since, until, note, back_at}|null, groups, idle_count}` and, when a group has more than 50 items, `truncated: {group: extra}`. Each group is a list of items with `name`, `conversation_id`, `headline` (the title, else the recorded goal, else `conversation ` and the first 8 characters of the id), `project`, `agent`, `listed`, `ended`, `state`, `now`, `goal`, `task`, `last_commit` and `last_test` (only when newer than the start), `waiting_since`, `blocks`, `waiting_item`, `question`, `options` (at most 8 labels of 80 characters; the question is cut at 300) and `url`. `question` and `options` are the pending prompt's text and option labels, or the text after `Waiting on Andres:` for a status-line wait. `waiting_item` is one line of the session's `waiting_items`, or null. A `needs_you` or `waiting` session with `waiting_items` yields one item per line (the other fields repeat), and a session without them one item with `waiting_item: null`. `needs_you` lists the longest wait first; every other group lists the newest status line first.
+`--json` gives `{since, now, away: {since, until, note, back_at}|null, groups, idle_count}` and, when a group has more than 50 items, `truncated: {group: extra}`. Each group is a list of items with `name`, `conversation_id`, `headline` (the title, else the recorded goal, else `conversation ` and the first 8 characters of the id), `project`, `agent`, `listed`, `ended`, `state`, `now`, `goal`, `task`, `last_commit` and `last_test` (only when newer than the start), `waiting_since`, `blocks`, `waiting_item`, `question`, `options` (at most 8 labels of 80 characters; the question is cut at 300) and `url`. `question` and `options` are the pending prompt's text and option labels, or the text after `Waiting on Andres to run:`, `to review:`, `to decide:` or the older `Waiting on Andres:` for a status-line wait. `waiting_item` is one line of the session's `waiting_items`, or null. A `needs_*` or `waiting` session with `waiting_items` yields one item per line (the other fields repeat), and a session without them one item with `waiting_item: null`. The `needs_*` groups list the longest wait first; every other group lists the newest status line first.
 
 ### Text format
 
@@ -367,7 +370,7 @@ The CLI renders the text itself. Times are in the system time zone, the one `--u
 
 ```
 Away 14:02 to 17:40 (3 h 38 m). Note: was fixing the importer
-Waiting on you (2)
+Needs permission (1)
 - Importer fix [shop] waiting 1 h 20 m: Which column holds the SKU? Options: sku / code / Type something
 Done (1)
 - Docs refresh [sessioneer] All planned work is done. Commit abc1234 Fix the index. Tests passed.
@@ -380,7 +383,7 @@ Idle: 4
 
 - The first line names the period. While still away: `Away since 14:02 (2 h 10 m so far). Note: <note> Back around 16:00.` The note comes before the return time, and both parts are left out when unset. After `--back`: `Away 14:02 to 17:40 (3 h 38 m).` plus the note. With no away: `Since 09:15 (8 h 25 m).`
 - A group prints as its label and count, then one `- ` line per item. An empty group is omitted. A group cut at 50 items ends with `- and N more`, and the count includes them.
-- `Waiting on you` lines give the wait time, the question and `Options:`. `Failed or ended` lines say `ended` or `stopped` and the last status line. `Done`, `Still running` and `Waiting on other work` lines give the status line (`Now:` text for a running session), then `Commit <sha7> <subject>.` and `Tests passed.` or `Tests failed.` when recorded since the start.
+- Lines of the four `needs_*` groups give the wait time, the question and `Options:`. `Failed or ended` lines say `ended` or `stopped` and the last status line. `Done`, `Still running` and `Waiting on other work` lines give the status line (`Now:` text for a running session), then `Commit <sha7> <subject>.` and `Tests passed.` or `Tests failed.` when recorded since the start.
 - An item with a `waiting_item` prints it after the headline and project, as `Headline [project]: <waiting item>`.
 - A digest with no group prints `Nothing changed.`. `Idle: N` closes the output when any listed session was idle.
 

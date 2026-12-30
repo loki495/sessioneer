@@ -187,7 +187,7 @@ inbox_group('view: malformed items are skipped, a sparse one does not break', st
 });
 
 $scratch = sys_get_temp_dir() . '/sessioneer-test-ui-dropped-' . getmypid();
-$rows = [inbox_ui_row('dr-a', 'idle'), inbox_ui_row('dr-b', 'needs_you')];
+$rows = [inbox_ui_row('dr-a', 'idle'), inbox_ui_row('dr-b', 'needs_prompt')];
 $stack = dropped_start_stack($scratch, ['rows' => $rows, 'list_extra' => ['dropped_work' => dropped_work($items)]]);
 $down = dropped_start_stack($scratch . '-down', [], false);
 $base = $stack['base'];

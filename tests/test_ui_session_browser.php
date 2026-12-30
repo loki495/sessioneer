@@ -491,7 +491,7 @@ try {
         assert_equal(UIB_SESSION, cdp_evaluate($page, "document.querySelector('#sess-sessions-list .sess-srow.is-current .sess-srow-name').textContent"), 'sessions popup: each row shows the full session name an agent uses');
         assert_equal(UIB_BLOCKED, cdp_evaluate($page, "decodeURIComponent(document.querySelector('#sess-sessions-list .sess-srow:not(.is-current) .sess-srow-main').getAttribute('href').split('session=')[1])"), 'sessions popup: below the divider, the session needing input is first');
         assert_equal('Other sessions', cdp_evaluate($page, "document.querySelector('#sess-sessions-list .sess-srow-divider').textContent"), 'sessions popup: a divider separates the open session from the rest');
-        assert_equal('Needs you', cdp_evaluate($page, "document.querySelector('#sess-sessions-list [data-inbox-bucket=needs_you] h3').textContent"), 'sessions popup: host Inbox bucket labels the blocked group');
+        assert_equal('Blocked on a prompt', cdp_evaluate($page, "document.querySelector('#sess-sessions-list [data-inbox-bucket=needs_prompt] h3').textContent"), 'sessions popup: host Inbox bucket labels the blocked group');
         if (getenv('SESSIONEER_UI_SCREENSHOTS') === '1') {
             cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', 'light')");
             file_put_contents('/tmp/sessioneer-2730-phone-light.png', cdp_screenshot($page));
@@ -499,7 +499,7 @@ try {
             file_put_contents('/tmp/sessioneer-2730-phone-dark.png', cdp_screenshot($page));
         }
         assert_true(cdp_set_viewport($page, 1440, 900, 1.0, false), 'sessions popup: desktop viewport');
-        assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#sess-sessions-list [data-inbox-bucket=needs_you] .sess-srow').length"), 'sessions popup: group is visible at desktop width');
+        assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#sess-sessions-list [data-inbox-bucket=needs_prompt] .sess-srow').length"), 'sessions popup: group is visible at desktop width');
         if (getenv('SESSIONEER_UI_SCREENSHOTS') === '1') {
             file_put_contents('/tmp/sessioneer-2730-desktop-dark.png', cdp_screenshot($page));
             cdp_evaluate($page, "document.documentElement.setAttribute('data-theme', 'light')");
@@ -543,7 +543,7 @@ try {
           window.__groupFetch = window.fetch;
           window.fetch = function (url, options) {
             if (String(url).indexOf('/sessions_list.php') !== 0) { return window.__groupFetch(url, options); }
-            var rows = ['idle', 'waiting', 'problem', 'your_move', 'running', 'needs_you'].map(function (bucket) {
+            var rows = ['idle', 'waiting', 'problem', 'your_move', 'running', 'needs_decide', 'needs_review', 'needs_run', 'needs_prompt'].map(function (bucket) {
               return { name: 'test-' + bucket, title: bucket, agent: 'claude', runtime: 'headless', inbox: { bucket: bucket } };
             });
             return Promise.resolve(new Response(JSON.stringify({ ok: true, sessions: rows }), { status: 200 }));
@@ -551,8 +551,8 @@ try {
           document.querySelector('[data-open="sess-sessions"]').click();
         }());
         JS);
-        assert_true(uib_wait($page, "document.querySelectorAll('#sess-sessions-list .sess-session-group').length === 6"), 'sessions popup: all six host Inbox buckets render');
-        assert_equal('needs_you,running,problem,waiting,your_move,idle', cdp_evaluate($page, "Array.prototype.map.call(document.querySelectorAll('#sess-sessions-list .sess-session-group'), function (g) { return g.getAttribute('data-inbox-bucket'); }).join(',')"), 'sessions popup: groups follow dashboard order');
+        assert_true(uib_wait($page, "document.querySelectorAll('#sess-sessions-list .sess-session-group').length === 9"), 'sessions popup: all nine host Inbox buckets render');
+        assert_equal('running,problem,needs_prompt,needs_run,needs_review,needs_decide,waiting,your_move,idle', cdp_evaluate($page, "Array.prototype.map.call(document.querySelectorAll('#sess-sessions-list .sess-session-group'), function (g) { return g.getAttribute('data-inbox-bucket'); }).join(',')"), 'sessions popup: groups follow dashboard order');
         cdp_evaluate($page, "(function () { var i = document.getElementById('sess-sessions-filter'); i.value = 'waiting'; i.dispatchEvent(new Event('input')); }())");
         assert_equal('waiting', cdp_evaluate($page, "document.querySelector('#sess-sessions-list .sess-session-group').getAttribute('data-inbox-bucket')"), 'sessions popup: search filters across groups');
         assert_equal(1, cdp_evaluate($page, "document.querySelectorAll('#sess-sessions-list .sess-session-group').length"), 'sessions popup: search removes the empty groups');

@@ -594,7 +594,7 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
   border-left: 4px solid var(--group-accent); border-radius: var(--radius);
   background: var(--surface-2); box-shadow: var(--shadow);
 }
-.ui-group[data-inbox-section="needs_you"] { --group-accent: var(--blocked); }
+.ui-group[data-inbox-section^="needs_"] { --group-accent: var(--blocked); }
 .ui-group[data-inbox-section="running"], .ui-group[data-inbox-section="your_move"] { --group-accent: var(--working); }
 .ui-group[data-inbox-section="problem"], .ui-group[data-inbox-section="quota"] { --group-accent: var(--danger); }
 .ui-group[data-inbox-section="idle"] { --group-accent: var(--idle); }
