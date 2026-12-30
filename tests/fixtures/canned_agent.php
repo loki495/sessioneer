@@ -265,6 +265,8 @@ $response = match ($action) {
     'archived_session_detail' => ($request['agent_session_id'] ?? null) === CANNED_ARCHIVED_CLAUDE_SESSION_ID
         ? [
             'ok' => true,
+            'project' => ['key' => 'demo project', 'label' => 'demo-project'],
+            'project_color' => 2,
             'agent_session_id' => CANNED_ARCHIVED_CLAUDE_SESSION_ID,
             'cwd' => '/home/user/www/old-project',
             'title' => 'Refactor the old widget',
@@ -279,6 +281,8 @@ $response = match ($action) {
     'session_detail' => ($request['session'] ?? null) === CANNED_SESSION_NAME
         ? [
             'ok' => true,
+            'inbox' => ['project' => ['key' => 'demo project', 'label' => 'demo-project']],
+            'project_color' => 2,
             'name' => CANNED_SESSION_NAME,
             'runtime' => 'headless',
             'activity' => time() - 120,

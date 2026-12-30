@@ -108,6 +108,8 @@ final class InboxService
     }
 
     /**
+     * The session's `project <name>` tag, else the main repository of its work directory, else the folder.
+     *
      * @param array<string, mixed> $row
      * @return array{key: string, label: string}
      */
@@ -117,14 +119,55 @@ final class InboxService
             if (is_string($tag) && str_starts_with($tag, 'project ') && trim(substr($tag, 8)) !== '') {
                 $label = trim(substr($tag, 8));
 
-                return ['key' => mb_strtolower($label), 'label' => $label];
+                return ['key' => self::project_key($label), 'label' => $label];
             }
         }
 
-        $label = is_string($row['workdir'] ?? null) ? basename(rtrim($row['workdir'], '/')) : '';
+        $workdir = is_string($row['workdir'] ?? null) ? rtrim($row['workdir'], '/') : '';
+        $label = $workdir === '' ? '' : basename(self::repo_root($workdir));
         $label = $label === '' ? 'other' : $label;
 
-        return ['key' => mb_strtolower($label), 'label' => $label];
+        return ['key' => self::project_key($label), 'label' => $label];
+    }
+
+    /** The colour slot cards and the session header share for a project. */
+    public static function project_color(string $key): int
+    {
+        return crc32($key) % 8;
+    }
+
+    /** Tags cannot hold `-` or `_`, so a folder name and its tag must give one key. */
+    public static function project_key(string $name): string
+    {
+        return trim((string)preg_replace('/[\s_-]+/', ' ', mb_strtolower($name)));
+    }
+
+    /**
+     * The main checkout for a directory inside a repository or one of its worktrees, else the directory itself.
+     * Reads the filesystem only: this runs for every row on every poll. The home directory is never taken as the
+     * repository of a folder below it.
+     */
+    private static function repo_root(string $workdir): string
+    {
+        $home = rtrim((string)getenv('HOME'), '/');
+
+        for ($dir = $workdir; $dir !== '' && $dir !== '/' && $dir !== '.'; $dir = dirname($dir)) {
+            if ($dir === $home && $dir !== $workdir) {
+                break;
+            }
+
+            if (is_dir($dir . '/.git')) {
+                return $dir;
+            }
+
+            if (is_file($dir . '/.git')) {
+                $link = (string)@file_get_contents($dir . '/.git');
+
+                return preg_match('#^gitdir:\s*(.+)/\.git/worktrees/[^/\s]+\s*$#', $link, $m) === 1 && str_starts_with($m[1], '/') ? $m[1] : $dir;
+            }
+        }
+
+        return $workdir;
     }
 
     /**
@@ -226,6 +269,7 @@ final class InboxService
         $task = $row['record']['task']['value'] ?? null;
         $taskId = is_numeric($task) && (int)$task > 0 ? (int)$task : null;
         return $detail + ['record' => $row['record'], 'seen' => $row['seen'], 'inbox' => $row['inbox'],
+            'project_color' => self::project_color($row['inbox']['project']['key']),
             'dibs' => DibsLookupService::detail(is_string($detail['agent_session_id'] ?? null) ? $detail['agent_session_id'] : null, $taskId)];
     }
 

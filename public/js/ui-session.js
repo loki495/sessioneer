@@ -1089,6 +1089,11 @@
     });
   }
 
+  function projectChip(p, color) {
+    if (!p || !p.label || p.key === 'other') { return ''; }
+    return '<span class="ui-chip ui-chip-project sess-project" data-color="' + Number(color || 0) + '">' + esc(p.label) + '</span>';
+  }
+
   function renderHeader(d) {
     var title = d.title || d.name || session;
     $('sess-title').textContent = title;
@@ -1096,14 +1101,11 @@
     var status = statusOf(d);
     var bits = ['<i class="ui-dot ui-dot-' + status + '" role="img" aria-label="' + (status === 'blocked' ? 'needs input' : status) + '"></i>'];
     bits.push('<span>' + (status === 'blocked' ? 'needs input' : status) + '</span>');
+    bits.push(projectChip(d.inbox && d.inbox.project, d.project_color));
     if (d.agent && d.agent !== 'claude') { bits.push('<span class="ui-chip ui-agent-' + esc(d.agent) + '">' + esc(d.agent_label || d.agent) + '</span>'); }
     bits.push(profileChip(d));
     if (d.runtime !== 'headless') { bits.push('<span class="ui-chip ui-chip-warn">Terminal, read only</span>'); }
     if (d.git_branch) { bits.push('<span>' + esc(d.git_branch) + '</span>'); }
-    var pct = d.context_used_percentage;
-    if ((d.agent === 'claude' || d.agent === 'codex') && typeof pct === 'number' && isFinite(pct)) {
-      bits.push('<span' + (pct >= 80 ? ' class="ui-warn"' : '') + '>ctx ' + Math.round(pct) + '%</span>');
-    }
     $('sess-sub').innerHTML = bits.join('');
   }
 
@@ -1111,7 +1113,7 @@
     var title = d.title || session;
     $('sess-title').textContent = title;
     document.title = title;
-    var bits = ['<span class="ui-chip">Archived</span>'];
+    var bits = ['<span class="ui-chip">Archived</span>', projectChip(d.project, d.project_color)];
     if (d.agent && d.agent !== 'claude') { bits.push('<span class="ui-chip ui-agent-' + esc(d.agent) + '">' + esc(d.agent_label || d.agent) + '</span>'); }
     bits.push(profileChip(d));
     if (d.last_activity) { bits.push('<span>' + esc(relTime(new Date(d.last_activity * 1000).toISOString())) + '</span>'); }

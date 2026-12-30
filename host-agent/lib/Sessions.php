@@ -631,10 +631,18 @@ function sessioneer_dispatch_action(array $request): array
             return sessioneer_with_git_branch(SessionDetailService::session_detail($session));
 
         case 'archived_session_detail':
-            return SessionDetailService::archived_session_detail(
+            $archived = SessionDetailService::archived_session_detail(
                 (string)($request['agent_session_id'] ?? ''),
                 is_string($request['profile'] ?? null) && $request['profile'] !== '' ? $request['profile'] : null
             );
+
+            if ($archived['ok']) {
+                $project = InboxService::project_of(['workdir' => $archived['cwd'] ?? null]);
+                $archived['project'] = $project;
+                $archived['project_color'] = InboxService::project_color($project['key']);
+            }
+
+            return $archived;
 
         case 'resolve_session_link':
             $oldName = (string)($request['session'] ?? '');

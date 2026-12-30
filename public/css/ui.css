@@ -625,22 +625,22 @@ input[type="search"], select, textarea, input[type="text"], input[type="datetime
 }
 
 /* Eight fixed project slots, light and dark, as a card stripe, the project chip and the lane header. */
-.ui-card[data-color="0"], .ui-lane[data-color="0"], .ui-digest-item[data-color="0"] { --proj: #b91c1c; --proj-bg: #fee2e2; }
-.ui-card[data-color="1"], .ui-lane[data-color="1"], .ui-digest-item[data-color="1"] { --proj: #a16207; --proj-bg: #fef3c7; }
-.ui-card[data-color="2"], .ui-lane[data-color="2"], .ui-digest-item[data-color="2"] { --proj: #4d7c0f; --proj-bg: #ecfccb; }
-.ui-card[data-color="3"], .ui-lane[data-color="3"], .ui-digest-item[data-color="3"] { --proj: #047857; --proj-bg: #d1fae5; }
-.ui-card[data-color="4"], .ui-lane[data-color="4"], .ui-digest-item[data-color="4"] { --proj: #0e7490; --proj-bg: #cffafe; }
-.ui-card[data-color="5"], .ui-lane[data-color="5"], .ui-digest-item[data-color="5"] { --proj: #1d4ed8; --proj-bg: #dbeafe; }
-.ui-card[data-color="6"], .ui-lane[data-color="6"], .ui-digest-item[data-color="6"] { --proj: #6d28d9; --proj-bg: #ede9fe; }
-.ui-card[data-color="7"], .ui-lane[data-color="7"], .ui-digest-item[data-color="7"] { --proj: #be185d; --proj-bg: #fce7f3; }
-:root[data-theme="dark"] .ui-card[data-color="0"], :root[data-theme="dark"] .ui-lane[data-color="0"], :root[data-theme="dark"] .ui-digest-item[data-color="0"] { --proj: #fca5a5; --proj-bg: #4a1414; }
-:root[data-theme="dark"] .ui-card[data-color="1"], :root[data-theme="dark"] .ui-lane[data-color="1"], :root[data-theme="dark"] .ui-digest-item[data-color="1"] { --proj: #fcd34d; --proj-bg: #3d2f08; }
-:root[data-theme="dark"] .ui-card[data-color="2"], :root[data-theme="dark"] .ui-lane[data-color="2"], :root[data-theme="dark"] .ui-digest-item[data-color="2"] { --proj: #bef264; --proj-bg: #243408; }
-:root[data-theme="dark"] .ui-card[data-color="3"], :root[data-theme="dark"] .ui-lane[data-color="3"], :root[data-theme="dark"] .ui-digest-item[data-color="3"] { --proj: #6ee7b7; --proj-bg: #0b3326; }
-:root[data-theme="dark"] .ui-card[data-color="4"], :root[data-theme="dark"] .ui-lane[data-color="4"], :root[data-theme="dark"] .ui-digest-item[data-color="4"] { --proj: #67e8f9; --proj-bg: #0b3340; }
-:root[data-theme="dark"] .ui-card[data-color="5"], :root[data-theme="dark"] .ui-lane[data-color="5"], :root[data-theme="dark"] .ui-digest-item[data-color="5"] { --proj: #93c5fd; --proj-bg: #172a52; }
-:root[data-theme="dark"] .ui-card[data-color="6"], :root[data-theme="dark"] .ui-lane[data-color="6"], :root[data-theme="dark"] .ui-digest-item[data-color="6"] { --proj: #c4b5fd; --proj-bg: #2c1a54; }
-:root[data-theme="dark"] .ui-card[data-color="7"], :root[data-theme="dark"] .ui-lane[data-color="7"], :root[data-theme="dark"] .ui-digest-item[data-color="7"] { --proj: #f9a8d4; --proj-bg: #4a1233; }
+.ui-card[data-color="0"], .ui-lane[data-color="0"], .ui-digest-item[data-color="0"], .ui-chip-project[data-color="0"] { --proj: #b91c1c; --proj-bg: #fee2e2; }
+.ui-card[data-color="1"], .ui-lane[data-color="1"], .ui-digest-item[data-color="1"], .ui-chip-project[data-color="1"] { --proj: #a16207; --proj-bg: #fef3c7; }
+.ui-card[data-color="2"], .ui-lane[data-color="2"], .ui-digest-item[data-color="2"], .ui-chip-project[data-color="2"] { --proj: #4d7c0f; --proj-bg: #ecfccb; }
+.ui-card[data-color="3"], .ui-lane[data-color="3"], .ui-digest-item[data-color="3"], .ui-chip-project[data-color="3"] { --proj: #047857; --proj-bg: #d1fae5; }
+.ui-card[data-color="4"], .ui-lane[data-color="4"], .ui-digest-item[data-color="4"], .ui-chip-project[data-color="4"] { --proj: #0e7490; --proj-bg: #cffafe; }
+.ui-card[data-color="5"], .ui-lane[data-color="5"], .ui-digest-item[data-color="5"], .ui-chip-project[data-color="5"] { --proj: #1d4ed8; --proj-bg: #dbeafe; }
+.ui-card[data-color="6"], .ui-lane[data-color="6"], .ui-digest-item[data-color="6"], .ui-chip-project[data-color="6"] { --proj: #6d28d9; --proj-bg: #ede9fe; }
+.ui-card[data-color="7"], .ui-lane[data-color="7"], .ui-digest-item[data-color="7"], .ui-chip-project[data-color="7"] { --proj: #be185d; --proj-bg: #fce7f3; }
+:root[data-theme="dark"] .ui-card[data-color="0"], :root[data-theme="dark"] .ui-lane[data-color="0"], :root[data-theme="dark"] .ui-digest-item[data-color="0"], :root[data-theme="dark"] .ui-chip-project[data-color="0"] { --proj: #fca5a5; --proj-bg: #4a1414; }
+:root[data-theme="dark"] .ui-card[data-color="1"], :root[data-theme="dark"] .ui-lane[data-color="1"], :root[data-theme="dark"] .ui-digest-item[data-color="1"], :root[data-theme="dark"] .ui-chip-project[data-color="1"] { --proj: #fcd34d; --proj-bg: #3d2f08; }
+:root[data-theme="dark"] .ui-card[data-color="2"], :root[data-theme="dark"] .ui-lane[data-color="2"], :root[data-theme="dark"] .ui-digest-item[data-color="2"], :root[data-theme="dark"] .ui-chip-project[data-color="2"] { --proj: #bef264; --proj-bg: #243408; }
+:root[data-theme="dark"] .ui-card[data-color="3"], :root[data-theme="dark"] .ui-lane[data-color="3"], :root[data-theme="dark"] .ui-digest-item[data-color="3"], :root[data-theme="dark"] .ui-chip-project[data-color="3"] { --proj: #6ee7b7; --proj-bg: #0b3326; }
+:root[data-theme="dark"] .ui-card[data-color="4"], :root[data-theme="dark"] .ui-lane[data-color="4"], :root[data-theme="dark"] .ui-digest-item[data-color="4"], :root[data-theme="dark"] .ui-chip-project[data-color="4"] { --proj: #67e8f9; --proj-bg: #0b3340; }
+:root[data-theme="dark"] .ui-card[data-color="5"], :root[data-theme="dark"] .ui-lane[data-color="5"], :root[data-theme="dark"] .ui-digest-item[data-color="5"], :root[data-theme="dark"] .ui-chip-project[data-color="5"] { --proj: #93c5fd; --proj-bg: #172a52; }
+:root[data-theme="dark"] .ui-card[data-color="6"], :root[data-theme="dark"] .ui-lane[data-color="6"], :root[data-theme="dark"] .ui-digest-item[data-color="6"], :root[data-theme="dark"] .ui-chip-project[data-color="6"] { --proj: #c4b5fd; --proj-bg: #2c1a54; }
+:root[data-theme="dark"] .ui-card[data-color="7"], :root[data-theme="dark"] .ui-lane[data-color="7"], :root[data-theme="dark"] .ui-digest-item[data-color="7"], :root[data-theme="dark"] .ui-chip-project[data-color="7"] { --proj: #f9a8d4; --proj-bg: #4a1233; }
 .ui-card[data-color]::after { content: ""; position: absolute; right: 0; top: 12px; bottom: 12px; width: 4px; border-radius: 4px 0 0 4px; background: var(--proj); pointer-events: none; }
 .ui-chip-project { color: var(--proj, var(--text-muted)); background: var(--proj-bg, var(--accent-soft)); border-color: var(--proj, var(--accent-line)); }
 

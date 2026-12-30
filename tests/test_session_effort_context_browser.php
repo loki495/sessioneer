@@ -127,18 +127,18 @@ try {
         foreach (['claude', 'codex'] as $agent) {
             file_put_contents($contextState, json_encode(['agent' => $agent, 'pct' => 12]));
             cdp_navigate($page, $url);
-            assert_true(sec_wait($page, "document.getElementById('sess-sub').textContent.indexOf('ctx 12%') !== -1"), "{$agent}: the header shows the context share");
+            assert_true(sec_wait($page, "document.getElementById('sess-mini').textContent.indexOf('ctx 12%') !== -1"), "{$agent}: the usage readout shows the context share");
 
             foreach ([81, 4, 0] as $pct) {
                 file_put_contents($contextState, json_encode(['agent' => $agent, 'pct' => $pct]));
-                assert_true(sec_wait($page, "document.getElementById('sess-sub').textContent.indexOf('ctx {$pct}%') !== -1"), "{$agent}: the poll updates the share to {$pct}%");
+                assert_true(sec_wait($page, "document.getElementById('sess-mini').textContent.indexOf('ctx {$pct}%') !== -1"), "{$agent}: the poll updates the share to {$pct}%");
             }
 
-            assert_true(sec_wait($page, "!!document.querySelector('#sess-sub .ui-warn') === false"), "{$agent}: a low share carries no warning style");
+            assert_true(sec_wait($page, "!!document.querySelector('#sess-mini .ui-warn') === false"), "{$agent}: a low share carries no warning style");
             file_put_contents($contextState, json_encode(['agent' => $agent, 'pct' => 85]));
-            assert_true(sec_wait($page, "!!document.querySelector('#sess-sub .ui-warn')"), "{$agent}: 80% and over is flagged");
+            assert_true(sec_wait($page, "!!document.querySelector('#sess-mini .ui-warn')"), "{$agent}: 80% and over is flagged");
             file_put_contents($contextState, json_encode(['agent' => $agent, 'pct' => null]));
-            assert_true(sec_wait($page, "document.getElementById('sess-sub').textContent.indexOf('ctx') === -1"), "{$agent}: an unknown share shows no reading");
+            assert_true(sec_wait($page, "document.getElementById('sess-mini').textContent.indexOf('ctx') === -1"), "{$agent}: an unknown share shows no reading");
         }
 
         assert_equal([], cdp_drain_console_errors($page), 'no browser errors');
