@@ -6,7 +6,7 @@ namespace HostAgent\Services;
 
 /**
  * A question written as a decision brief: `Decide:`, `Context:`, `Why:`, `Risk:` (low, high or irreversible) and
- * an optional `If no answer:`, one per line. The older `Where:`, `Reversible:` and `No answer:` markers read as
+ * an optional `If no answer:`, one per line; a repeated marker adds to its part. The older `Where:`, `Reversible:` and `No answer:` markers read as
  * Context, Risk and If no answer. public/js/ui-prompt.js parses the same format for the browser; keep them in step.
  */
 final class PromptBrief
@@ -24,7 +24,7 @@ final class PromptBrief
         foreach (preg_split('/\R/', $text) ?: [] as $line) {
             if (preg_match('/^\s*(decide|context|where|why|risk|reversible|if no answer|no answer)\s*:\s*(.*)$/i', $line, $m) === 1) {
                 $current = self::MARKERS[strtolower($m[1])];
-                $parts[$current] = trim($m[2]);
+                $parts[$current] = trim($parts[$current] . ' ' . trim($m[2]));
             } elseif ($current !== null && trim($line) !== '') {
                 $parts[$current] = trim($parts[$current] . ' ' . trim($line));
             }
