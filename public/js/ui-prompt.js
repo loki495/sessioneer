@@ -40,7 +40,7 @@
 
 
   // A question written as a decision brief (Decide, Context, Why, Risk, optional If no answer, one per line;
-  // the older Where, Reversible and No answer markers read the same). Keep in step with
+  // a repeated marker adds to its part; the older Where, Reversible and No answer markers read the same). Keep in step with
   // host-agent/lib/Services/PromptBrief.php.
   var BRIEF_MARKERS = { 'decide': 'decide', 'context': 'context', 'where': 'context', 'why': 'why', 'risk': 'risk',
     'reversible': 'risk', 'if no answer': 'default', 'no answer': 'default' };
@@ -63,7 +63,7 @@
       var m = BRIEF_LINE.exec(line);
       if (m) {
         current = BRIEF_MARKERS[m[1].toLowerCase()];
-        parts[current] = m[2].trim();
+        parts[current] = (parts[current] + ' ' + m[2].trim()).trim();
       } else if (current && line.trim() !== '') {
         parts[current] = (parts[current] + ' ' + line.trim()).trim();
       }

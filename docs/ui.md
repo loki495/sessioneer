@@ -349,8 +349,8 @@ On top of the usual card:
 Answer buttons, folder trust, multi-question prompts and read-only behavior on the card are unchanged.
 
 **Decision brief.** A question written as a decision brief (rule 930: `Decide:`, `Context:`, `Why:`, `Risk:` as `low`,
-`high` or `irreversible`, and an optional `If no answer:`, one per line; the older `Where:`, `Reversible:` and
-`No answer:` markers read the same) is drawn by `UiPrompt.briefHtml` (`public/js/ui-prompt.js`) on the session page,
+`high` or `irreversible`, and an optional `If no answer:`, one per line; a repeated marker adds to its part; the
+older `Where:`, `Reversible:` and `No answer:` markers read the same) is drawn by `UiPrompt.briefHtml` (`public/js/ui-prompt.js`) on the session page,
 in the answer round and inside question forms: the Decide line as a bold headline, the Context line muted below it, the
 Why line in an accent-edged callout, a risk chip (Low risk green, High risk amber, Cannot be undone red) with the
 note after its comma, and the default in italics. A `(Recommended)` option label gets a small **Recommended** tag; the

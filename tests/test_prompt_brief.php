@@ -32,6 +32,9 @@ assert_equal('irreversible', PromptBrief::parse("Decide: x\nRisk: irreversible")
 assert_equal('irreversible', PromptBrief::parse("Decide: x\nReversible: no")['riskLevel'] ?? null, 'legacy: Reversible no reads as irreversible');
 assert_equal('', PromptBrief::parse("Decide: x\nRisk: medium")['riskLevel'] ?? null, 'risk: an unknown value has no level');
 assert_equal('a b', PromptBrief::parse("Decide: a\n  b")['decide'] ?? null, 'parse: a continuation line joins the part above');
+$repeated = "Decide: x\nContext: first.\nContext: second.\nWhy: one.\nWhy: two.";
+assert_equal('first. second.', PromptBrief::parse($repeated)['context'] ?? null, 'parse: a repeated marker adds to its part');
+assert_equal('one. two.', PromptBrief::parse($repeated)['why'] ?? null, 'parse: a repeated Why keeps both lines');
 assert_equal(null, PromptBrief::parse('Ready to proceed with this plan?'), 'parse: plain text is not a brief');
 assert_equal(null, PromptBrief::parse("Context: only context\nWhy: no decide line"), 'parse: no Decide line, no brief');
 
@@ -61,6 +64,7 @@ out.headline = P.headline(brief);
 out.plainHeadline = P.headline('Ready to proceed?');
 out.xss = P.briefHtml('Decide: <img src=x onerror=1>?\nRisk: low');
 out.legacy = P.briefHtml("Where: here\nDecide: pick\nWhy: why\nReversible: no\nNo answer: wait");
+out.repeated = P.briefHtml('Decide: x\nContext: first.\nContext: second.\nWhy: one.\nWhy: two.');
 out.label = P.labelHtml('Apply (Recommended)');
 out.plainLabel = P.labelHtml('Skip');
 out.form = P.multiForm([{ header: 'H', question: brief, options: [{ label: 'Apply (Recommended)', description: 'Next: do it.' }, { label: 'Skip', description: 'Next: no.' }] }], 'page', { agent: 'claude', runtime: 'headless' });
@@ -92,6 +96,8 @@ assert_equal('Apply the Rector fixes?', $js['headline'], 'js: headline of a brie
 assert_equal('Ready to proceed?', $js['plainHeadline'], 'js: headline of plain text');
 assert_true(!str_contains($js['xss'], '<img'), 'js: brief text is escaped');
 assert_contains('ui-risk-irreversible', $js['legacy'], 'js: the older Reversible: no marker reads as irreversible');
+assert_contains('class="ui-brief-context">first. second.</p>', $js['repeated'], 'js: a repeated marker adds to its part');
+assert_contains('<b>Why</b> one. two.</p>', $js['repeated'], 'js: a repeated Why keeps both lines');
 assert_equal('Apply<span class="ui-rec"> (Recommended)</span>', $js['label'], 'js: (Recommended) becomes a tag');
 assert_equal('Skip', $js['plainLabel'], 'js: other labels unchanged');
 assert_contains('data-label="Apply (Recommended)"', $js['buttons'], 'js: the answer label keeps its full text');
